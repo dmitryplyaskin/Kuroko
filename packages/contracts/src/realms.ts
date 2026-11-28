@@ -9,8 +9,9 @@ export { isVariableName as isRealmVariableName, isVariableValue as isRealmVariab
 
 export const realmSpecVersion = '0.1.0';
 
-export type RealmEntry = { id: string; title: string; content: string; order?: number };
-export type RealmCharacter = RealmEntry & { summary?: string; avatar?: string };
+type RealmTextRecord = { id: string; title: string; content: string; order?: number };
+export type RealmEntry = RealmTextRecord & { tags?: string[] };
+export type RealmCharacter = RealmTextRecord & { summary?: string; avatar?: string };
 export type RealmSection = { id: string; title: string; entries: RealmEntry[] };
 export type RealmSectionEntryRef = { sectionId: string; entryId: string };
 export const realmPlayerRoleModes = ['append', 'replace'] as const;
@@ -128,8 +129,9 @@ function isIdList(value: unknown): value is string[] {
 }
 
 function isEntry(value: unknown): value is RealmEntry {
-  return objectWithKeys(value, ['id', 'title', 'content', 'order']) &&
+  return objectWithKeys(value, ['id', 'title', 'content', 'order', 'tags']) &&
     isText(value.id) && isText(value.title) && isText(value.content) &&
+    (value.tags === undefined || isIdList(value.tags)) &&
     (value.order === undefined || isRealmOrder(value.order));
 }
 

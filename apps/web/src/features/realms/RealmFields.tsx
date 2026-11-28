@@ -1,9 +1,9 @@
-import { Accordion, ActionIcon, Button, Checkbox, NativeSelect, Textarea, TextInput } from '@mantine/core';
+import { Accordion, ActionIcon, Button, Checkbox, NativeSelect, TagsInput, Textarea, TextInput } from '@mantine/core';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
 import { personaDescriptionLimit, personaNameLimit } from '@kuroko/contracts/personas';
 import { resolveRealmContext } from '@kuroko/contracts/realmContext';
 import {
-  isRealmOrder, orderedRealmRecords, realmMaxOrder, realmPlayerRoleModes, realmSearchKey, type Realm, type RealmCharacter, type RealmEntry,
+  isRealmOrder, orderedRealmRecords, realmMaxOrder, realmPlayerRoleModes, realmSearchKey, type Realm, type RealmEntry,
   type RealmPlayerRole, type RealmSectionEntryRef, type RealmStart,
 } from '@kuroko/contracts/realms';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
@@ -11,7 +11,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../shared/i18n/i18n';
 import { newRealmId } from './model';
 import { AvatarEditor } from './RealmAvatar';
-import { RecordLabel, RecordSearch, recordMatches, type RealmRecord } from './RealmRecords';
+import { RecordLabel, RecordSearch, recordMatches, type EditableRealmEntry, type RealmRecord } from './RealmRecords';
 import classes from './Realms.module.css';
 
 type ChangeRecords<T> = (items: T[], removed?: boolean) => void;
@@ -139,24 +139,25 @@ export function RecordEditor<T extends RealmRecord>({ items, addLabel, emptyLabe
 }
 
 export function EntriesEditor({ entries, kind, invalidIndex, onChange }: {
-  entries: RealmCharacter[];
+  entries: EditableRealmEntry[];
   kind: 'character' | 'entry';
   invalidIndex?: number;
-  onChange: ChangeRecords<RealmCharacter>;
+  onChange: ChangeRecords<EditableRealmEntry>;
 }) {
   const { t } = useI18n();
   return (
-    <RecordEditor<RealmCharacter> items={entries} portrait={kind === 'character'} addLabel={t(`realms.add.${kind}`)} emptyLabel={t('realms.empty.entries')}
+    <RecordEditor<EditableRealmEntry> items={entries} portrait={kind === 'character'} addLabel={t(`realms.add.${kind}`)} emptyLabel={t('realms.empty.entries')}
       makeItem={() => ({ id: newRealmId(), title: '', content: '' })} invalidIndex={invalidIndex} onChange={onChange}
       fields={(entry, change) => (
         <>
           <TextInput label={t(`realms.title.${kind}`)} required value={entry.title}
             onChange={(event) => change({ title: event.currentTarget.value })} />
-          {kind === 'character' && <>
+          {kind === 'character' ? <>
             <AvatarEditor value={entry.avatar} characterId={entry.id} />
             <PromptTextarea scope="world" label={t('realms.characterSummary')} autosize minRows={5} maxRows={16} value={entry.summary ?? ''}
               onChange={(event) => change({ summary: event.currentTarget.value || undefined })} />
-          </>}
+          </> : <TagsInput label={t('realms.tags')} description={t('realms.entryTagsHelp')} splitChars={[]} value={entry.tags ?? []}
+            onChange={(tags) => change({ tags: tags.length ? tags : undefined })} />}
           <PromptTextarea scope="world" label={t(kind === 'character' ? 'realms.characterContent' : 'realms.content')} required autosize
             minRows={kind === 'character' ? 12 : 6} maxRows={28} value={entry.content}
             onChange={(event) => change({ content: event.currentTarget.value })} />

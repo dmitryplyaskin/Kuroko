@@ -1,9 +1,10 @@
-import { realmRequestByteLimit, realmSpecVersion, type Realm, type RealmStart } from '@kuroko/contracts/realms';
+import { realmRequestByteLimit, realmSpecVersion, type Realm, type RealmEntry, type RealmStart } from '@kuroko/contracts/realms';
 import { newRealmId } from './model';
 
 export type ImportLabels = {
   start: string;
   alternateStart: (number: number) => string;
+  loreEntry: (number: number) => string;
 };
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -12,6 +13,31 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 function text(value: unknown) {
   if (typeof value === 'string' && value.trim()) return value.toWellFormed();
+}
+
+function readTags(...values: unknown[]): string[] {
+  const tags = new Set<string>();
+  for (const value of values) {
+    if (!Array.isArray(value)) continue;
+    for (const item of value) {
+      const tag = text(item)?.trim();
+      if (tag) tags.add(tag);
+    }
+  }
+  return [...tags];
+}
+
+function readCharacterBook(value: unknown, labels: ImportLabels) {
+  const entries = record(value)?.entries;
+  if (!Array.isArray(entries)) return [];
+  return entries.flatMap<RealmEntry>((value, index) => {
+    const entry = record(value);
+    const content = text(entry?.content);
+    if (!entry || !content) return [];
+    const tags = readTags(entry.keys, entry.secondary_keys);
+    const title = text(entry.name)?.trim() ?? text(entry.comment)?.trim() ?? tags[0] ?? labels.loreEntry(index + 1);
+    return [{ id: newRealmId(), title, content, ...(tags.length && { tags }) }];
+  });
 }
 
 export function convertSillyTavernCard(value: unknown, labels: ImportLabels): Realm | undefined {
@@ -37,13 +63,14 @@ export function convertSillyTavernCard(value: unknown, labels: ImportLabels): Re
     }];
   });
   if (!starts.length && scenario) starts.push({ id: newRealmId(), title: labels.start, scenario, characterIds: [characterId] });
-  const tags: unknown[] = Array.isArray(data.tags) ? data.tags : [];
+  const lorebook = readCharacterBook(data.character_book, labels);
 
   return {
     specVersion: realmSpecVersion, id: newRealmId(), title: name, base: '-',
     author: text(data.creator), version: text(data.character_version), authorNotes: text(data.creator_notes),
-    tags: [...new Set(tags.flatMap((tag) => text(tag)?.trim() || []))],
+    tags: readTags(data.tags),
     characters: [{ id: characterId, title: name, content: content || name }],
+    ...(lorebook.length && { lorebook }),
     starts,
   };
 }

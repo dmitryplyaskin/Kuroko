@@ -774,6 +774,7 @@ test('chat runs named subagents in parallel and restores their separate historie
   const first = agents[0]!;
   const workers = new Map(agents.map(({ name }) => [name, Promise.withResolvers<Response>()]));
   const started: string[] = [];
+  const delegatedChatIds: string[] = [];
   const waiting = Promise.withResolvers<void>();
   const toolReply = (...parts: object[]) => new Response(sse({ type: 'done', completion: {
     presetId, message: { role: 'assistant', parts }, finishReason: 'tool_calls',
@@ -783,12 +784,14 @@ test('chat runs named subagents in parallel and restores their separate historie
     const body = JSON.parse(String(init?.body));
     if (input === '/api/llm/delegate') {
       assert.equal(init?.method, 'POST');
-      if (body.task === followUp.task) {
-        assert.deepEqual(body, { ...followUp, history: [{ task: first.task, answer: first.answer }] });
+      const { chatId, ...task } = body;
+      delegatedChatIds.push(chatId);
+      if (task.task === followUp.task) {
+        assert.deepEqual(task, { ...followUp, history: [{ task: first.task, answer: first.answer }] });
         return Response.json({ result: { answer: followUpAnswer, name: followUp.name } });
       }
-      const agent = agents.find(({ name }) => name === body.name)!;
-      assert.deepEqual(body, { name: agent.name, task: agent.task });
+      const agent = agents.find(({ name }) => name === task.name)!;
+      assert.deepEqual(task, { name: agent.name, task: agent.task });
       started.push(agent.name);
       waiting.resolve();
       return workers.get(agent.name)!.promise;
@@ -836,6 +839,8 @@ test('chat runs named subagents in parallel and restores their separate historie
     await allSettled(chatDraftChanged, { scope: reloaded, params: 'Вернись к Хронологу.' });
     await allSettled(chatSendRequested, { scope: reloaded });
     assert.equal(reloaded.getState($chatRows).at(-1)?.text, followUpAnswer);
+    assert.ok(scope.getState($chatId));
+    assert.deepEqual(delegatedChatIds, [scope.getState($chatId), scope.getState($chatId), reloaded.getState($chatId)]);
     assert.equal(rounds, 4);
   } finally {
     for (const { name, answer } of agents) workers.get(name)!.resolve(Response.json({ result: { answer, name } }));

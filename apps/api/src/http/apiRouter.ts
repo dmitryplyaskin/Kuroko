@@ -25,6 +25,7 @@ import { createPersonaRouter } from '../personas/personaRouter';
 import { createPersonaStore } from '../personas/personaStore';
 import { createRealmRouter } from '../realms/realmRouter';
 import { createRealmStore } from '../realms/realmStore';
+import { createWorldLookup } from '../realms/worldLookup';
 import { createDelegateTask, createSubagentToolDescriptions } from '../tools/delegateTask';
 import { createToolsRouter } from '../tools/toolsRouter';
 import { createToolsStore } from '../tools/toolsStore';
@@ -46,12 +47,13 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   const worldExists = (userId: number, id: string) => realms.find(userId, id) !== null;
   const tools = createToolsStore(db);
   const agents = createAgentsStore(db);
-  const delegateTask = createDelegateTask(llm, tools, agents, renderPrompt);
+  const worldLookup = createWorldLookup(realms.find);
+  const delegateTask = createDelegateTask(llm, tools, agents, renderPrompt, worldLookup);
   const describeTools = createSubagentToolDescriptions(agents, tools, renderPrompt);
 
-  router.use('/llm', requireUser, json({ limit: '4mb' }), createLlmRouter(llm, delegateTask, describeTools));
+  router.use('/llm', requireUser, json({ limit: '4mb' }), createLlmRouter(llm, delegateTask, describeTools, chats.find));
   router.use('/chats', requireUser, json({ limit: '8mb' }), createChatRouter(chats,
-    createGmReply(chats, llm, tools.list, delegateTask, describeTools, preparePrompt)));
+    createGmReply(chats, llm, tools.list, delegateTask, describeTools, preparePrompt, worldLookup)));
   router.use('/realms', requireUser, json({ limit: realmRequestByteLimit }), createRealmRouter(realms, personas.find));
   router.use('/personas', requireUser, json({ limit: personaRequestByteLimit }), createPersonaRouter(personas));
   router.use(json({ limit: '128kb' }));

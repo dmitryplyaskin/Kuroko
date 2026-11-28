@@ -1791,6 +1791,163 @@ test('opens chats from owned realms and keeps the selected start with the conver
   expect(empty.replyVariants).toBeUndefined();
 });
 
+test('lets a saved subagent inherit an owned ordinary chat world and search it', async () => {
+  await register('ordinary-world-owner');
+  await register('ordinary-world-other');
+  const cookie = sessionCookie(await login('ordinary-world-owner')).token;
+  const other = sessionCookie(await login('ordinary-world-other')).token;
+  const presetId = await saveGenerationPreset(cookie, 'openai', 'ordinary-world-key');
+  await request('/settings/tools/subagent-connection', { method: 'PUT', cookie, body: { presetId } });
+  await request('/settings/tools/subagent', { method: 'PUT', cookie, body: { enabled: true } });
+  const realm = await (await request('/realms', { method: 'POST', cookie, body: {
+    specVersion: '0.1.0', id: 'ordinary-world', title: 'Остров', base: 'Город',
+    lorebook: [{ id: 'harbour', title: 'Серая гавань', content: 'Гавань закрывается на ночь.' }],
+  } })).json() as SavedRealm;
+  const chat = await (await request('/chats', { method: 'POST', cookie, body: { realmId: realm.id } })).json() as SavedChat;
+  expect(chat).toMatchObject({ gmMode: false, realmId: realm.id });
+  const { id: agentId } = await (await request('/agents', { method: 'POST', cookie, body: {
+    name: 'Либрарий', description: 'Ищет записи мира.', instructions: 'Ищи в мире {{ world().title }}.',
+    tools: ['searchWorld', 'getWorldEntries'],
+  } })).json() as SavedAgent;
+  expect(agentId).toBeTruthy();
+  const body = { agentId, chatId: chat.id, task: 'Когда закрывается гавань?' };
+  const denied = await request('/llm/delegate', { method: 'POST', cookie: other, body });
+  expect(denied.status).toBe(404);
+  expect(await denied.json()).toEqual({ code: 'chat_not_found' });
+
+  let round = 0;
+  let providerAssertion: unknown;
+  const mock = mockGeneration((_url, init) => {
+    try {
+      const { tools, messages } = JSON.parse(String(init?.body));
+      expect(tools.map(({ function: { name } }: { function: { name: string } }) => name)).toEqual(['searchWorld', 'getWorldEntries']);
+      expect(messages[0].content).toContain('Ищи в мире Остров.');
+      if (round++ === 0) {
+        return Response.json({ choices: [{ message: { tool_calls: [{ id: 'world-search', function: {
+          name: 'searchWorld', arguments: '{"query":["Серая гавань"]}',
+        } }] }, finish_reason: 'tool_calls' }] });
+      }
+      expect(JSON.parse(messages.at(-1).content).matches).toEqual([
+        { ref: { entryId: 'harbour' }, title: 'Серая гавань', snippet: 'Гавань закрывается на ночь.' },
+      ]);
+      return Response.json({ choices: [{ message: { content: 'Гавань закрывается на ночь.' }, finish_reason: 'stop' }] });
+    } catch (error) {
+      providerAssertion = error;
+      throw error;
+    }
+  });
+  try {
+    const result = await request('/llm/delegate', { method: 'POST', cookie, body });
+    if (providerAssertion) throw providerAssertion;
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ result: { answer: 'Гавань закрывается на ночь.' }, toolCalls: [{ name: 'searchWorld' }] });
+    expect(round).toBe(2);
+  } finally {
+    mock.mockRestore();
+  }
+});
+
+test('searches the GM world for short excerpts and lets its subagent read full entries', async () => {
+  await register('world-lookup-owner');
+  const cookie = sessionCookie(await login('world-lookup-owner')).token;
+  const presetId = await saveGenerationPreset(cookie, 'openai', 'world-lookup-key');
+  await request('/settings/tools/subagent-connection', { method: 'PUT', cookie, body: { presetId } });
+  for (const tool of ['searchWorld', 'getWorldEntries', 'subagent']) {
+    expect((await request(`/settings/tools/${tool}`, { method: 'PUT', cookie, body: { enabled: true } })).status).toBe(200);
+  }
+
+  const loreRef = { entryId: 'harbour' };
+  const sectionRef = { sectionId: 'archive', entryId: 'harbour' };
+  const missingRef = { entryId: 'elsewhere' };
+  const loreText = 'Гавань закрывается на ночь.';
+  const archiveText = `${'Обычные дела. '.repeat(45)}Контрабанда, карты. ${'Закрытая заметка. '.repeat(30)}Конец записи.`;
+  const realm: Realm = {
+    specVersion: '0.1.0', id: 'harbour-world', title: 'Остров', base: 'Город',
+    lorebook: [{ id: loreRef.entryId, title: 'Серая гавань', content: loreText, tags: ['Старый рейд'] }],
+    sections: [{ id: sectionRef.sectionId, title: 'Архив', entries: [{ id: sectionRef.entryId, title: 'Журнал', content: archiveText }] }],
+  };
+  const addRealm = async (draft: Realm) => {
+    const response = await request('/realms', { method: 'POST', cookie, body: draft });
+    expect(response.status).toBe(201);
+    return await response.json() as SavedRealm;
+  };
+  const saved = await addRealm(realm);
+  const byTag = await (await request(`/realms?q=${encodeURIComponent('старый рейд')}`, { cookie })).json() as RealmList;
+  expect(byTag.items.map(({ id }) => id)).toEqual([saved.id]);
+  await addRealm({ ...realm, id: 'another-world', lorebook: [{ id: missingRef.entryId, title: 'Контрабанда, карты', content: 'Другой мир.' }], sections: [] });
+  const created = await (await request('/chats', { method: 'POST', cookie, body: { realmId: saved.id } })).json() as SavedChat;
+  const path = `/chats/${created.id}`;
+  const ready = await request(path, { method: 'PUT', cookie, body: { revision: created.revision, gmMode: true, messages: [
+    { id: 1, role: 'user', text: 'Осматриваю причал.', time: 1 },
+  ] } });
+  expect(ready.status).toBe(200);
+  const { revision } = await ready.json() as SavedChat;
+
+  const toolNames = (tools: { function: { name: string } }[]) => tools.map(({ function: { name } }) => name);
+  let gmRound = 0;
+  let agentRound = 0;
+  let providerAssertion: unknown;
+  const mock = mockGeneration((_url, init) => {
+    try {
+      const { stream, tools, messages } = JSON.parse(String(init?.body));
+      const last = messages.at(-1);
+      if (!stream) {
+        expect(toolNames(tools)).toEqual(['searchWorld', 'getWorldEntries']);
+        if (agentRound++ === 0) {
+          return Response.json({ choices: [{ message: { tool_calls: [{ id: 'read-world', function: {
+            name: 'getWorldEntries', arguments: JSON.stringify({ refs: [sectionRef, loreRef, missingRef] }),
+          } }] }, finish_reason: 'tool_calls' }] });
+        }
+        expect(JSON.parse(last.content)).toEqual({ entries: [
+          { ref: sectionRef, title: 'Журнал', sectionTitle: 'Архив', content: archiveText },
+          { ref: loreRef, title: 'Серая гавань', content: loreText },
+        ], missing: [missingRef] });
+        return Response.json({ choices: [{ message: { content: 'Проверено.' }, finish_reason: 'stop' }] });
+      }
+      expect(toolNames(tools)).toEqual(['searchWorld', 'getWorldEntries', 'subagent', 'publishScene']);
+      switch (gmRound++) {
+        case 0:
+          return gmProviderStream('', [
+            { name: 'searchWorld', arguments: { query: ['СЕРАЯ   ГАВАНЬ', 'контрабанда, карты'] } },
+            { name: 'searchWorld', arguments: { query: ['Старый рейд'] } },
+            { name: 'searchWorld', arguments: { query: 'гавань, карты' } },
+          ]);
+        case 1: {
+          expect(JSON.parse(last.content).error).toContain('query array');
+          expect(JSON.parse(messages.at(-2).content).matches).toEqual([{ ref: loreRef, title: 'Серая гавань', snippet: loreText }]);
+          const { matches } = JSON.parse(messages.at(-3).content);
+          expect(matches).toEqual([
+            { ref: loreRef, title: 'Серая гавань', snippet: loreText },
+            { ref: sectionRef, title: 'Журнал', sectionTitle: 'Архив', snippet: expect.stringContaining('Контрабанда, карты') },
+          ]);
+          expect(matches[1].snippet.length).toBeLessThan(300);
+          expect(matches[1].snippet).not.toContain('Конец записи.');
+          return gmProviderStream('', [{ name: 'subagent', arguments: { task: `Прочитай записи ${JSON.stringify(matches.map(({ ref }: { ref: object }) => ref))}.` } }]);
+        }
+        case 2:
+          expect(JSON.parse(last.content)).toEqual({ answer: 'Проверено.' });
+          return gmProviderStream('', [{ name: 'publishScene', arguments: { text: 'В гавани туман.' } }]);
+        default:
+          throw new Error('Unexpected model request');
+      }
+    } catch (error) {
+      providerAssertion = error;
+      throw error;
+    }
+  });
+  try {
+    const result = await request(`${path}/gm-reply`, { method: 'POST', cookie, body: { revision } });
+    if (providerAssertion) throw providerAssertion;
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ messages: [expect.any(Object), { role: 'assistant', text: 'В гавани туман.' }] });
+    const log = db.query<{ turn_json: string }, []>('SELECT turn_json FROM chat_private_turns').get()!.turn_json;
+    expect(log).toContain('getWorldEntries');
+    expect(log).not.toContain('Конец записи.');
+  } finally {
+    mock.mockRestore();
+  }
+});
+
 test('publishes only the player scene and can retrieve a private roll in a later GM turn', async () => {
   await register('gm-owner');
   await register('gm-other');

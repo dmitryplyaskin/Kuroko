@@ -5,8 +5,9 @@ import { errorBody } from '@kuroko/contracts/errors';
 import type { LlmEvent } from '@kuroko/contracts/llm';
 import {
   delegatedAnswerLimit, readDelegatedTask, readSubagentName, subagentHistoryLimit, subagentHistoryTextLimit,
-  type DelegateTaskEvent, type DelegateTaskRequest, type SubagentTurn,
+  type DelegateTaskApiRequest, type DelegateTaskEvent, type SubagentTurn,
 } from '@kuroko/contracts/tools';
+import type { createChatStore } from '../chat/chatStore';
 import type { createDelegateTask, createSubagentToolDescriptions } from '../tools/delegateTask';
 import { record } from './json';
 import { PromptTemplateError } from '../instructions/promptTemplate';
@@ -50,14 +51,15 @@ function createEventStream(response: Response) {
   };
 }
 
-function readDelegation(value: unknown): DelegateTaskRequest | undefined {
+function readDelegation(value: unknown): DelegateTaskApiRequest | undefined {
   const input = record(value);
   const task = readDelegatedTask(input?.task);
   if (!input || !task) return;
   const name = readSubagentName(input.name);
-  const agentId = input.agentId;
+  const { agentId, chatId } = input;
   if ((input.name !== undefined && !name) || (agentId !== undefined && !isAgentId(agentId))) return;
-  if (input.history === undefined) return { task, name, agentId };
+  if (chatId !== undefined && (typeof chatId !== 'string' || !chatId.trim() || chatId.length > 128 || !chatId.isWellFormed())) return;
+  if (input.history === undefined) return { task, name, agentId, chatId };
   if ((!name && !agentId) || !Array.isArray(input.history) || input.history.length > subagentHistoryLimit) return;
 
   const history: SubagentTurn[] = [];
@@ -71,12 +73,13 @@ function readDelegation(value: unknown): DelegateTaskRequest | undefined {
     if (size > subagentHistoryTextLimit) return;
     history.push({ task: previousTask, answer });
   }
-  return { task, name, agentId, history };
+  return { task, name, agentId, history, chatId };
 }
 
 export function createLlmRouter(
   llm: ReturnType<typeof createLlmService>, delegateTask: ReturnType<typeof createDelegateTask>,
   describeTools: ReturnType<typeof createSubagentToolDescriptions>,
+  findChat: ReturnType<typeof createChatStore>['find'],
 ) {
   const router = Router();
 
@@ -84,6 +87,13 @@ export function createLlmRouter(
     const input = readDelegation(request.body);
     if (!input) {
       response.status(400).json(errorBody('invalid_request'));
+      return;
+    }
+    const userId: number = response.locals.user.id;
+    const { chatId, ...task } = input;
+    const chat = chatId === undefined ? undefined : findChat(userId, chatId);
+    if (chatId !== undefined && !chat) {
+      response.status(404).json(errorBody('chat_not_found'));
       return;
     }
 
@@ -96,8 +106,8 @@ export function createLlmRouter(
     const signal = deadline ? AbortSignal.any([controller.signal, deadline]) : controller.signal;
     try {
       if (streaming) output.start();
-      const result = await delegateTask(response.locals.user.id, input, signal,
-        streaming ? (entry, activitySignal) => output.emit({ type: 'activity', entry }, activitySignal) : undefined);
+      const result = await delegateTask(userId, task, signal,
+        streaming ? (entry, activitySignal) => output.emit({ type: 'activity', entry }, activitySignal) : undefined, chat?.realmId);
       if (controller.signal.aborted) return;
       if (streaming) {
         await output.emit({ type: 'done', result }, signal);

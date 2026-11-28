@@ -2,7 +2,7 @@ import { isLlmErrorCode } from '@kuroko/contracts/errors';
 import type { ChatActivityEntry, ChatCopyRequest, ChatCreateRequest, ChatListItem, ChatReasoningBlock, ChatReplyVariantSelection, ChatSnapshot, ChatSummary, ChatToolCall, SavedChat } from '@kuroko/contracts/chat';
 import type { ActiveChatInstruction } from '@kuroko/contracts/instructions';
 import type { LlmAssistantPart, LlmCompletion, LlmEvent, LlmMessage, LlmRequest, LlmTextDelta, LlmToolCall } from '@kuroko/contracts/llm';
-import { readSubagentResultName, type DelegateTaskEvent, type DelegateTaskRequest, type DelegateTaskResult, type ToolId } from '@kuroko/contracts/tools';
+import { readSubagentResultName, type DelegateTaskApiRequest, type DelegateTaskEvent, type DelegateTaskResult, type ToolId } from '@kuroko/contracts/tools';
 import { createSubagentBatch, runToolCall, toolDeclarations } from '@kuroko/tool-runtime';
 import { chatInstructionActivity, createChatActivity, recordModelRequest } from '@kuroko/tool-runtime/chatActivity';
 import { toLlmMessages } from '@kuroko/tool-runtime/chatHistory';
@@ -130,7 +130,7 @@ export async function streamChatReply(
       activeSubagents = [...activeSubagents, { id, name: request.name }];
       onSubagentActivity(activeSubagents);
       try {
-        const result = await requestSubagent(session, request, signal, (entry) => {
+        const result = await requestSubagent(session, { ...request, chatId }, signal, (entry) => {
           const nested = { ...entry, id: `${agent.id}/${entry.id}`, agentId: agent.id };
           nestedEntries.set(nested.id, nested);
           onActivity(nested);
@@ -173,7 +173,7 @@ export async function streamChatReply(
 }
 
 async function requestSubagent(
-  session: ActiveSession, body: DelegateTaskRequest, signal: AbortSignal, onActivity: (entry: ChatActivityEntry) => void,
+  session: ActiveSession, body: DelegateTaskApiRequest, signal: AbortSignal, onActivity: (entry: ChatActivityEntry) => void,
 ): Promise<DelegateTaskResult> {
   try {
     const response = await sessionResponse(session, '/llm/delegate', {

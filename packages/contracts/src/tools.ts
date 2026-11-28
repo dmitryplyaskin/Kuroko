@@ -3,11 +3,16 @@ import type { ConnectionPreset } from './connectionSettings';
 import type { ChatActivityEntry, ChatToolCall } from './chat';
 import type { LlmErrorBody } from './llm';
 
-export const agentToolIds = ['roll_dice', 'resolveCheck', 'getRollDetails', 'test_echo'] as const;
+export const worldLookupToolIds = ['searchWorld', 'getWorldEntries'] as const;
+export const agentToolIds = ['roll_dice', 'resolveCheck', 'getRollDetails', 'test_echo', ...worldLookupToolIds] as const;
 export const toolIds = [...agentToolIds, 'subagent'] as const;
 
 export type AgentToolId = (typeof agentToolIds)[number];
 export type ToolId = (typeof toolIds)[number];
+export type WorldEntryRef = { entryId: string; sectionId?: string };
+export type WorldEntrySource = { ref: WorldEntryRef; title: string; sectionTitle?: string };
+export type WorldSearchResult = { matches: (WorldEntrySource & { snippet: string })[] };
+export type WorldEntriesResult = { entries: (WorldEntrySource & { content: string })[]; missing: WorldEntryRef[] };
 export type ToolPreset = Preset & { enabled: ToolId[] };
 export type ToolsResponse = {
   enabled: ToolId[];
@@ -29,6 +34,7 @@ export const subagentHistoryTextLimit = 64_000;
 export type DelegateTaskInput = { task: string; name?: string; agentId?: string };
 export type SubagentTurn = { task: string; answer: string };
 export type DelegateTaskRequest = DelegateTaskInput & { history?: SubagentTurn[] };
+export type DelegateTaskApiRequest = DelegateTaskRequest & { chatId?: string };
 export type DelegateTaskResult = (
   { result: { answer: string; name?: string; rollIds?: string[] }; isError?: never } | { result: string; isError: true }
 ) & { toolCalls?: ChatToolCall[] };
@@ -59,6 +65,10 @@ export function isToolId(value: unknown): value is ToolId {
 
 export function isAgentToolId(value: unknown): value is AgentToolId {
   return agentToolIds.some((id) => id === value);
+}
+
+export function isWorldLookupToolId(value: unknown): value is (typeof worldLookupToolIds)[number] {
+  return worldLookupToolIds.some((id) => id === value);
 }
 
 export function isAgentToolSelection(value: unknown): value is AgentToolId[] {

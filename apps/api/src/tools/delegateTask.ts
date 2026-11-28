@@ -1,6 +1,6 @@
 import type { ChatActivityEntry, ChatToolCall } from '@kuroko/contracts/chat';
 import type { LlmMessage, LlmTool } from '@kuroko/contracts/llm';
-import { delegatedAnswerLimit, type DelegateTaskRequest, type DelegateTaskResult } from '@kuroko/contracts/tools';
+import { delegatedAnswerLimit, isWorldLookupToolId, type DelegateTaskRequest, type DelegateTaskResult } from '@kuroko/contracts/tools';
 import { runToolCall, toolDeclarations } from '@kuroko/tool-runtime';
 import { createChatActivity, recordModelRequest } from '@kuroko/tool-runtime/chatActivity';
 import { randomUUID } from 'node:crypto';
@@ -9,6 +9,7 @@ import type { createAgentsStore } from '../agents/agentsStore';
 import { PromptTemplateError, type createPromptRenderer } from '../instructions/promptTemplate';
 import { LlmError } from '../llm/llmErrors';
 import type { createLlmService } from '../llm/llmService';
+import type { createWorldLookup } from '../realms/worldLookup';
 import type { createToolsStore } from './toolsStore';
 
 const maxToolRounds = 16;
@@ -18,7 +19,7 @@ export function createSubagentToolDescriptions(
   tools: Pick<ReturnType<typeof createToolsStore>, 'temporaryAgentTools'>,
   renderPrompt: ReturnType<typeof createPromptRenderer>,
 ) {
-  return (userId: number, declarations: LlmTool[]) => {
+  return (userId: number, declarations: LlmTool[], hasChatWorld = false) => {
     if (!declarations.some(({ name }) => name === 'subagent')) return declarations;
     const catalog = agents.catalog(userId).flatMap((agent) => {
       const description = renderAgentDescription(renderPrompt, userId, agent);
@@ -30,6 +31,7 @@ export function createSubagentToolDescriptions(
       description: [
         tool.description,
         temporaryTools.length ? `Tools for temporary agents: ${temporaryTools.join(', ')}.` : 'Temporary agents have no tools.',
+        !hasChatWorld && temporaryTools.some(isWorldLookupToolId) && 'Temporary agents can use world lookup tools when the chat has a linked world.',
         catalog.length && `Choose a saved agent by its description and pass its id as agentId: ${JSON.stringify(catalog)}`,
       ].filter(Boolean).join('\n'),
     } : tool);
@@ -41,9 +43,10 @@ export function createDelegateTask(
   tools: Pick<ReturnType<typeof createToolsStore>, 'list' | 'subagentPresetId' | 'temporaryAgentTools'>,
   agents: Pick<ReturnType<typeof createAgentsStore>, 'find'>,
   renderPrompt: ReturnType<typeof createPromptRenderer>,
+  findWorld: ReturnType<typeof createWorldLookup>,
 ) {
   return async (userId: number, { task, name: instanceName, agentId, history = [] }: DelegateTaskRequest, signal: AbortSignal,
-    onActivity?: (entry: ChatActivityEntry, signal: AbortSignal) => Promise<void>): Promise<DelegateTaskResult> => {
+    onActivity?: (entry: ChatActivityEntry, signal: AbortSignal) => Promise<void>, chatWorldId?: string): Promise<DelegateTaskResult> => {
     signal.throwIfAborted();
     const enabled = tools.list(userId);
     if (!enabled.includes('subagent')) return { result: 'Tool is not enabled.', isError: true };
@@ -60,10 +63,12 @@ export function createDelegateTask(
       { role: 'assistant', parts: [{ type: 'text', text: answer }] },
     ]);
     const allowedTools = agent?.tools ?? tools.temporaryAgentTools(userId, enabled);
+    const worldId = agent?.worldId ?? chatWorldId;
+    const worldLookup = allowedTools.some(isWorldLookupToolId) ? findWorld(userId, worldId) : undefined;
     let customInstructions: string | undefined;
     if (agent) {
       try {
-        customInstructions = renderPrompt(userId, { agent: { name: name ?? agent.name } }, agent.worldId)(agent.instructions).trim();
+        customInstructions = renderPrompt(userId, { agent: { name: name ?? agent.name } }, worldId)(agent.instructions).trim();
       } catch (error) {
         if (!(error instanceof PromptTemplateError)) throw error;
         return { result: 'The saved agent instructions could not be rendered.', isError: true };
@@ -79,7 +84,7 @@ export function createDelegateTask(
       ...(customInstructions ? [`Saved agent instructions:\n${customInstructions}`] : []),
     ].filter(Boolean).join('\n');
     const messages: LlmMessage[] = [{ role: 'system', content: instructions }, ...prior, { role: 'user', content: task }];
-    const declarations = toolDeclarations(allowedTools);
+    const declarations = toolDeclarations(allowedTools, worldLookup);
     const trace: ChatToolCall[] = [];
     const timeout = AbortSignal.timeout(120_000);
     const runSignal = AbortSignal.any([signal, timeout]);
@@ -115,10 +120,10 @@ export function createDelegateTask(
         const results = await Promise.all(calls.map(async (call) => {
           const activity = start?.('tool', { arguments: call.arguments }, call.name);
           await activity?.ready;
-          const result = await runToolCall(call, allowedTools, { signal: runSignal, id: `sub_${randomUUID()}`, history: trace });
+          const result = await runToolCall(call, allowedTools, { signal: runSignal, id: `sub_${randomUUID()}`, history: trace, worldLookup });
           await activity?.finish(result.entry.isError ? 'failed' : 'completed', {
             result: result.entry.result,
-            ...(result.message.content !== result.entry.result && { modelResult: result.message.content }),
+            ...(call.name !== 'getWorldEntries' && result.message.content !== result.entry.result && { modelResult: result.message.content }),
           });
           return result;
         }));

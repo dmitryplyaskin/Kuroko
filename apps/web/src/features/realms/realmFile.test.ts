@@ -5,15 +5,24 @@ import { crc32 } from 'node:zlib';
 import { readRealmFile } from './realmFile';
 import { readSillyTavernPng, type ImportLabels } from './sillyTavernCard';
 
-const labels: ImportLabels = { start: 'Start', alternateStart: (number) => `Start ${number + 1}` };
+const labels: ImportLabels = { start: 'Start', alternateStart: (number) => `Start ${number + 1}`, loreEntry: (number) => `Entry ${number}` };
 const data = {
   name: 'Лина', description: 'Механик', personality: 'Любопытная', mes_example: 'Привет!',
   scenario: 'На станции', first_mes: 'Заходи!', alternate_greetings: ['', 'Ты слышал сигнал?'],
   creator: 'Автор', creator_notes: 'Заметки', character_version: '1.0', tags: ['космос', 'космос'],
-  character_book: { entries: [{ content: 'Запись лора' }] }, system_prompt: 'Системный промпт',
+  character_book: { entries: [
+    { id: 0, name: 'Причал', comment: 'Заметка', content: 'Между скалами.', keys: [' Гавань ', '/порт/i', '', 2],
+      secondary_keys: ['доки, склад', 'Гавань'], enabled: false, insertion_order: 20 },
+    { id: 0, comment: 'Старый маяк', content: 'Горит даже днём.' },
+    { content: 'Скрытый вход', keys: ['Северный склон'] },
+    { content: 'Запись без названия' },
+    { name: 'Без текста', content: '  ' },
+    null,
+  ] },
+  system_prompt: 'Системный промпт',
 };
 
-test('imports a SillyTavern JSON as a valid realm with linked starts and leaves lore and prompt instructions out', async () => {
+test('imports SillyTavern JSON with linked starts, lore text, and trigger keys as tags', async () => {
   const card = { spec: 'chara_card_v2', spec_version: '2.0', data };
   const result = await readRealmFile(new File([JSON.stringify(card)], 'lina.json'), labels);
   assert.equal(result.source, 'sillytavern');
@@ -30,7 +39,15 @@ test('imports a SillyTavern JSON as a valid realm with linked starts and leaves 
   assert.equal(realm.author, 'Автор');
   assert.equal(realm.authorNotes, 'Заметки');
   assert.equal(realm.version, '1.0');
-  assert.equal(realm.lorebook, undefined);
+  assert.deepEqual(realm.lorebook?.map(({ id, ...entry }) => {
+    assert.ok(id);
+    return entry;
+  }), [
+    { title: 'Причал', content: 'Между скалами.', tags: ['Гавань', '/порт/i', 'доки, склад'] },
+    { title: 'Старый маяк', content: 'Горит даже днём.' },
+    { title: 'Северный склон', content: 'Скрытый вход', tags: ['Северный склон'] },
+    { title: 'Entry 4', content: 'Запись без названия' },
+  ]);
   assert.ok(!JSON.stringify(realm).includes(data.system_prompt));
 });
 
@@ -62,11 +79,16 @@ function pngWithCard(ccv3: string) {
     metadata('ccv3', ccv3), image.subarray(-12)]);
 }
 
-test('reads UTF-8 card metadata from PNG, prefers ccv3 and falls back to chara when needed', async () => {
-  const v3 = { spec: 'chara_card_v3', spec_version: '3.0', data: { ...data, name: 'Серафима' } };
+test('reads UTF-8 card and lore metadata from PNG, preferring ccv3 with a chara fallback', async () => {
+  const v3 = { spec: 'chara_card_v3', spec_version: '3.0', data: { ...data, name: 'Серафима',
+    character_book: { entries: [{ comment: 'Карта', content: 'Под сундуком.', keys: ['маршрут'] }] } } };
   const bytes = pngWithCard(Buffer.from(JSON.stringify(v3)).toString('base64'));
-  assert.equal(readSillyTavernPng(bytes, labels)?.title, 'Серафима');
-  assert.equal(readSillyTavernPng(pngWithCard('not base64!'), labels)?.title, 'Лина');
+  const preferred = readSillyTavernPng(bytes, labels);
+  const fallback = readSillyTavernPng(pngWithCard('not base64!'), labels);
+  assert.equal(preferred?.title, 'Серафима');
+  assert.deepEqual(preferred.lorebook?.[0]?.tags, ['маршрут']);
+  assert.equal(fallback?.title, 'Лина');
+  assert.deepEqual(fallback.lorebook?.[0]?.tags, ['Гавань', '/порт/i', 'доки, склад']);
   assert.equal(readSillyTavernPng(bytes.subarray(0, -1), labels), undefined);
   await assert.rejects(readRealmFile(new File([image], 'plain.png'), labels), { code: 'realm_file_png_card' });
 });

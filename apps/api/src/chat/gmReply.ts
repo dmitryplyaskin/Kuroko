@@ -1,12 +1,13 @@
 import type { SavedChat } from '@kuroko/contracts/chat';
 import { CodedError } from '@kuroko/contracts/errors';
 import type { JsonObject, LlmMessage, LlmTool } from '@kuroko/contracts/llm';
-import type { ToolId } from '@kuroko/contracts/tools';
+import { isWorldLookupToolId, type ToolId } from '@kuroko/contracts/tools';
 import { createSubagentBatch, recentNamedSubagents, runToolCall, toolDeclarations } from '@kuroko/tool-runtime';
 import { chatInstructionActivity } from '@kuroko/tool-runtime/chatActivity';
 import { randomUUID } from 'node:crypto';
 import type { createLlmService } from '../llm/llmService';
 import type { createChatPrompt } from '../instructions/chatPrompt';
+import type { createWorldLookup } from '../realms/worldLookup';
 import type { createDelegateTask, createSubagentToolDescriptions } from '../tools/delegateTask';
 import type { createChatStore, PrivateTurn } from './chatStore';
 
@@ -44,10 +45,12 @@ export function createGmReply(
   delegateTask: ReturnType<typeof createDelegateTask>,
   describeTools: ReturnType<typeof createSubagentToolDescriptions>,
   preparePrompt: ReturnType<typeof createChatPrompt>,
+  findWorld: ReturnType<typeof createWorldLookup>,
 ) {
   return async (userId: number, chat: SavedChat, signal: AbortSignal, replaceId?: number) => {
     const enabled = enabledTools(userId);
-    const tools = describeTools(userId, [...toolDeclarations(enabled), publishScene]);
+    const worldLookup = enabled.some(isWorldLookupToolId) ? findWorld(userId, chat.realmId) : undefined;
+    const tools = describeTools(userId, [...toolDeclarations(enabled, worldLookup), publishScene], Boolean(chat.realmId));
     const history = replaceId === undefined ? chat.messages : chat.messages.slice(0, -1);
     const privateTurns = store.privateTurns(userId, chat.id).filter(({ replyId }) => replyId !== replaceId);
     const notesByReply = new Map(privateTurns.flatMap(({ replyId, turn }) =>
@@ -101,12 +104,12 @@ export function createGmReply(
       }
       if (round === 16) break;
 
-      const runSubagent = createSubagentBatch(privateCalls, (input, signal) => delegateTask(userId, input, signal));
+      const runSubagent = createSubagentBatch(privateCalls, (input, signal) => delegateTask(userId, input, signal, undefined, chat.realmId));
       const results = await Promise.all(calls.map((call) => {
         if (call.name !== publishScene.name) {
           return runToolCall(call, enabled, {
             signal, id: `gm_${randomUUID()}`, history: callHistory,
-            delegateTask: runSubagent,
+            delegateTask: runSubagent, worldLookup,
           });
         }
         const message: Extract<LlmMessage, { role: 'tool' }> = {

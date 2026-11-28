@@ -75,6 +75,7 @@ export function RealmLibrary({ session, criteria, onCriteria, onOpen, onCreate }
     pick({ file, labels: {
       start: t('realms.importStart'),
       alternateStart: (index) => t('realms.importAlternateStart', { number: number.format(index) }),
+      loreEntry: (index) => t('realms.importLoreEntry', { number: number.format(index) }),
     } });
   }
 

@@ -1,13 +1,15 @@
 import { isAgentId } from '@kuroko/contracts/agents';
 import type { ChatToolCall } from '@kuroko/contracts/chat';
 import type { JsonObject, JsonValue, LlmMessage, LlmTool, LlmToolCall } from '@kuroko/contracts/llm';
-import { delegatedTaskLimit, isToolId, readDelegatedTask, readSubagentName, subagentNameLimit, toolIds, type ToolId } from '@kuroko/contracts/tools';
+import { delegatedTaskLimit, isToolId, isWorldLookupToolId, readDelegatedTask, readSubagentName, subagentNameLimit, toolIds, type ToolId } from '@kuroko/contracts/tools';
 import { getRollDetails, rollDetailsDeclaration } from './getRollDetails';
 import { resolveCheck, resolveCheckDeclaration } from './resolveCheck';
 import { rollDice, rollDiceDeclaration } from './rollDice';
 import type { RunSubagent } from './subagents';
+import { getWorldEntries, getWorldEntriesDeclaration, searchWorld, searchWorldDeclaration, type WorldLookup } from './worldLookup';
 
 export { createSubagentBatch, recentNamedSubagents } from './subagents';
+export type { WorldLookup } from './worldLookup';
 
 type ToolResult = { result: JsonValue; modelResult?: JsonValue; replyResult?: JsonValue; isError?: true };
 type ToolContext = {
@@ -15,6 +17,7 @@ type ToolContext = {
   signal: AbortSignal;
   history: readonly ChatToolCall[];
   delegateTask?: RunSubagent;
+  worldLookup?: WorldLookup;
 };
 type ToolDefinition = {
   declaration: LlmTool;
@@ -34,6 +37,14 @@ const tools: Record<ToolId, ToolDefinition> = {
   getRollDetails: {
     declaration: rollDetailsDeclaration,
     run: (args, { history }) => getRollDetails(args, history),
+  },
+  searchWorld: {
+    declaration: searchWorldDeclaration,
+    run: (args, { worldLookup }) => worldLookup ? searchWorld(args, worldLookup) : noWorld,
+  },
+  getWorldEntries: {
+    declaration: getWorldEntriesDeclaration,
+    run: (args, { worldLookup }) => worldLookup ? getWorldEntries(args, worldLookup) : noWorld,
   },
   test_echo: {
     declaration: {
@@ -85,8 +96,11 @@ const tools: Record<ToolId, ToolDefinition> = {
   },
 };
 
-export function toolDeclarations(enabled: readonly ToolId[]) {
-  return toolIds.filter((id) => enabled.includes(id)).map((id) => tools[id].declaration);
+const noWorld = { result: 'No world is available for this run.', isError: true } satisfies ToolResult;
+
+export function toolDeclarations(enabled: readonly ToolId[], worldLookup?: WorldLookup) {
+  return toolIds.filter((id) => enabled.includes(id) && (worldLookup || !isWorldLookupToolId(id)))
+    .map((id) => tools[id].declaration);
 }
 
 export async function runToolCall(

@@ -1,6 +1,6 @@
 import type { JsonObject } from '@kuroko/contracts/llm';
 import type { ToolId } from '@kuroko/contracts/tools';
-import { CircleCheck, Dices, History, Radio, Workflow, type LucideIcon } from 'lucide-react';
+import { BookOpen, CircleCheck, Dices, History, Radio, Search, Workflow, type LucideIcon } from 'lucide-react';
 import type { MessageKey } from '../../shared/i18n/i18n';
 type ToolDefinition = {
   icon: LucideIcon;
@@ -51,6 +51,20 @@ export const tools: Record<ToolId, ToolDefinition> = {
     description: 'tools.echoDescription',
     parameters: [{ name: 'text', description: 'tools.echoText' }],
     example: { text: 'ping' },
+  },
+  searchWorld: {
+    icon: Search,
+    label: 'tools.worldSearch',
+    description: 'tools.worldSearchDescription',
+    parameters: [{ name: 'query', description: 'tools.worldSearchQuery' }],
+    example: { query: ['Grey Harbour', 'smugglers'] },
+  },
+  getWorldEntries: {
+    icon: BookOpen,
+    label: 'tools.worldEntries',
+    description: 'tools.worldEntriesDescription',
+    parameters: [{ name: 'refs', description: 'tools.worldEntriesRefs' }],
+    example: { refs: [{ entryId: 'grey-harbour' }, { sectionId: 'factions', entryId: 'smugglers' }] },
   },
   subagent: {
     icon: Workflow,

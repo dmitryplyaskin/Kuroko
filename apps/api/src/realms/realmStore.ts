@@ -1,5 +1,5 @@
 import {
-  realmDocumentsEqual, realmSearchKey, realmSorts, type Realm, type RealmFilterOption, type RealmFilterOptions, type RealmListQuery,
+  realmDocumentsEqual, realmSearchKey, realmSorts, type Realm, type RealmEntry, type RealmFilterOption, type RealmFilterOptions, type RealmListQuery,
   type RealmSort, type RealmStartsFilter, type RealmSummary, type SavedRealm, type UpdateRealm,
 } from '@kuroko/contracts/realms';
 import type { Database } from 'bun:sqlite';
@@ -37,11 +37,15 @@ const ordering: Record<RealmSort, string> = {
 
 function indexRealm(realm: Realm) {
   const text = [realm.title, realm.base, realm.description, realm.author, realm.version, realm.authorNotes, ...(realm.tags ?? [])];
+  function addEntry({ title, content, tags }: RealmEntry) {
+    text.push(title, content);
+    for (const tag of tags ?? []) text.push(tag);
+  }
   for (const character of realm.characters ?? []) text.push(character.title, character.summary, character.content);
-  for (const entry of realm.lorebook ?? []) text.push(entry.title, entry.content);
+  for (const entry of realm.lorebook ?? []) addEntry(entry);
   for (const section of realm.sections ?? []) {
     text.push(section.title);
-    for (const entry of section.entries) text.push(entry.title, entry.content);
+    for (const entry of section.entries) addEntry(entry);
   }
   for (const start of realm.starts ?? []) text.push(start.title, start.scenario ?? '', start.greeting ?? '');
   for (const role of realm.playerRoles ?? []) text.push(role.title, role.name, role.description);

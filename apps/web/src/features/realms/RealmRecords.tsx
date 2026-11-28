@@ -1,15 +1,16 @@
 import { TextInput } from '@mantine/core';
-import { realmSearchKey, realmSearchMaxLength, type RealmCharacter, type RealmPlayerRole, type RealmStart } from '@kuroko/contracts/realms';
+import { realmSearchKey, realmSearchMaxLength, type RealmCharacter, type RealmEntry, type RealmPlayerRole, type RealmStart } from '@kuroko/contracts/realms';
 import { Search } from 'lucide-react';
 import { useI18n } from '../../shared/i18n/i18n';
 import { RealmAvatar } from './RealmAvatar';
 import classes from './Realms.module.css';
 
-export type RealmRecord = RealmCharacter | RealmStart | RealmPlayerRole;
+export type EditableRealmEntry = RealmEntry & Pick<RealmCharacter, 'summary' | 'avatar'>;
+export type RealmRecord = EditableRealmEntry | RealmStart | RealmPlayerRole;
 
 export function recordMatches(record: RealmRecord, search: string) {
   if (!search) return true;
-  const content = 'content' in record ? [record.summary, record.content]
+  const content = 'content' in record ? [record.summary, record.content, ...(record.tags ?? [])]
     : 'descriptionMode' in record ? [record.name, record.description] : [record.scenario, record.greeting];
   return [record.title, ...content].some((value) => value && realmSearchKey(value).includes(search));
 }
