@@ -1282,8 +1282,14 @@ test('uses saved world variables and start context in chat and game master instr
     expect(sent[0]).toBe(active.text);
     expect(sent[1]).toContain(gmText);
     expect(scene.activity?.[0]?.entries[0]).toMatchObject({ kind: 'instruction', details: { instruction: gmText } });
-    const agentResult = await request('/llm/delegate', { method: 'POST', cookie, body: { agentId: savedAgent.id, name: 'Вестник', task: 'Опиши город.' } });
+    const agentResult = await request('/llm/delegate', {
+      method: 'POST', cookie, headers: { Accept: 'text/event-stream' },
+      body: { agentId: savedAgent.id, name: 'Вестник', task: 'Опиши город.' },
+    });
     expect(agentResult.status).toBe(200);
+    const events = (await agentResult.text()).split('\n').filter((line) => line.startsWith('data: ')).map((line) => JSON.parse(line.slice(6)));
+    expect(events[0]).toMatchObject({ type: 'activity', entry: { kind: 'instruction', details: { instruction: 'Вестник · 3' } } });
+    expect(events[1]).toMatchObject({ type: 'activity', entry: { kind: 'model', status: 'running' } });
     expect(sent[2]).toContain('Saved agent instructions:\nВестник · 3');
   } finally {
     mock.mockRestore();

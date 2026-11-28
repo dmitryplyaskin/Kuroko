@@ -134,6 +134,9 @@ export function chatLogTurns(entries: ActivityEntry[], messages: ChatMessage[], 
 export function agentLogTurns(tasks: AgentTask[]): LogTurn[] {
   return tasks.map(({ entry, activity }, index) => {
     const rows: LogRow[] = [];
+    const instruction = activity.find((event): event is LogEvent => event.agentId === entry.id && event.kind === 'instruction');
+    const instructionText = instruction && loggedInstruction(instruction);
+    if (instruction && instructionText) rows.push(eventRow({ ...instruction, details: { instruction: instructionText } }));
     if (typeof entry.details.task === 'string') {
       rows.push({ key: `${entry.key}-task`, kind: 'user', time: entry.time, text: entry.details.task });
     }

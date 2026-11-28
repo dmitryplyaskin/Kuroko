@@ -2,7 +2,7 @@ import type { ChatActivityEntry, ChatToolCall } from '@kuroko/contracts/chat';
 import type { LlmMessage, LlmTool } from '@kuroko/contracts/llm';
 import { delegatedAnswerLimit, isWorldLookupToolId, type DelegateTaskRequest, type DelegateTaskResult } from '@kuroko/contracts/tools';
 import { runToolCall, toolDeclarations } from '@kuroko/tool-runtime';
-import { createChatActivity, recordModelRequest } from '@kuroko/tool-runtime/chatActivity';
+import { chatInstructionActivity, createChatActivity, recordModelRequest } from '@kuroko/tool-runtime/chatActivity';
 import { randomUUID } from 'node:crypto';
 import { renderAgentDescription } from '../agents/agentDescription';
 import type { createAgentsStore } from '../agents/agentsStore';
@@ -92,6 +92,7 @@ export function createDelegateTask(
     const start = onActivity && createChatActivity((entry) => onActivity(entry, runSignal));
 
     try {
+      if (onActivity && customInstructions) await onActivity(chatInstructionActivity(customInstructions), runSignal);
       for (let round = 0; round <= maxToolRounds; round++) {
         runSignal.throwIfAborted();
         const request = { presetId, messages, tools: declarations };

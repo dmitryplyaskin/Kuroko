@@ -113,7 +113,7 @@ test('keeps saved tool placement and shows only new text from a live or stopped 
   ]);
 });
 
-test('shows each tool and model only in the log of the session that ran it', () => {
+test('shows instructions, tools, and models only in their own agent log', () => {
   const rootCall = {
     ...event('3', 'tool', {
       callId: 'call-outer', arguments: { name: 'Первый', task: 'Проверь даты' },
@@ -130,7 +130,9 @@ test('shows each tool and model only in the log of the session that ran it', () 
   const second = { ...event('7', 'agent', { task: 'Найди ошибку', callId: 'call-inner' }), name: 'Второй', agentId: first.id };
   const view = chatActivityView([{ promptId: prompt.id, entries: [
     event('1', 'reply'), model('2', 'Делегирую.'), rootCall, first,
+    { ...event('4/0', 'instruction', { instruction: 'Сверяй даты.', systemOnly: true }), agentId: first.id, time: first.time },
     { ...model('5', 'Ищу даты.'), agentId: first.id }, secondCall, second,
+    { ...event('7/0', 'instruction', { instruction: 'Проверь источники.', systemOnly: true }), agentId: second.id, time: second.time },
     { ...model('8', 'Ищу ошибку.'), agentId: second.id },
     { ...event('9', 'tool'), name: 'internal', agentId: second.id },
     model('10', 'Всё готово.'),
@@ -143,10 +145,13 @@ test('shows each tool and model only in the log of the session that ran it', () 
   assert.equal(main[2]?.event?.targetAgentKey, rootAgent!.key);
   assert.deepEqual(main[2]?.event?.details.result, { answer: 'Даты проверены' });
   const firstLog = agentLogTurns(rootAgent!.tasks)[0]!.rows;
-  assert.deepEqual(names(firstLog), ['Проверь даты', 'Ищу даты.', 'delegate_task']);
-  assert.equal(firstLog[2]?.event?.targetAgentKey, childAgent!.key);
+  assert.deepEqual(names(firstLog), ['instruction', 'Проверь даты', 'Ищу даты.', 'delegate_task']);
+  assert.equal(logRowPreview(firstLog[0]!), 'Сверяй даты.');
+  assert.equal(firstLog[3]?.event?.targetAgentKey, childAgent!.key);
   assert.equal(childAgent!.parentKey, rootAgent!.key);
-  assert.deepEqual(names(agentLogTurns(childAgent!.tasks)[0]!.rows), ['Найди ошибку', 'Ищу ошибку.', 'internal']);
+  const childLog = agentLogTurns(childAgent!.tasks)[0]!.rows;
+  assert.deepEqual(names(childLog), ['instruction', 'Найди ошибку', 'Ищу ошибку.', 'internal']);
+  assert.equal(logRowPreview(childLog[0]!), 'Проверь источники.');
 });
 
 test('preserves old agent replies and tools without exposing archived tool traces in the parent log', () => {
