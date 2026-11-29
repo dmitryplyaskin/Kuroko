@@ -1797,6 +1797,44 @@ test('opens chats from owned realms and keeps the selected start with the conver
   expect(empty.replyVariants).toBeUndefined();
 });
 
+test('keeps embedding profiles per account and uses only owned OpenRouter keys', async () => {
+  await register('embedding-settings-owner');
+  await register('embedding-settings-other');
+  const cookie = sessionCookie(await login('embedding-settings-owner')).token;
+  const other = sessionCookie(await login('embedding-settings-other')).token;
+  const path = '/settings/embeddings';
+  const key = await (await addKey(cookie, 'openrouter', 'Embeddings', 'fixture-router-key')).json() as ProviderKey;
+  const settings = { enabled: true, provider: 'openrouter', model: 'openai/text-embedding-3-small', keyId: key.id, minScore: 0.55, revision: 0 };
+  const put = (actor = cookie, body = settings) => request(path, { method: 'PUT', cookie: actor, body });
+  const unauthorized = await put(other);
+  expect(unauthorized.status).toBe(400);
+  expect(await unauthorized.json()).toEqual({ code: 'provider_key_not_found' });
+  let probed = 0;
+  const mock = mockGeneration((url, init) => {
+    expect(url.pathname).toBe('/api/v1/embeddings');
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fixture-router-key');
+    expect(JSON.parse(String(init?.body)).input).toEqual(['Kuroko embedding connection test.']);
+    probed++;
+    return Response.json({ data: [{ index: 0, embedding: [1, 0, 0] }] });
+  });
+  try {
+    const check = await request(`${path}/check`, { method: 'POST', cookie, body: settings });
+    expect(await check.json()).toEqual({ dimensions: 3 });
+    const result = await put();
+    expect(result.status).toBe(200);
+    const state = await result.json();
+    expect(state).toEqual({ settings: { ...settings, revision: 1, dimensions: 3 },
+      keys: [{ id: key.id, name: key.name }], index: { ready: 0, total: 0 } });
+    expect(await (await request(path, { cookie })).json()).toEqual(state);
+    expect((await put()).status).toBe(409);
+    expect(await (await request(path, { cookie: other })).json()).toMatchObject({ settings: { enabled: false, revision: 0 }, keys: [] });
+    expect((await put(cookie, { ...settings, revision: 1, enabled: false })).status).toBe(200);
+    expect(probed).toBe(2);
+  } finally {
+    mock.mockRestore();
+  }
+});
+
 test('lets a saved subagent inherit an owned ordinary chat world and search it', async () => {
   await register('ordinary-world-owner');
   await register('ordinary-world-other');

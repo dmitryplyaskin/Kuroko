@@ -3,6 +3,7 @@ import type { Database } from 'bun:sqlite';
 import { extname, join } from 'node:path';
 import express, { type ErrorRequestHandler } from 'express';
 import { createApiRouter } from './http/apiRouter';
+import type { WorldSearchServices } from './realms/semantic/config';
 
 const handleError: ErrorRequestHandler = (error: unknown, _request, response, next) => {
   if (response.headersSent) {
@@ -22,9 +23,10 @@ const handleError: ErrorRequestHandler = (error: unknown, _request, response, ne
   response.status(500).json(errorBody('server_error'));
 };
 
-type AppOptions = { db: Database; vaultKey: Buffer; secureCookie: boolean; trustProxy?: string; webDir?: string };
+type AppOptions = { db: Database; vaultKey: Buffer; secureCookie: boolean; trustProxy?: string; webDir?: string;
+  worldSearch?: { services: WorldSearchServices; signal: AbortSignal } };
 
-export function createApp({ db, vaultKey, secureCookie, trustProxy, webDir }: AppOptions) {
+export function createApp({ db, vaultKey, secureCookie, trustProxy, webDir, worldSearch }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   if (trustProxy) {
@@ -38,7 +40,7 @@ export function createApp({ db, vaultKey, secureCookie, trustProxy, webDir }: Ap
       return;
     }
     next();
-  }, createApiRouter(db, vaultKey, secureCookie), (_request, response) => {
+  }, createApiRouter(db, vaultKey, secureCookie, worldSearch), (_request, response) => {
     response.status(404).json(errorBody('api_route_not_found'));
   });
 

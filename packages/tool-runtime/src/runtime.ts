@@ -40,7 +40,7 @@ const tools: Record<ToolId, ToolDefinition> = {
   },
   searchWorld: {
     declaration: searchWorldDeclaration,
-    run: (args, { worldLookup }) => worldLookup ? searchWorld(args, worldLookup) : noWorld,
+    run: (args, { worldLookup, signal }) => worldLookup ? searchWorld(args, worldLookup, signal) : noWorld,
   },
   getWorldEntries: {
     declaration: getWorldEntriesDeclaration,

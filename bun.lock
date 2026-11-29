@@ -14,6 +14,7 @@
       "dependencies": {
         "@kuroko/contracts": "workspace:*",
         "@kuroko/tool-runtime": "workspace:*",
+        "@zvec/zvec": "0.8.0",
         "express": "^5.3.0",
         "express-rate-limit": "^8.7.5",
         "minijinja-js": "3.1.0",
@@ -270,6 +271,24 @@
     "@ungap/structured-clone": ["@ungap/structured-clone@1.4.0", "", {}, "sha512-1mEZtMKPM09vDmQt5y7YvmN2+DFTP7Tg0EWXdic8/C6VRnpb33e4ghisCIE3WZjsE2N8mf+QV1Zqh7ZFYLWInQ=="],
 
     "@vitejs/plugin-react": ["@vitejs/plugin-react@6.3.0", "", { "dependencies": { "@rolldown/pluginutils": "^1.0.1" }, "peerDependencies": { "@rolldown/plugin-babel": "^0.1.7 || ^0.2.0 || ^0.3.0", "babel-plugin-react-compiler": "^1.0.0", "oxc-transform-react": ">=0.152.0 <0.157.0", "vite": "^8.0.0" }, "optionalPeers": ["@rolldown/plugin-babel", "babel-plugin-react-compiler", "oxc-transform-react"] }, "sha512-H9E955aVvD2F4zNHCw4eIZbIfF6xKldlh7MNu+hSU7xwQzh65lI/N+CJWqmfhi0PEjDXIt/H7T7J/4wU63KJiw=="],
+
+    "@zvec/bindings-darwin-arm64": ["@zvec/bindings-darwin-arm64@0.8.0", "", { "os": "darwin", "cpu": "arm64" }, "sha512-QBLjpUOYvbYHZc221QFsD/t0x48GFOI7P2a8ai5WDcQ4qcCILppjQ/2CrB9IFcV0i9xYUjtuSkEKZ9P63UT6GA=="],
+
+    "@zvec/bindings-darwin-x64": ["@zvec/bindings-darwin-x64@0.8.0", "", { "os": "darwin", "cpu": "x64" }, "sha512-Nqwx9qdMLyjC2ewaRUTbdiNy0xe5bBybsszFx10NRA7c99h9owbKp6tlezPVEpm/VPRymZJ4C3b5uqsAz4Ho6A=="],
+
+    "@zvec/bindings-linux-arm64": ["@zvec/bindings-linux-arm64@0.8.0", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-m/ShX6wbTHVlF7NenOSJcK+NRb/3+62kOfTNJe4pFmU01APy64P6dq7kXv2jdF0jUJfYqxqTUzf0HdJ51eFOwQ=="],
+
+    "@zvec/bindings-linux-arm64-musl": ["@zvec/bindings-linux-arm64-musl@0.8.0", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-a0yypiTupxghZX24RkN3AcbkvT3g0wuDlw907ZY4psw1FoolwHg9jibdJ89QaeoNBtRDgxRo787nYv1znzomig=="],
+
+    "@zvec/bindings-linux-x64": ["@zvec/bindings-linux-x64@0.8.0", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-n6CpjJ41YHVaU+lp7X+NiRLi+f+wxe/cSAhpfFfLzCZgi1nPxXciJiRRrT8JvUFIPAKUjsVc7mK3CNFARCqFHQ=="],
+
+    "@zvec/bindings-linux-x64-musl": ["@zvec/bindings-linux-x64-musl@0.8.0", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-LwZBBwgm/5IFfB3QKYyWkLx8sOm5Cqam6/D3IV2KWkyusE4a84uLfiYsR5/FRqfnVk/iGynC9KFiklJT+ultng=="],
+
+    "@zvec/bindings-win32-arm64": ["@zvec/bindings-win32-arm64@0.8.0", "", { "os": "win32", "cpu": "arm64" }, "sha512-DvHnJ71wyjSPbtuWE5KJrw/i+BthOoW/yjdOW2HqAsUuhkKBkOgvYDxkFV8Kwz6/T9twQGzh+GkTYULpNOdhjg=="],
+
+    "@zvec/bindings-win32-x64": ["@zvec/bindings-win32-x64@0.8.0", "", { "os": "win32", "cpu": "x64" }, "sha512-6Tg26+4VrmrzNWiYvtQMTlbDWjNUAib4VdLlmDo/pKqzgcQFSF6bDDPUHizH1VfOkgdsctH6tOVvpYNh8Ept6w=="],
+
+    "@zvec/zvec": ["@zvec/zvec@0.8.0", "", { "dependencies": { "detect-libc": "^2.1.2" }, "optionalDependencies": { "@zvec/bindings-darwin-arm64": "0.8.0", "@zvec/bindings-darwin-x64": "0.8.0", "@zvec/bindings-linux-arm64": "0.8.0", "@zvec/bindings-linux-arm64-musl": "0.8.0", "@zvec/bindings-linux-x64": "0.8.0", "@zvec/bindings-linux-x64-musl": "0.8.0", "@zvec/bindings-win32-arm64": "0.8.0", "@zvec/bindings-win32-x64": "0.8.0" }, "hasInstallScript": true }, "sha512-rgAEmGIhi9Mwd6ZWyN7ol6nYtF4Dl2s8gilX8TeLvM0u/EbouG5ocpZkAbfPiRlZP2h4o2k8sqIqrpTZ1htyfA=="],
 
     "accepts": ["accepts@2.0.0", "", { "dependencies": { "mime-types": "^3.0.0", "negotiator": "^1.0.0" } }, "sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng=="],
 

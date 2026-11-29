@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createApp } from './app';
+import { readWorldSearchServices } from './realms/semantic/config';
 import { openDatabase } from './storage/database';
 import { loadVaultKey } from './storage/vaultKey';
 
@@ -29,8 +30,11 @@ if (webDir) {
 const dbPath = join(dataDir, 'kuroko.sqlite');
 const vaultKey = loadVaultKey(dataDir, dbPath, process.env.VAULT_KEY);
 const db = openDatabase(dbPath, vaultKey);
+const shutdown = new AbortController();
 
-createApp({ db, vaultKey, secureCookie, trustProxy: process.env.TRUST_PROXY, webDir }).listen(port, host, (error) => {
+createApp({ db, vaultKey, secureCookie, trustProxy: process.env.TRUST_PROXY, webDir,
+  worldSearch: { services: readWorldSearchServices(process.env, dataDir), signal: shutdown.signal },
+}).listen(port, host, (error) => {
   if (error) {
     console.error('server_listen_failed', error);
     process.exit(1);
@@ -51,4 +55,4 @@ createApp({ db, vaultKey, secureCookie, trustProxy: process.env.TRUST_PROXY, web
     });
     opener.unref();
   }
-});
+}).once('close', () => shutdown.abort());

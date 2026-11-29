@@ -50,7 +50,7 @@ test('a module outside the core bundle adds a lazy screen and a selectable setti
 
   assert.deepEqual(registry.screens.map(({ route }) => route),
     ['#home', '#chat', '#history', '#realms', '#personas', '#notes', '#instructions', '#tools', '#agents', '#settings']);
-  assert.deepEqual(registry.settingsTabs.map(({ key }) => key), ['appearance', 'chat', 'notes', 'connection']);
+  assert.deepEqual(registry.settingsTabs.map(({ key }) => key), ['appearance', 'chat', 'notes', 'connection', 'embeddings']);
 
   await allSettled(workspace.workspaceHashChanged, { scope, params: '#notes' });
   assert.equal(scope.getState(workspace.$screen).moduleId, 'test.notes');

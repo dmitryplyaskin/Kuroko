@@ -18,6 +18,7 @@
     "./realmContext": "./src/realmContext.ts",
     "./realms": "./src/realms.ts",
     "./tools": "./src/tools.ts",
-    "./variables": "./src/variables.ts"
+    "./variables": "./src/variables.ts",
+    "./worldSearchSettings": "./src/worldSearchSettings.ts"
   }
 }

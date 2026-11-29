@@ -9,9 +9,9 @@ export const toolIds = [...agentToolIds, 'subagent'] as const;
 
 export type AgentToolId = (typeof agentToolIds)[number];
 export type ToolId = (typeof toolIds)[number];
-export type WorldEntryRef = { entryId: string; sectionId?: string };
+export type WorldEntryRef = { entryId: string; sectionId?: string; source?: 'character' };
 export type WorldEntrySource = { ref: WorldEntryRef; title: string; sectionTitle?: string };
-export type WorldSearchResult = { matches: (WorldEntrySource & { snippet: string })[] };
+export type WorldSearchResult = { matches: (WorldEntrySource & { snippet: string })[]; mode?: 'hybrid' | 'lexical' };
 export type WorldEntriesResult = { entries: (WorldEntrySource & { content: string })[]; missing: WorldEntryRef[] };
 export type ToolPreset = Preset & { enabled: ToolId[] };
 export type ToolsResponse = {

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { realmFilterKey, realmTagKeys } from '../realms/realmFilterKeys';
 import { defaultChatTitle, lastMessagePreview } from '../chat/chatSummary';
 
-const latestVersion = 26;
+const latestVersion = 28;
 
 function migrateChatSummaries(db: Database) {
   db.exec(`
@@ -383,6 +383,31 @@ export function migrateDatabase(db: Database, vaultKey: Buffer) {
     `);
 
     if (version < 26) migrateChatSummaries(db);
+
+    if (version < 27) db.exec(`
+      CREATE TABLE IF NOT EXISTS world_search_index (
+        profile TEXT NOT NULL,
+        realm_id TEXT NOT NULL,
+        user_id INTEGER NOT NULL,
+        revision INTEGER,
+        retry_at INTEGER NOT NULL DEFAULT 0,
+        lease TEXT,
+        PRIMARY KEY (profile, realm_id)
+      ) STRICT;
+    `);
+
+    if (version < 28) db.exec(`
+      CREATE TABLE IF NOT EXISTS world_search_settings (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+        provider TEXT NOT NULL CHECK (provider IN ('ollama', 'openrouter')),
+        model TEXT NOT NULL,
+        key_id TEXT REFERENCES provider_keys(id) ON DELETE SET NULL,
+        min_score REAL,
+        dimensions INTEGER,
+        revision INTEGER NOT NULL
+      ) STRICT;
+    `);
 
     if (version < latestVersion) db.exec(`PRAGMA user_version = ${latestVersion}`);
   }).immediate();

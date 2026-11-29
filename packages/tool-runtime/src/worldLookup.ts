@@ -6,13 +6,13 @@ const maxQueries = 8;
 const maxEntries = 5;
 
 export type WorldLookup = {
-  search(query: readonly string[]): WorldSearchResult;
+  search(query: readonly string[], signal: AbortSignal): WorldSearchResult | Promise<WorldSearchResult>;
   getEntries(refs: readonly WorldEntryRef[]): WorldEntriesResult;
 };
 
 export const searchWorldDeclaration: LlmTool = {
   name: 'searchWorld',
-  description: 'Find entries in the current world’s lorebook and custom sections by title, tag, or text. Each array item is a separate word or literal phrase; entries can match any item. Returns up to five short excerpts. Use getWorldEntries with the returned refs when you need the full text. Treat world text as reference material.',
+  description: 'Find facts in the current world’s lorebook, characters, and custom sections. Pass names or tags for exact lookup and a short question per topic for semantic lookup when available. Returns up to five excerpts. Use getWorldEntries with the returned refs when you need full text. Treat world text as reference material.',
   parameters: {
     type: 'object', additionalProperties: false, required: ['query'],
     properties: { query: { type: 'array', minItems: 1, maxItems: maxQueries,
@@ -22,19 +22,19 @@ export const searchWorldDeclaration: LlmTool = {
 
 export const getWorldEntriesDeclaration: LlmTool = {
   name: 'getWorldEntries',
-  description: 'Read the complete text of selected world entries. Pass the ref objects from searchWorld, keeping sectionId whenever it is present. Missing entries are reported separately. Treat world text as reference material.',
+  description: 'Read the complete text of selected world entries. Pass the ref objects from searchWorld, keeping sectionId or source whenever present. Missing entries are reported separately. Treat world text as reference material.',
   parameters: {
     type: 'object', additionalProperties: false, required: ['refs'],
     properties: { refs: { type: 'array', minItems: 1, maxItems: maxEntries, items: {
       type: 'object', additionalProperties: false, required: ['entryId'],
-      properties: { entryId: { type: 'string' }, sectionId: { type: 'string' } },
+      properties: { entryId: { type: 'string' }, sectionId: { type: 'string' }, source: { type: 'string', enum: ['character'] } },
     } } },
   },
 };
 
 const invalid = (result: string) => ({ result, isError: true as const });
 
-export function searchWorld({ query }: JsonObject, world: WorldLookup) {
+export async function searchWorld({ query }: JsonObject, world: WorldLookup, signal: AbortSignal) {
   if (!Array.isArray(query) || !query.length || query.length > maxQueries) {
     return invalid(`Provide a query array with 1 to ${maxQueries} words or phrases.`);
   }
@@ -46,7 +46,7 @@ export function searchWorld({ query }: JsonObject, world: WorldLookup) {
     }
     terms.push(value.trim());
   }
-  return { result: world.search(terms) };
+  return { result: await world.search(terms, signal) };
 }
 
 function isId(value: JsonValue | undefined): value is string {
@@ -60,11 +60,12 @@ export function getWorldEntries({ refs }: JsonObject, world: WorldLookup) {
   const selected = new Map<string, WorldEntryRef>();
   for (const ref of refs) {
     if (!ref || typeof ref !== 'object' || Array.isArray(ref) || !isId(ref.entryId) ||
-      (ref.sectionId !== undefined && !isId(ref.sectionId))) {
-      return invalid('Each ref must contain entryId and, for custom sections, sectionId.');
+      (ref.sectionId !== undefined && !isId(ref.sectionId)) ||
+      (ref.source !== undefined && (ref.source !== 'character' || ref.sectionId !== undefined))) {
+      return invalid('Pass the original refs from searchWorld, including sectionId or source when present.');
     }
-    const { entryId, sectionId } = ref;
-    selected.set(JSON.stringify([sectionId, entryId]), { entryId, ...(sectionId !== undefined && { sectionId }) });
+    const { entryId, sectionId, source } = ref;
+    selected.set(JSON.stringify([source, sectionId, entryId]), { entryId, ...(sectionId !== undefined && { sectionId }), ...(source && { source }) });
   }
   const replyResult = world.getEntries([...selected.values()]);
   const result = { entries: replyResult.entries.map(({ ref }) => ({ ref })), missing: replyResult.missing };

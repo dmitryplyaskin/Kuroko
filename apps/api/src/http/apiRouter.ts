@@ -25,12 +25,18 @@ import { createPersonaRouter } from '../personas/personaRouter';
 import { createPersonaStore } from '../personas/personaStore';
 import { createRealmRouter } from '../realms/realmRouter';
 import { createRealmStore } from '../realms/realmStore';
+import { readWorldSearchServices, type WorldSearchServices } from '../realms/semantic/config';
+import { createWorldSearchManager } from '../realms/semantic/manager';
+import { createWorldSearchSettingsRouter } from '../realms/semantic/settingsRouter';
+import { createWorldSearchSettingsStore } from '../realms/semantic/settingsStore';
 import { createWorldLookup } from '../realms/worldLookup';
 import { createDelegateTask, createSubagentToolDescriptions } from '../tools/delegateTask';
 import { createToolsRouter } from '../tools/toolsRouter';
 import { createToolsStore } from '../tools/toolsStore';
 
-export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: boolean) {
+export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: boolean,
+  worldSearch?: { services: WorldSearchServices; signal: AbortSignal },
+) {
   const router = Router();
   const { router: authRouter, requireUser } = createAuthRouter(createAccountStore(db), secureCookie);
   const keys = createProviderKeyStore(db, vaultKey);
@@ -47,7 +53,10 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   const worldExists = (userId: number, id: string) => realms.find(userId, id) !== null;
   const tools = createToolsStore(db);
   const agents = createAgentsStore(db);
-  const worldLookup = createWorldLookup(realms.find);
+  const worldSearchSettings = createWorldSearchSettingsStore(db, keys);
+  const semantic = createWorldSearchManager(db, realms.find, worldSearchSettings, keys, worldSearch?.services ?? readWorldSearchServices({}));
+  if (worldSearch) semantic.start(worldSearch.signal);
+  const worldLookup = createWorldLookup(realms.find, semantic);
   const delegateTask = createDelegateTask(llm, tools, agents, renderPrompt, worldLookup);
   const describeTools = createSubagentToolDescriptions(agents, tools, renderPrompt);
 
@@ -66,6 +75,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   router.use('/settings/instructions', requireUser, createInstructionRouter(instructions, chats.find, worldExists, renderPrompt, preparePrompt));
   router.use('/settings/tools', requireUser, createToolsRouter(tools, presets.listPresets));
   router.use('/settings/connection', requireUser, createConnectionRouter(presets, keys, connections));
+  router.use('/settings/embeddings', requireUser, createWorldSearchSettingsRouter(worldSearchSettings, semantic, keys));
 
   return router;
 }

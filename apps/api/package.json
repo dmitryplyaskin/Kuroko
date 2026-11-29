@@ -6,11 +6,12 @@
   "scripts": {
     "dev": "cd ../.. && bun --watch apps/api/src/server.ts",
     "typecheck": "bun run --bun tsc -p tsconfig.json",
-    "build": "cd ../.. && bun build apps/api/src/server.ts --target=bun --outdir=dist"
+    "build": "cd ../.. && bun build apps/api/src/server.ts --target=bun --external @zvec/zvec --outdir=dist && bun apps/api/package-zvec.ts"
   },
   "dependencies": {
     "@kuroko/contracts": "workspace:*",
     "@kuroko/tool-runtime": "workspace:*",
+    "@zvec/zvec": "0.8.0",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.5",
     "minijinja-js": "3.1.0"
