@@ -208,7 +208,8 @@ test('persists an account’s selected persona and renders it only where prompts
   expect(savedResponse.status).toBe(200);
   const saved = await savedResponse.json() as SavedChat;
   const renderedText = 'Лина в Ривене. {{user}}';
-  expect(saved.messages).toEqual([{ ...messages[0]!, renderedText }]);
+  expect(saved.messages).toEqual([{ ...messages[0]!, renderedText,
+    author: { personaId: persona.id, name: persona.name, avatarId: expect.any(String) } }]);
   expect(saved.title).toBe(chat.title);
   expect(await (await request('/chats', { cookie })).json()).toMatchObject([{ id: chat.id, lastMessage: renderedText }]);
   expect(await (await request(promptPath, { cookie })).json()).toMatchObject({ messages: [{ role: 'user', content: renderedText }] });
@@ -227,6 +228,62 @@ test('persists an account’s selected persona and renders it only where prompts
   expect(await (await select(persona.id)).json()).toEqual(identity);
   expect(await (await select(null)).json()).toEqual({ id: null });
   expect(await (await preview('{{ "empty" if persona is none else persona.name }}')).json()).toEqual({ text: 'empty' });
+});
+
+test('keeps the original persona and avatar with each player message and its copies', async () => {
+  await register('message-author-owner');
+  await register('message-author-other');
+  const cookie = sessionCookie(await login('message-author-owner')).token;
+  const other = sessionCookie(await login('message-author-other')).token;
+  const avatar = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+rHxoAAAAASUVORK5CYII=';
+  const first: CreatePersona = { id: '1'.repeat(32), name: 'Ада', description: '', avatar, variables: [] };
+  const second: CreatePersona = { id: '2'.repeat(32), name: 'Борис', description: '', variables: [] };
+  for (const body of [first, second]) expect((await request('/personas', { method: 'POST', cookie, body })).status).toBe(201);
+  const { id, revision } = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const path = `/chats/${id}`;
+  const open = async (path: string) => (await request(path, { cookie })).json() as Promise<SavedChat>;
+  const select = (id: string) => request('/personas/active', { method: 'PUT', cookie, body: { id } });
+  const save = async (revision: number, messages: ChatMessage[]) => {
+    const response = await request(path, { method: 'PUT', cookie, body: { revision, messages } });
+    expect(response.status).toBe(200);
+    return await response.json() as SavedChat;
+  };
+  const message = (id: number, text: string): ChatMessage => ({ id, role: 'user', text, time: id });
+  const anonymous = message(1, 'Я прихожу один.');
+  const initial = await save(revision, [anonymous]);
+  expect((await select(first.id)).status).toBe(200);
+  const authored = await save(initial.revision, [anonymous, message(2, 'Я оглядываюсь.'), message(3, 'Я стучу.')]);
+  const original = authored.messages[1]!.author!;
+  const avatarPath = `/author-avatars/${original.avatarId}`;
+  expect(original).toEqual({ personaId: first.id, name: first.name, avatarId: expect.stringMatching(/^[a-f0-9]{64}$/) });
+  expect(authored.messages[2]!.author).toEqual(original);
+  expect(db.query('SELECT count(*) AS total FROM chat_author_avatars').get()).toEqual({ total: 1 });
+
+  expect((await select(second.id)).status).toBe(200);
+  const edited = { ...authored.messages[1]!, text: 'Я осматриваю дверь.', edited: true, author: { personaId: second.id, name: 'Подмена' } };
+  const changed = await save(authored.revision, [anonymous, edited, authored.messages[2]!, { ...message(4, 'Я вхожу.'), author: original }]);
+  expect(changed.messages.map(({ author }) => author)).toEqual([undefined, original, original, { personaId: second.id, name: second.name }]);
+  expect(await (await request(path, { method: 'PUT', cookie, body: { revision: authored.revision, messages: changed.messages } })).json()).toEqual(changed);
+
+  const firstPath = `/personas/${first.id}`;
+  expect((await request(firstPath, { method: 'PUT', cookie, body: { revision: 0, name: 'Новое имя', description: '', variables: [] } })).status).toBe(200);
+  expect((await request(firstPath, { method: 'DELETE', cookie, body: { revision: 1 } })).status).toBe(204);
+  expect((await open(path)).messages).toEqual(changed.messages);
+  const image = await request(path + avatarPath, { cookie });
+  expect(image.headers.get('content-type')).toBe('image/png');
+  expect(Buffer.from(await image.arrayBuffer()).toString('base64')).toBe(avatar.split(',')[1]!);
+  expect((await request(path + avatarPath, { cookie: other })).status).toBe(404);
+
+  const copyPath = `/chats/${'3'.repeat(32)}`;
+  expect((await request(`${path}/copy`, { method: 'POST', cookie, body: { id: '3'.repeat(32) } })).status).toBe(201);
+  expect((await open(copyPath)).messages).toEqual(changed.messages);
+  const pruned = await save(changed.revision, changed.messages.filter(({ id }) => id !== 2));
+  expect((await request(path + avatarPath, { cookie })).status).toBe(200);
+  await save(pruned.revision, pruned.messages.filter(({ id }) => id !== 3));
+  expect((await request(path + avatarPath, { cookie })).status).toBe(404);
+  expect((await request(copyPath + avatarPath, { cookie })).status).toBe(200);
+  expect((await request(copyPath, { method: 'DELETE', cookie })).status).toBe(204);
+  expect(db.query('SELECT * FROM chat_author_avatars').all()).toEqual([]);
 });
 
 test('applies persona pins at the matching chat entry and allows manual changes', async () => {

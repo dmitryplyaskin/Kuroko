@@ -1,3 +1,4 @@
+import { readAvatar } from '@kuroko/contracts/avatar';
 import {
   chatActivityKinds, chatActivityStatuses, chatReplyPrompt, readChatTitle,
   type ChatActivityEntry, type ChatActivityTurn, type ChatMessage, type ChatReasoningBlock, type ChatReplyContext, type ChatSnapshot, type ChatToolCall,
@@ -41,6 +42,12 @@ export function createChatRouter(store: ReturnType<typeof createChatStore>, gmRe
     const chat = store.enter(response.locals.user.id, request.params.id);
     if (chat) response.json(chat);
     else response.status(404).json(errorBody('chat_not_found'));
+  });
+  router.get('/:id/author-avatars/:avatarId', (request, response) => {
+    const { id, avatarId } = request.params;
+    const image = /^[a-f0-9]{64}$/.test(avatarId) && readAvatar(store.authorAvatar(response.locals.user.id, id, avatarId));
+    if (image) response.type(image.mime).send(Buffer.from(image.data, 'base64'));
+    else response.sendStatus(404);
   });
   router.get('/:id/status', (request, response) => {
     const userId: number = response.locals.user.id;

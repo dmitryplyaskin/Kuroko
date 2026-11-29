@@ -17,8 +17,7 @@ import { ChatHistory, type ChatHistoryHandle } from './ChatHistory';
 import { ChatMessage, ChatPicture } from './ChatMessage';
 import { $activeSession } from '../../platform/session/model';
 import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
-import { personaAvatarUrl } from '../personas/requests';
-import { $selectedPersona, personaSelectionOpened } from '../personas/selectionModel';
+import { personaSelectionOpened } from '../personas/selectionModel';
 import { useRealmNavigation } from '../realms/useRealmNavigation';
 import { chatDisplayStyle } from './chatDisplayStyle';
 import type { ChatImage, Message } from './message';
@@ -47,7 +46,7 @@ export default function Chat() {
   const {
     session, settings, rows, replyId, replyPhase, activeSubagents, announcement, editor, expandedReasoning, show, hide, openEditor,
     changeDraft, closeEditor, saveEdit, remove, regenerateId, requestRegeneration, variants, selectVariant, toggleReasoning,
-    activity, messages, chatId, chat, entry, openLog, realm, persona, readPersona, gmMode, loading, locked, loadError, saveError, missing, visible, retryLoad, retrySave,
+    activity, messages, chatId, chat, entry, openLog, realm, readPersona, gmMode, loading, locked, loadError, saveError, missing, visible, retryLoad, retrySave,
   } = useUnit({
     session: $activeSession, settings: $appliedChatSettings,
     rows: $chatRows, replyId: $replyId, replyPhase: $replyPhase, activeSubagents: $activeSubagents, announcement: $chatAnnouncement,
@@ -58,12 +57,11 @@ export default function Chat() {
     variants: $chatReplyVariants, selectVariant: replyVariantRequested,
     activity: $chatActivity, messages: $chatMessages, chatId: $chatId, chat: $chatSummary, entry: $chatEntry, openLog: chatLogOpenRequested,
     realm: $chatRealm, gmMode: $chatGmMode,
-    persona: $selectedPersona, readPersona: personaSelectionOpened,
+    readPersona: personaSelectionOpened,
     loading: $chatLoading, locked: $chatLocked, loadError: $chatLoadError, saveError: $chatSaveError, missing: $chatMissing, visible: $chatVisible,
     retryLoad: chatLoadRetryRequested, retrySave: chatSaveRetryRequested,
   });
-  const username = persona?.name ?? session?.user.username ?? '';
-  const userAvatar = persona?.hasAvatar ? personaAvatarUrl(persona.id, persona.revision) : undefined;
+  const username = session?.user.username ?? '';
   const title = useRef<HTMLHeadingElement>(null);
   const chatTab = useRef<HTMLButtonElement>(null);
   const logTab = useRef<HTMLButtonElement>(null);
@@ -112,7 +110,8 @@ export default function Chat() {
     requestRegeneration(id);
   }, [requestRegeneration]);
   const renderMessage = useCallback((message: Message) => (
-    <ChatMessage message={message} username={username} userAvatar={userAvatar} realm={realm ?? undefined}
+    <ChatMessage message={message} username={username} realm={realm ?? undefined}
+      userAvatar={message.author?.avatarId ? `/api/chats/${encodeURIComponent(chatId)}/author-avatars/${message.author.avatarId}` : undefined}
       phase={message.id === replyId && replyPhase ? replyPhase : undefined} locked={locked}
       activeSubagents={message.id === replyId ? activeSubagents : undefined}
       editor={editor?.id === message.id ? editor : undefined}
@@ -120,7 +119,7 @@ export default function Chat() {
       onEdit={openEditor} onDraftChange={updateMessageDraft} onCancelEdit={closeEditor} onSaveEdit={saveEdit}
       onRegenerate={message.id === regenerateId ? regenerate : undefined} variants={variants[message.id]} onSelectVariant={selectVariant}
       onDelete={openDelete} onPreview={openPreview} />
-  ), [username, userAvatar, realm, replyId, replyPhase, activeSubagents, locked, editor, expandedReasoning, setReasoningOpen, openEditor, updateMessageDraft,
+  ), [username, chatId, realm, replyId, replyPhase, activeSubagents, locked, editor, expandedReasoning, setReasoningOpen, openEditor, updateMessageDraft,
     closeEditor, saveEdit, regenerateId, regenerate, variants, selectVariant, openDelete, openPreview]);
 
   useEffect(() => {

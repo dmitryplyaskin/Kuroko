@@ -28,7 +28,7 @@ export const chatApi = {
     sessionRequest<void>(session, `/chats/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   save: (session: ActiveSession, id: string, body: ChatSnapshot) =>
     sessionRequest<SavedChat>(session, `/chats/${encodeURIComponent(id)}`, {
-      method: 'PUT', body: { ...body, messages: body.messages.map(({ renderedText: _renderedText, ...message }) => message) },
+      method: 'PUT', body: { ...body, messages: body.messages.map(({ author: _author, renderedText: _renderedText, ...message }) => message) },
     }),
   selectVariant: (session: ActiveSession, id: string, body: ChatReplyVariantSelection & { revision: number }) =>
     sessionRequest<SavedChat>(session, `/chats/${encodeURIComponent(id)}/reply-variant`, { method: 'PUT', body }),

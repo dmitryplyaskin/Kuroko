@@ -144,7 +144,7 @@ export const ChatMessage = memo(function ChatMessage({
   const { id, time, image, edited } = message;
   const text = chatMessageText(message);
   const assistant = message.role === 'assistant';
-  const author = assistant ? realm?.title ?? t('common.model') : username;
+  const author = assistant ? realm?.title ?? t('common.model') : message.author?.name ?? username;
   const realmAvatar = realm?.hasAvatar ? `/api/realms/${encodeURIComponent(realm.id)}/avatar` : undefined;
   const editing = editor !== undefined;
   const actions = useModuleExtensions('chat.message.actions');

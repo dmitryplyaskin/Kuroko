@@ -1,5 +1,5 @@
 import {
-  chatReplyPrompt, type ChatActivityEntry, type ChatCopyRequest, type ChatCreateRequest, type ChatListItem, type ChatMessage, type ChatRealm, type ChatReplyVariantSelection,
+  chatReplyPrompt, type ChatActivityEntry, type ChatCopyRequest, type ChatCreateRequest, type ChatListItem, type ChatMessage, type ChatMessageAuthor, type ChatRealm, type ChatReplyVariantSelection,
   type ChatNavigationResult, type ChatReplyContext, type ChatSnapshot, type ChatSummary, type ChatToolCall, type ChatVariableChange, type ChatVariableOverride, type SavedChat,
 } from '@kuroko/contracts/chat';
 import { hasTemplateSyntax } from '@kuroko/contracts/instructions';
@@ -7,7 +7,7 @@ import type { LlmAssistantMessage } from '@kuroko/contracts/llm';
 import { orderedRealmRecords, type SavedRealm } from '@kuroko/contracts/realms';
 import { acceptsVariableValue } from '@kuroko/contracts/variables';
 import type { Database } from 'bun:sqlite';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { createChatTemplate } from '../instructions/chatPrompt';
 import { PromptTemplateError, type createPromptRenderer } from '../instructions/promptTemplate';
 import type { createPersonaBindingsStore } from '../personas/personaBindingsStore';
@@ -28,7 +28,7 @@ type ReplyVersion = { message: ChatMessage; activity?: ChatActivityEntry[]; priv
 export function createChatStore(
   db: Database, findRealm: (userId: number, id: string) => SavedRealm | null, renderPrompt: ReturnType<typeof createPromptRenderer>,
   chatTemplate: ReturnType<typeof createChatTemplate>,
-  personas: Pick<ReturnType<typeof createPersonaStore>, 'find' | 'select' | 'selection'>,
+  personas: Pick<ReturnType<typeof createPersonaStore>, 'avatar' | 'find' | 'select' | 'selection'>,
   bindings: Pick<ReturnType<typeof createPersonaBindingsStore>, 'forNewChat' | 'forSavedChat'>,
 ) {
   const list = db.query<ListRow, [number]>(`
@@ -54,6 +54,20 @@ export function createChatStore(
   const update = db.query(`
     UPDATE chats SET updated_at = ?, revision = revision + 1, messages_json = ?, gm_mode = ?, last_message = ?
     WHERE user_id = ? AND id = ?
+  `);
+  const findAuthorAvatar = db.query<{ avatar: string }, [number, string, string]>(`
+    SELECT image.avatar FROM chat_author_avatars AS image JOIN chats AS chat ON chat.id = image.chat_id
+    WHERE chat.user_id = ? AND chat.id = ? AND image.avatar_id = ?
+  `);
+  const insertAuthorAvatar = db.query(`
+    INSERT INTO chat_author_avatars (chat_id, avatar_id, avatar) VALUES (?, ?, ?)
+    ON CONFLICT (chat_id, avatar_id) DO NOTHING
+  `);
+  const pruneAuthorAvatars = db.query(`
+    DELETE FROM chat_author_avatars WHERE chat_id = ? AND avatar_id NOT IN (
+      SELECT json_extract(message.value, '$.author.avatarId')
+      FROM json_each(?) AS message WHERE json_type(message.value, '$.author.avatarId') = 'text'
+    )
   `);
   const listPrivate = db.query<{ replyId: number; turnJson: string }, [number, string]>(`
     SELECT turn.reply_id AS replyId, turn.turn_json AS turnJson
@@ -97,6 +111,14 @@ export function createChatStore(
     ON CONFLICT (chat_id, reply_id) DO UPDATE SET selected_index = excluded.selected_index, archived_json = excluded.archived_json
   `);
   const deleteVariants = db.query('DELETE FROM chat_reply_variants WHERE chat_id = ? AND reply_id = ?');
+
+  function activeAuthor(userId: number): { author: ChatMessageAuthor; avatar?: string } | undefined {
+    const selection = personas.selection(userId);
+    if (selection.id === null) return;
+    const avatar = selection.hasAvatar ? personas.avatar(userId, selection.id) ?? undefined : undefined;
+    const avatarId = avatar ? createHash('sha256').update(avatar).digest('hex') : undefined;
+    return { author: { personaId: selection.id, name: selection.name, avatarId }, avatar };
+  }
 
   function withVariants(chat: SavedChat): SavedChat {
     const variants = listVariants.all(chat.id);
@@ -211,6 +233,9 @@ export function createChatStore(
     if (opening?.realmStart && first?.id === opening.id && first.role === 'assistant') first.realmStart = opening.realmStart;
     const mode = gmMode ?? Boolean(row.gmMode);
     const previousMessages = new Map(chat.messages.map((message) => [message.id, message]));
+    const newAuthor = row.revision === revision && replaceId === undefined &&
+      messages.some(({ id, role }) => role === 'user' && previousMessages.get(id)?.role !== 'user')
+      ? activeAuthor(userId) : undefined;
     let render: ((text: string) => string) | undefined;
     for (const message of messages) {
       if (message.role !== 'user') continue;
@@ -227,6 +252,7 @@ export function createChatStore(
           // Keep the source editable and let prompt preparation report the template error.
         }
       }
+      message.author = previous?.role === 'user' ? previous.author : newAuthor?.author;
     }
     const messagesJson = JSON.stringify(messages);
     const entriesJson = activity && JSON.stringify(activity.entries);
@@ -244,6 +270,7 @@ export function createChatStore(
     } else if (row.messagesJson !== messagesJson) {
       const current = new Map(messages.map((message, position) => [message.id, { message, position }]));
       const previousMessages = chat.messages;
+      let removedAvatar = false;
       for (const [position, previous] of previousMessages.entries()) {
         const next = current.get(previous.id);
         const removed = next?.message.role !== previous.role;
@@ -253,7 +280,10 @@ export function createChatStore(
           if (!removed && previous.role === 'user' && reply?.role === 'assistant') invalidateArchivedContext(id, reply.id, false);
         }
         if (previous.role === 'user') {
-          if (removed) deleteActivity.run(id, previous.id);
+          if (removed) {
+            deleteActivity.run(id, previous.id);
+            removedAvatar ||= Boolean(previous.author?.avatarId);
+          }
           continue;
         }
         const oldPrompt = previousMessages[position - 1];
@@ -263,7 +293,9 @@ export function createChatStore(
         if (removed) deleteVariants.run(id, previous.id);
         else invalidateArchivedContext(id, previous.id, true);
       }
+      if (removedAvatar) pruneAuthorAvatars.run(id, messagesJson);
     }
+    if (newAuthor?.avatar) insertAuthorAvatar.run(id, newAuthor.author.avatarId!, newAuthor.avatar);
     update.run(updatedAt, messagesJson, Number(mode), lastMessagePreview(messages.at(-1)), userId, id);
     if (activity && entriesJson) insertActivity.run(id, activity.promptId, entriesJson);
     return withVariants({ ...chat, updatedAt, revision: revision + 1, messages, gmMode: mode });
@@ -359,10 +391,13 @@ export function createChatStore(
       SELECT ?, reply_id, prompt_id, turn_json FROM chat_private_turns WHERE chat_id = ?`, [id, sourceId]);
     db.run(`INSERT INTO chat_reply_variants (chat_id, reply_id, selected_index, archived_json)
       SELECT ?, reply_id, selected_index, archived_json FROM chat_reply_variants WHERE chat_id = ?`, [id, sourceId]);
+    db.run(`INSERT INTO chat_author_avatars (chat_id, avatar_id, avatar)
+      SELECT ?, avatar_id, avatar FROM chat_author_avatars WHERE chat_id = ?`, [id, sourceId]);
     return readListItem({ ...source, id, title, customTitle, createdAt, updatedAt: createdAt });
   });
 
   return {
+    authorAvatar: (userId: number, id: string, avatarId: string) => findAuthorAvatar.get(userId, id, avatarId)?.avatar,
     list: (userId: number): ChatListItem[] => list.all(userId).map(readListItem),
     find(userId: number, id: string) {
       const row = find.get(userId, id);

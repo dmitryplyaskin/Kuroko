@@ -14,7 +14,7 @@ import { newLocalId } from '../../shared/browser/id';
 import { ApiError, errorCode, type ErrorCode } from '../../shared/http/api';
 import { notify } from '../../shared/notifications/notifications';
 import { inActiveSession, $activeSession, protectedRequestFailed, sessionEnded, type ActiveSession } from '../../platform/session/model';
-import { personaSelectionApplied, runPersonaSelectionChange } from '../personas/selectionModel';
+import { $selectedPersona, personaSelectionApplied, runPersonaSelectionChange } from '../personas/selectionModel';
 import { $enabledTools, $toolSettingsReady } from '../tools/model';
 import { chatApi, streamChatReply, type ChatReplyDelta } from './chatApi';
 import { editMessageText, hasMessageContent, messageDraftTexts, type ActiveSubagent, type Message, type ReplyPhase } from './message';
@@ -487,11 +487,12 @@ function createReply(session: ActiveSession, enabledTools: readonly ToolId[], id
 export const $chatCanSend = $composer.map(canSend);
 export const messageSent = sample({
   clock: chatSendRequested,
-  source: $composer,
-  filter: canSend,
-  fn: ({ session, nextId, draft, enabledTools }) => {
+  source: { composer: $composer, persona: $selectedPersona },
+  filter: ({ composer }) => canSend(composer),
+  fn: ({ composer: { session, nextId, draft, enabledTools }, persona }) => {
     const time = Date.now();
-    const user: Message = { id: nextId, role: 'user', text: draft.trim(), time };
+    const user: Message = { id: nextId, role: 'user', text: draft.trim(), time,
+      ...(persona && { author: { personaId: persona.id, name: persona.name } }) };
     const reply = createReply(session!, enabledTools, nextId + 1, time);
     return { user, reply, draftToRecover: draft };
   },

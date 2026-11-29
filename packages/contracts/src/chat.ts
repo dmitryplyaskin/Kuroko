@@ -23,6 +23,8 @@ export type ChatReasoningBlock = {
   afterToolCallId?: string;
 };
 
+export type ChatMessageAuthor = { personaId: string; name: string; avatarId?: string };
+
 export type ChatMessage = {
   id: number;
   role: 'user' | 'assistant';
@@ -37,6 +39,8 @@ export type ChatMessage = {
   toolCalls?: ChatToolCall[];
   realmStart?: { id: string; title: string };
   replyContext?: ChatReplyContext;
+  /** Persona recorded by the server when a player message is first saved. */
+  author?: ChatMessageAuthor;
 };
 
 export type ChatModel = { provider: Provider; model: string };
