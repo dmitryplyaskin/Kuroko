@@ -506,3 +506,4 @@
   .chat-message { --chat-avatar-size: 40px; --chat-avatar-gap: 8px; --chat-message-inset: 4px; }
   .chat-avatar { inline-size: 30px; block-size: 30px; }
 }
+.chat-variable-footer { padding-block-start: 12px; border-block-start: 1px solid var(--kr-border); }

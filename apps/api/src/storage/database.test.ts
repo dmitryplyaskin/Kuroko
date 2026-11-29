@@ -21,6 +21,7 @@ test('moves the saved embedding configuration into an active preset and retains 
       keyId = createProviderKeyStore(old, vaultKey).create(1, 'openrouter', 'Embeddings', 'fixture-secret')!.id;
       old.exec(`
         DROP TABLE world_search_presets;
+        ALTER TABLE chats DROP COLUMN variable_overrides_json;
         CREATE TABLE world_search_settings (
           user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
           enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
@@ -71,7 +72,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
     const old = openDatabase(path, vaultKey);
     try {
       old.exec('DROP TABLE world_search_presets');
-      old.exec('ALTER TABLE chats DROP COLUMN created_at; ALTER TABLE chats DROP COLUMN last_message; ALTER TABLE chats DROP COLUMN copied_from');
+      old.exec('ALTER TABLE chats DROP COLUMN created_at; ALTER TABLE chats DROP COLUMN last_message; ALTER TABLE chats DROP COLUMN copied_from; ALTER TABLE chats DROP COLUMN variable_overrides_json');
       if (version < 25) old.exec('DROP INDEX chats_realm; ALTER TABLE chats DROP COLUMN realm_id');
       if (version < 24) old.exec('DROP TABLE active_personas');
       if (version < 22) old.exec('DROP TABLE personas');
@@ -140,7 +141,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
 
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 30 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 31 });
       const personas = createPersonaStore(migrated);
       expect(personas.selection(1)).toEqual({ id: null });
       const library = personas.list(1, { ...defaultPersonaQuery, variables: 'with', favorites: true });

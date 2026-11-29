@@ -11,6 +11,7 @@ import { abortFx } from '../../shared/async/abort';
 import { toAvatar } from '../../shared/avatar/avatarFile';
 import { newLocalId } from '../../shared/browser/id';
 import { parseVariableDrafts, variableDrafts, variableDraftsEqual, type VariableDraft } from '../../shared/variables/variableDraft';
+import { createVariableEditor } from '../../shared/variables/variableEditor';
 import { downloadRealmFile, type ImportedRealm } from './realmFile';
 
 type Request = { session: ActiveSession; signal: AbortSignal };
@@ -234,7 +235,6 @@ export const realmEditorOpened = createEvent<string>();
 export const realmEditorClosed = createEvent();
 export const realmLoadRetried = createEvent();
 export const realmEditorDraftChanged = createEvent<{ patch: Partial<Realm>; removed?: boolean }>();
-export const realmEditorVariablesChanged = createEvent<VariableDraft[]>();
 export const realmEditorDraftDiscarded = createEvent();
 export const realmEditorDeleteErrorCleared = createEvent();
 export const realmEditorActionRequested = createEvent<'save' | 'export'>();
@@ -285,7 +285,6 @@ export const $realmEditor = createStore<RealmEditorView | null>(null)
     ? { ...view, avatarOperation: { status: 'error', characterId: params.characterId } } : view)
   .on(realmAvatarRemoved, (view, characterId) => canEdit(view) && hasAvatarTarget(view, characterId)
     ? updateAvatar(view, characterId) : view)
-  .on(realmEditorVariablesChanged, (view, variables) => canEdit(view) ? { ...view, variables, issue: undefined, saveNotice: false } : view)
   .on(realmEditorDraftDiscarded, (view) => canEdit(view) ? {
     ...view, draft: view.baseline, variables: view.baselineVariables, issue: undefined, avatarOperation: undefined, saveNotice: false,
   } : view)
@@ -303,6 +302,10 @@ export const $realmEditor = createStore<RealmEditorView | null>(null)
   .on(realmDeleteFailed, (view, { error }) => view?.status === 'ready' && view.deleting
     ? { ...view, deleting: false, deleteError: errorCode(error) } : view)
   .reset(sessionEnded, deletedRealm, deletedElsewhere);
+
+export const realmVariableEditor = createVariableEditor($realmEditor.map((view) => view?.status === 'ready' ? view.variables : []), true);
+$realmEditor.on(realmVariableEditor.changed, (view, variables) => canEdit(view) ? { ...view, variables, issue: undefined, saveNotice: false } : view);
+realmVariableEditor.$form.reset(realmEditorClosed, realmEditorDraftDiscarded, loadRealmFx, writeRealmFx, deleteRealmFx, sessionEnded);
 
 export const $realmAvatarOperation = $realmEditor.map((view) => view?.status === 'ready' ? view.avatarOperation ?? null : null);
 sample({

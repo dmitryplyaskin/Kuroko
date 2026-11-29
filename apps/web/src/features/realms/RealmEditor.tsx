@@ -8,7 +8,7 @@ import { useI18n, type MessageKey } from '../../shared/i18n/i18n';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
 import {
   $realmEditorDirty, $realmFavoriteError, newRealmId, realmEditorActionRequested, realmEditorClosed, realmEditorDeleteErrorCleared,
-  realmEditorDeleteRequested, realmEditorDraftChanged, realmEditorDraftDiscarded, realmEditorVariablesChanged,
+  realmEditorDeleteRequested, realmEditorDraftChanged, realmEditorDraftDiscarded,
   type RealmEditorState, type RealmSaveIssue,
 } from './model';
 import { AvatarEditor, PreviewableRealmAvatar } from './RealmAvatar';
@@ -21,8 +21,8 @@ import classes from './Realms.module.css';
 
 export function RealmEditor({ editor }: { editor: RealmEditorState }) {
   const { t } = useI18n();
-  const { dirty, close, change, changeVariables, action, discard, remove, clearDeleteError, favoriteError } = useUnit({
-    dirty: $realmEditorDirty, close: realmEditorClosed, change: realmEditorDraftChanged, changeVariables: realmEditorVariablesChanged,
+  const { dirty, close, change, action, discard, remove, clearDeleteError, favoriteError } = useUnit({
+    dirty: $realmEditorDirty, close: realmEditorClosed, change: realmEditorDraftChanged,
     action: realmEditorActionRequested, discard: realmEditorDraftDiscarded, remove: realmEditorDeleteRequested,
     clearDeleteError: realmEditorDeleteErrorCleared, favoriteError: $realmFavoriteError,
   });
@@ -142,8 +142,7 @@ export function RealmEditor({ editor }: { editor: RealmEditorState }) {
           {part === 'starts' && <RecordEditor<RealmStart> items={draft.starts ?? []} invalidIndex={invalidIndex}
             addLabel={t('realms.add.start')} emptyLabel={t('realms.empty.starts')} makeItem={() => ({ id: newRealmId(), title: '' })}
             onChange={(starts) => patch({ starts })} fields={(start, change) => <StartFields realm={draft} start={start} onChange={change} />} />}
-          {part === 'variables' && <RealmVariables variables={variables} issue={issue?.field}
-            onChange={changeVariables} />}
+          {part === 'variables' && <RealmVariables variables={variables} issue={issue?.field} disabled={busy} />}
           {section && <div key={section.id} className={classes['realms-section-editor']}>
             <div className={classes['realms-section-settings']}>
               <TextInput label={t('realms.title.section')} required value={section.title}

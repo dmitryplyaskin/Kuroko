@@ -5,6 +5,7 @@ import { readVariables, type Variable } from './variables';
 export type PersonaDraft = { name: string; description: string; avatar?: string; variables: Variable[] };
 export type SavedPersona = PersonaDraft & { id: string; revision: number; createdAt: number; updatedAt: number };
 export type CreatePersona = PersonaDraft & Pick<SavedPersona, 'id'>;
+export type PersonaDescriptionPreview = { text: string };
 export type UpdatePersona = PersonaDraft & Pick<SavedPersona, 'revision'>;
 export type DeletePersona = Pick<SavedPersona, 'revision'>;
 export type PersonaFavorite = { favorite: boolean };

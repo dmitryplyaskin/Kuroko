@@ -104,7 +104,7 @@ export function createGmReply(
       }
       if (round === 16) break;
 
-      const runSubagent = createSubagentBatch(privateCalls, (input, signal) => delegateTask(userId, input, signal, undefined, chat.realmId));
+      const runSubagent = createSubagentBatch(privateCalls, (input, signal) => delegateTask(userId, input, signal, undefined, chat));
       const results = await Promise.all(calls.map((call) => {
         if (call.name !== publishScene.name) {
           return runToolCall(call, enabled, {

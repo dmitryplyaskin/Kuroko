@@ -12,6 +12,7 @@ import { agentLogTurns } from './chatLogActivity';
 import { ChatMenu } from './ChatMenu';
 import { ChatActions } from './ChatActions';
 import { ChatManagementDialog } from './ChatManagementDialog';
+import { ChatVariablesDialog } from './ChatVariablesDialog';
 import { ChatHistory, type ChatHistoryHandle } from './ChatHistory';
 import { ChatMessage, ChatPicture } from './ChatMessage';
 import { $activeSession } from '../../platform/session/model';
@@ -212,6 +213,7 @@ export default function Chat() {
       <output className={chatClasses['chat-sr-only']}>{announcement && t(announcement)}</output>
 
       <ChatManagementDialog surface="chat" />
+      <ChatVariablesDialog />
       <DiscardChangesDialog {...realms.confirmation} />
 
       <Modal opened={Boolean(dialog)} onClose={() => setDialog(undefined)} onExitTransitionEnd={() => {

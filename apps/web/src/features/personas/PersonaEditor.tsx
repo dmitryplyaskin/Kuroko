@@ -1,4 +1,4 @@
-import { Button, FileButton, Group, Modal, TextInput } from '@mantine/core';
+import { Button, FileButton, Group, Loader, Modal, Stack, Text, TextInput } from '@mantine/core';
 import { personaDescriptionLimit, personaNameLimit } from '@kuroko/contracts/personas';
 import { useUnit } from 'effector-react';
 import { ArrowLeft, ChevronDown, ImagePlus, UserRound } from 'lucide-react';
@@ -11,8 +11,9 @@ import library from '../../shared/library/Library.module.css';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
 import { VariableFields } from '../../shared/variables/VariableFields';
 import {
-  $personaDirty, personaAvatarPicked, personaClosed, personaDeleteRequested, personaEdited, personaOpened, personaSaveRequested,
-  type ReadyPersonaEditor,
+  $personaDirty, $personaPreview, personaAvatarPicked, personaClosed, personaDeleteRequested, personaEdited, personaOpened,
+  personaPreviewClosed, personaPreviewRequested, personaSaveRequested,
+  personaVariableEditor, type ReadyPersonaEditor,
 } from './editorModel';
 import classes from './Personas.module.css';
 
@@ -23,15 +24,16 @@ function issueKey(issue: NonNullable<ReadyPersonaEditor['issue']>): MessageKey {
   if (field === '/description') return 'personas.invalid.description';
   if (field === '/avatar') return 'personas.invalid.avatar';
   if (field?.startsWith('/variables/') && field.endsWith('/name')) return 'personas.invalid.variableName';
-  if (field?.startsWith('/variables/') && field.endsWith('/value')) return 'personas.invalid.variableValue';
+  if (field?.startsWith('/variables/') && (field.endsWith('/value') || field.endsWith('/options'))) return 'personas.invalid.variableValue';
   return 'error.persona_invalid';
 }
 
 export function PersonaEditor({ editor }: { editor: ReadyPersonaEditor }) {
   const { t } = useI18n();
-  const { dirty, change, save, remove, close, open, pick } = useUnit({
+  const { dirty, change, save, remove, close, open, pick, preview, showPreview, hidePreview } = useUnit({
     dirty: $personaDirty, change: personaEdited, save: personaSaveRequested, remove: personaDeleteRequested,
     close: personaClosed, open: personaOpened, pick: personaAvatarPicked,
+    preview: $personaPreview, showPreview: personaPreviewRequested, hidePreview: personaPreviewClosed,
   });
   const [discard, setDiscard] = useState<'leave' | 'reload'>();
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -105,18 +107,26 @@ export function PersonaEditor({ editor }: { editor: ReadyPersonaEditor }) {
         <PromptTextarea scope="persona" label={t('personas.description')} name="description" value={draft.description} dir="auto"
           minRows={5} maxRows={16} autosize maxLength={personaDescriptionLimit} disabled={busy}
           error={issue?.field === '/description'} onChange={(event) => change({ description: event.currentTarget.value })} />
+        <Group><Button type="button" variant="default" disabled={busy || conflict} onClick={showPreview}>{t('variables.previewDescription')}</Button></Group>
       </div>
       <details ref={variableSection} className={classes.variableSection} open>
         <summary className={classes.variableSummary}>
           <h2>{t('personas.variables')} <ChevronDown size={18} aria-hidden="true" /></h2>
         </summary>
         <div className={classes.variableBody}>
-          <p>{t('personas.variablesHelp')}</p>
-          <VariableFields scope="personaValue" variables={draft.variables} issue={issue?.field} disabled={busy}
-            onChange={(variables) => change({ variables })} />
+          <VariableFields scope="personaValue" model={personaVariableEditor} variables={draft.variables} issue={issue?.field} disabled={busy} />
         </div>
       </details>
     </div>
+    <Modal opened={preview !== null} onClose={hidePreview} title={t('variables.previewDescription')}
+      closeButtonProps={{ 'aria-label': t('common.close') }}>
+      <Stack gap="sm">
+        <Text size="sm" c="dimmed">{t('variables.previewDescriptionHelp')}</Text>
+        {preview && (preview.error ? <Text role="alert" c="red">{t(`error.${preview.error}`)}</Text>
+          : preview.text === undefined ? <Loader size="sm" aria-label={t('common.loading')} />
+            : <Text className={classes.descriptionPreview} dir="auto">{preview.text || t('variables.emptyDescription')}</Text>)}
+      </Stack>
+    </Modal>
     <DiscardChangesDialog opened={discard !== undefined} onClose={() => setDiscard(undefined)} onDiscard={() => {
       if (discard === 'reload') open(id);
       else close();

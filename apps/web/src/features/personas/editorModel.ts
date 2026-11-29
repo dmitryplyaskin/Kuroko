@@ -1,4 +1,4 @@
-import { readPersona, type CreatePersona, type DeletePersona, type PersonaDraft, type SavedPersona, type UpdatePersona } from '@kuroko/contracts/personas';
+import { readPersona, type CreatePersona, type DeletePersona, type PersonaDescriptionPreview, type PersonaDraft, type SavedPersona, type UpdatePersona } from '@kuroko/contracts/personas';
 import { createEffect, createEvent, createStore, merge, sample } from 'effector';
 import { $activeSession, inActiveSession, sessionEnded, type ActiveSession } from '../../platform/session/model';
 import { sessionRequest } from '../../platform/session/request';
@@ -6,6 +6,7 @@ import { toAvatar } from '../../shared/avatar/avatarFile';
 import { newLocalId } from '../../shared/browser/id';
 import { ApiError, errorCode, type ErrorCode } from '../../shared/http/api';
 import { parseVariableDrafts, variableDrafts, variableDraftsEqual, type VariableDraft } from '../../shared/variables/variableDraft';
+import { createVariableEditor } from '../../shared/variables/variableEditor';
 import { personaEffect, personaPath, personasPath } from './requests';
 
 type Fields = Omit<PersonaDraft, 'variables'> & { variables: VariableDraft[] };
@@ -44,6 +45,8 @@ export const personaEdited = createEvent<Partial<Fields>>();
 export const personaSaveRequested = createEvent();
 export const personaDeleteRequested = createEvent();
 export const personaAvatarPicked = createEvent<File>();
+export const personaPreviewRequested = createEvent();
+export const personaPreviewClosed = createEvent();
 
 const detailsFx = personaEffect(({ session, id }: DetailsRequest) => sessionRequest<SavedPersona>(session, personaPath(id)));
 const saveFx = personaEffect(({ session, id, draft, revision }: DetailsRequest & { draft: PersonaDraft; revision?: number }) =>
@@ -53,6 +56,9 @@ const saveFx = personaEffect(({ session, id, draft, revision }: DetailsRequest &
 const deleteFx = personaEffect(({ session, id, revision }: DetailsRequest & DeletePersona) =>
   sessionRequest<void>(session, personaPath(id), { method: 'DELETE', body: { revision } satisfies DeletePersona }));
 const avatarFx = createEffect(({ file }: DetailsRequest & { file: File }) => toAvatar(file));
+type PreviewRequest = DetailsRequest & { draft: PersonaDraft };
+const previewFx = personaEffect(({ session, id, draft }: PreviewRequest) =>
+  sessionRequest<PersonaDescriptionPreview>(session, `${personasPath}/preview`, { method: 'POST', body: { ...draft, avatar: undefined, id } satisfies CreatePersona }));
 
 const loaded = inActiveSession(detailsFx.done, ({ session }) => session);
 const loadFailed = inActiveSession(detailsFx.fail, ({ session }) => session);
@@ -64,6 +70,13 @@ const alreadyDeleted = deleteFailed.filterMap((failure) => errorCode(failure.err
 export const personaWritten = merge([saved, deleted, alreadyDeleted]);
 const avatarReady = inActiveSession(avatarFx.done, ({ session }) => session);
 const avatarFailed = inActiveSession(avatarFx.fail, ({ session }) => session);
+export const $personaPreview = createStore<{ request: PreviewRequest; text?: string; error?: ErrorCode } | null>(null)
+  .on(previewFx, (_, request) => ({ request }))
+  .on(inActiveSession(previewFx.done, ({ session }) => session), (preview, { params, result }) =>
+    preview?.request === params ? { request: params, text: result.text } : preview)
+  .on(inActiveSession(previewFx.fail, ({ session }) => session), (preview, { params, error }) =>
+    preview?.request === params ? { request: params, error: errorCode(error) } : preview)
+  .reset(personaPreviewClosed, personaClosed, detailsFx, sessionEnded, deleted, alreadyDeleted);
 
 export const $personaEditor = createStore<Editor | null>(null)
   .on(personaCreated, (editor) => editor ?? readyEditor(newLocalId()))
@@ -93,6 +106,10 @@ export const $personaEditor = createStore<Editor | null>(null)
   } : editor)
   .reset(sessionEnded, deleted, alreadyDeleted);
 
+export const personaVariableEditor = createVariableEditor($personaEditor.map((editor) => editor?.status === 'ready' ? editor.draft.variables : []));
+personaVariableEditor.$form.reset(personaClosed, detailsFx, saveFx, deleteFx, sessionEnded);
+sample({ clock: personaVariableEditor.changed, fn: (variables) => ({ variables }), target: personaEdited });
+
 export const $personaDirty = $personaEditor.map((editor) => {
   if (editor?.status !== 'ready') return false;
   const { baseline, draft } = editor;
@@ -109,21 +126,25 @@ sample({
 });
 
 const validation = sample({
-  clock: personaSaveRequested,
+  clock: [personaSaveRequested.map(() => 'save' as const), personaPreviewRequested.map(() => 'preview' as const)],
   source: { session: $activeSession, editor: $personaEditor },
   filter: ({ session, editor }) => session !== null && idle(editor) && editor.issue?.code !== 'persona_conflict',
-  fn: ({ session, editor }) => {
+  fn: ({ session, editor }, action) => {
     const { draft, id, saved } = editor as ReadyPersonaEditor;
     const parsed = parseVariableDrafts(draft.variables);
     const result = 'field' in parsed ? parsed : readPersona({ ...draft, variables: parsed.variables });
-    return { session: session!, id, revision: saved?.revision, result };
+    return { session: session!, id, revision: saved?.revision, result, action };
   },
 });
 $personaEditor.on(validation, (editor, { result }) => idle(editor) && 'field' in result
   ? { ...editor, issue: { code: 'persona_invalid', field: result.field }, saveNotice: false } : editor);
 sample({
-  clock: validation.filterMap(({ result, ...params }) => 'draft' in result ? { ...params, draft: result.draft } : undefined),
+  clock: validation.filterMap(({ action, result, ...params }) => action === 'save' && 'draft' in result ? { ...params, draft: result.draft } : undefined),
   target: saveFx,
+});
+sample({
+  clock: validation.filterMap(({ action, result, session, id }) => action === 'preview' && 'draft' in result ? { session, id, draft: result.draft } : undefined),
+  target: previewFx,
 });
 sample({
   clock: personaDeleteRequested,

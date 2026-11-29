@@ -1,4 +1,4 @@
-import type { ChatActivityEntry, ChatToolCall } from '@kuroko/contracts/chat';
+import type { ChatActivityEntry, ChatToolCall, SavedChat } from '@kuroko/contracts/chat';
 import type { LlmMessage, LlmTool } from '@kuroko/contracts/llm';
 import { delegatedAnswerLimit, isWorldLookupToolId, type DelegateTaskRequest, type DelegateTaskResult } from '@kuroko/contracts/tools';
 import { runToolCall, toolDeclarations } from '@kuroko/tool-runtime';
@@ -6,6 +6,7 @@ import { chatInstructionActivity, createChatActivity, recordModelRequest } from 
 import { randomUUID } from 'node:crypto';
 import { renderAgentDescription } from '../agents/agentDescription';
 import type { createAgentsStore } from '../agents/agentsStore';
+import type { createChatTemplate } from '../instructions/chatPrompt';
 import { PromptTemplateError, type createPromptRenderer } from '../instructions/promptTemplate';
 import { LlmError } from '../llm/llmErrors';
 import type { createLlmService } from '../llm/llmService';
@@ -44,9 +45,10 @@ export function createDelegateTask(
   agents: Pick<ReturnType<typeof createAgentsStore>, 'find'>,
   renderPrompt: ReturnType<typeof createPromptRenderer>,
   findWorld: ReturnType<typeof createWorldLookup>,
+  chatTemplate: ReturnType<typeof createChatTemplate>,
 ) {
   return async (userId: number, { task, name: instanceName, agentId, history = [] }: DelegateTaskRequest, signal: AbortSignal,
-    onActivity?: (entry: ChatActivityEntry, signal: AbortSignal) => Promise<void>, chatWorldId?: string): Promise<DelegateTaskResult> => {
+    onActivity?: (entry: ChatActivityEntry, signal: AbortSignal) => Promise<void>, chat?: SavedChat): Promise<DelegateTaskResult> => {
     signal.throwIfAborted();
     const enabled = tools.list(userId);
     if (!enabled.includes('subagent')) return { result: 'Tool is not enabled.', isError: true };
@@ -63,12 +65,16 @@ export function createDelegateTask(
       { role: 'assistant', parts: [{ type: 'text', text: answer }] },
     ]);
     const allowedTools = agent?.tools ?? tools.temporaryAgentTools(userId, enabled);
-    const worldId = agent?.worldId ?? chatWorldId;
+    const worldId = agent?.worldId ?? chat?.realmId;
     const worldLookup = allowedTools.some(isWorldLookupToolId) ? findWorld(userId, worldId) : undefined;
     let customInstructions: string | undefined;
     if (agent) {
       try {
-        customInstructions = renderPrompt(userId, { agent: { name: name ?? agent.name } }, worldId)(agent.instructions).trim();
+        const scene = chat && chatTemplate(userId, chat);
+        const sameScene = scene && (!agent.worldId || agent.worldId === scene.worldId);
+        const render = renderPrompt(userId, { agent: { name: name ?? agent.name } }, agent.worldId ?? scene?.worldId,
+          sameScene ? scene.startId : undefined, undefined, { overrides: sameScene ? chat?.variableOverrides : undefined });
+        customInstructions = render(agent.instructions).trim();
       } catch (error) {
         if (!(error instanceof PromptTemplateError)) throw error;
         return { result: 'The saved agent instructions could not be rendered.', isError: true };

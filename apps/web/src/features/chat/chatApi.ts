@@ -1,5 +1,6 @@
 import { isLlmErrorCode } from '@kuroko/contracts/errors';
 import type { ChatActivityEntry, ChatCopyRequest, ChatCreateRequest, ChatListItem, ChatReasoningBlock, ChatReplyVariantSelection, ChatSnapshot, ChatSummary, ChatToolCall, SavedChat } from '@kuroko/contracts/chat';
+import type { ChatVariable, ChatVariableChange } from '@kuroko/contracts/chat';
 import type { ActiveChatInstruction } from '@kuroko/contracts/instructions';
 import type { LlmAssistantPart, LlmCompletion, LlmEvent, LlmMessage, LlmRequest, LlmTextDelta, LlmToolCall } from '@kuroko/contracts/llm';
 import { readSubagentResultName, type DelegateTaskApiRequest, type DelegateTaskEvent, type DelegateTaskResult, type ToolId } from '@kuroko/contracts/tools';
@@ -27,6 +28,10 @@ export const chatApi = {
     }),
   selectVariant: (session: ActiveSession, id: string, body: ChatReplyVariantSelection & { revision: number }) =>
     sessionRequest<SavedChat>(session, `/chats/${encodeURIComponent(id)}/reply-variant`, { method: 'PUT', body }),
+  variables: (session: ActiveSession, id: string) =>
+    sessionRequest<ChatVariable[]>(session, `/chats/${encodeURIComponent(id)}/variables`),
+  setVariable: (session: ActiveSession, id: string, body: ChatVariableChange & { revision: number }) =>
+    sessionRequest<SavedChat>(session, `/chats/${encodeURIComponent(id)}/variables`, { method: 'PUT', body }),
   gmReply: (session: ActiveSession, { id, revision }: SavedChat, signal: AbortSignal, replaceId?: number) =>
     sessionRequest<SavedChat>(session, `/chats/${encodeURIComponent(id)}/gm-reply`, {
       method: 'POST', body: { revision, replaceId }, signal, timeoutMs: 310_000,

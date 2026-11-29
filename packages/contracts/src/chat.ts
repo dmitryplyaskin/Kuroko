@@ -1,5 +1,6 @@
 import type { JsonObject, JsonValue } from './llm';
 import type { RealmSummary } from './realms';
+import type { Variable } from './variables';
 
 export type ChatToolCall = {
   id: string;
@@ -78,6 +79,17 @@ export type ChatActivityEntry = {
 export type ChatActivityTurn = { promptId: number; entries: ChatActivityEntry[] };
 export type ChatReplyVariants = { index: number; total: number };
 export type ChatReplyVariantSelection = { replyId: number; index: number };
+export type ChatVariableOverride = { name: string; owner: string; value: JsonValue };
+export type ChatVariableChange = { name: string; owner: string; value?: JsonValue };
+export type ChatVariable = {
+  definition: Variable;
+  owner: string;
+  value: JsonValue;
+  source: 'persona' | 'world' | 'chat';
+  fixed?: true;
+  conflict?: true;
+  overridden?: true;
+};
 export type ChatSnapshot = { revision: number; messages: ChatMessage[]; gmMode?: boolean; activity?: ChatActivityTurn; replaceId?: number };
 export type ChatRealm = Pick<RealmSummary, 'id' | 'title' | 'hasAvatar'>;
 export type SavedChat = ChatSummary & Omit<ChatSnapshot, 'gmMode' | 'activity' | 'replaceId'> & {
@@ -85,4 +97,5 @@ export type SavedChat = ChatSummary & Omit<ChatSnapshot, 'gmMode' | 'activity' |
   realm?: ChatRealm;
   activity?: ChatActivityTurn[];
   replyVariants?: Record<number, ChatReplyVariants>;
+  variableOverrides?: ChatVariableOverride[];
 };

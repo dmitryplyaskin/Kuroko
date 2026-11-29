@@ -9,9 +9,10 @@ export function createChatTemplate(store: ReturnType<typeof createInstructionSto
     const first = chat.messages[0];
     const opening = first?.realmStart ? first : undefined;
     const startId = chat.realmId ? opening?.realmStart?.id : undefined;
-    const render = renderer(userId, { chat: { title: chat.title, gm_mode: chat.gmMode } }, chat.realmId ?? draft?.worldId, startId,
-      draft ? undefined : opening?.text.trim());
-    return { draft, render };
+    const worldId = chat.realmId ?? draft?.worldId;
+    const render = renderer(userId, { chat: { title: chat.title, gm_mode: chat.gmMode } }, worldId, startId,
+      draft ? undefined : opening?.text.trim(), { overrides: chat.variableOverrides });
+    return { draft, render, worldId, startId };
   };
 }
 

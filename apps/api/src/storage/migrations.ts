@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { realmFilterKey, realmTagKeys } from '../realms/realmFilterKeys';
 import { defaultChatTitle, lastMessagePreview } from '../chat/chatSummary';
 
-const latestVersion = 30;
+const latestVersion = 31;
 
 function migrateChatSummaries(db: Database) {
   db.exec(`
@@ -456,6 +456,8 @@ export function migrateDatabase(db: Database, vaultKey: Buffer) {
         FOREIGN KEY (user_id, profile) REFERENCES world_search_profiles(user_id, profile) ON DELETE CASCADE
       ) STRICT;
     `);
+
+    if (version < 31) db.exec("ALTER TABLE chats ADD COLUMN variable_overrides_json TEXT NOT NULL DEFAULT '[]'");
 
     if (version < latestVersion) db.exec(`PRAGMA user_version = ${latestVersion}`);
   }).immediate();

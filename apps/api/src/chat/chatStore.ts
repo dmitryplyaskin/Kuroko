@@ -1,10 +1,11 @@
 import {
   chatReplyPrompt, type ChatActivityEntry, type ChatCopyRequest, type ChatCreateRequest, type ChatListItem, type ChatMessage, type ChatRealm, type ChatReplyVariantSelection,
-  type ChatSnapshot, type ChatSummary, type ChatToolCall, type SavedChat,
+  type ChatSnapshot, type ChatSummary, type ChatToolCall, type ChatVariableChange, type ChatVariableOverride, type SavedChat,
 } from '@kuroko/contracts/chat';
 import { hasTemplateSyntax } from '@kuroko/contracts/instructions';
 import type { LlmAssistantMessage } from '@kuroko/contracts/llm';
 import { orderedRealmRecords, type SavedRealm } from '@kuroko/contracts/realms';
+import { acceptsVariableValue } from '@kuroko/contracts/variables';
 import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import type { createChatTemplate } from '../instructions/chatPrompt';
@@ -14,7 +15,7 @@ import { defaultChatTitle, lastMessagePreview } from './chatSummary';
 type SummaryRow = Omit<ChatSummary, 'realmId'> & { realmId: string | null };
 type ListRow = SummaryRow & { realmTitle: string | null; realmHasAvatar: 0 | 1; lastMessage: string };
 type Row = ListRow & {
-  revision: number; messagesJson: string; gmMode: 0 | 1; customTitle: string | null; copiedFrom: string | null;
+  revision: number; messagesJson: string; gmMode: 0 | 1; customTitle: string | null; copiedFrom: string | null; overridesJson: string;
 };
 export type PrivateTurn = {
   notes?: string;
@@ -35,7 +36,7 @@ export function createChatStore(
   `);
   const find = db.query<Row, [number, string]>(`
     SELECT chats.id, chats.title, chats.created_at AS createdAt, chats.updated_at AS updatedAt, chats.revision,
-      messages_json AS messagesJson, last_message AS lastMessage, copied_from AS copiedFrom,
+      messages_json AS messagesJson, last_message AS lastMessage, copied_from AS copiedFrom, variable_overrides_json AS overridesJson,
       gm_mode AS gmMode, custom_title AS customTitle, realm_id AS realmId, realms.title AS realmTitle,
       json_type(realms.document_json, '$.avatar') IS NOT NULL AS realmHasAvatar
     FROM chats LEFT JOIN realms ON realms.id = chats.realm_id AND realms.user_id = chats.user_id
@@ -295,6 +296,23 @@ export function createChatStore(
     return withActivity(withVariants({ ...chat, revision: revision + 1, updatedAt }));
   });
 
+  const setVariable = db.transaction((userId: number, id: string, revision: number, { name, owner, value }: ChatVariableChange) => {
+    const row = find.get(userId, id);
+    if (!row) return 'missing';
+    if (row.revision !== revision && row.revision !== revision + 1) return 'conflict';
+    const chat = readChat(row);
+    const variable = chatTemplate(userId, chat).render.variables().find(({ definition, owner: key }) => definition.name === name && key === owner);
+    if (!variable || (value !== undefined && (variable.fixed || variable.conflict || !acceptsVariableValue(variable.definition, value)))) return 'invalid';
+    const overrides = chat.variableOverrides ?? [];
+    const previous = overrides.find((entry) => entry.name === name && entry.owner === owner);
+    if (JSON.stringify(previous?.value) === JSON.stringify(value)) return withVariants(chat);
+    if (row.revision !== revision) return 'conflict';
+    const next = overrides.filter((entry) => entry.name !== name || entry.owner !== owner);
+    if (value !== undefined) next.push({ name, owner, value });
+    db.run('UPDATE chats SET variable_overrides_json = ?, revision = revision + 1 WHERE user_id = ? AND id = ?', [JSON.stringify(next), userId, id]);
+    return withVariants({ ...chat, revision: revision + 1, variableOverrides: next.length ? next : undefined });
+  });
+
   const copy = db.transaction((userId: number, sourceId: string, { id, title: name }: ChatCopyRequest) => {
     const existing = find.get(userId, id);
     if (existing) return existing.copiedFrom === sourceId ? readListItem(existing) : 'conflict';
@@ -304,10 +322,11 @@ export function createChatStore(
     const title = defaultChatTitle(source.realmTitle, createdAt);
     const customTitle = name ?? source.customTitle;
     const inserted = db.run(`
-      INSERT INTO chats (id, user_id, title, custom_title, created_at, updated_at, revision, messages_json, gm_mode, realm_id, last_message, copied_from)
-      VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
+      INSERT INTO chats (id, user_id, title, custom_title, created_at, updated_at, revision, messages_json, gm_mode, realm_id,
+        last_message, copied_from, variable_overrides_json)
+      VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (id) DO NOTHING
-    `, [id, userId, title, customTitle, createdAt, createdAt, source.messagesJson, source.gmMode, source.realmId, source.lastMessage, sourceId]);
+    `, [id, userId, title, customTitle, createdAt, createdAt, source.messagesJson, source.gmMode, source.realmId, source.lastMessage, sourceId, source.overridesJson]);
     if (!inserted.changes) return 'conflict';
     db.run(`INSERT INTO chat_activity (chat_id, prompt_id, entries_json)
       SELECT ?, prompt_id, entries_json FROM chat_activity WHERE chat_id = ?`, [id, sourceId]);
@@ -336,6 +355,11 @@ export function createChatStore(
     create: create.immediate,
     copy: copy.immediate,
     save: save.immediate,
+    variables(userId: number, id: string) {
+      const row = find.get(userId, id);
+      if (row) return chatTemplate(userId, readChat(row)).render.variables();
+    },
+    setVariable: setVariable.immediate,
     publish: publish.immediate,
     selectVariant: selectVariant.immediate,
     privateTurns: (userId: number, id: string) => listPrivate.all(userId, id)
@@ -355,7 +379,9 @@ function readListItem(row: ListRow & { customTitle?: string | null }): ChatListI
 
 function readChat(row: Row): SavedChat {
   const { messagesJson, gmMode, customTitle, realmId, realmTitle, realmHasAvatar, revision } = row;
+  const overrides = JSON.parse(row.overridesJson) as ChatVariableOverride[];
   return { ...readSummary(row), title: customTitle ?? row.title, revision, gmMode: Boolean(gmMode), messages: JSON.parse(messagesJson) as ChatMessage[],
+    ...(overrides.length && { variableOverrides: overrides }),
     ...(realmId && realmTitle !== null && realmMetadata(realmId, realmTitle, Boolean(realmHasAvatar))) };
 }
 

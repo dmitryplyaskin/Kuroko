@@ -4,6 +4,7 @@ import {
 } from '@kuroko/contracts/chat';
 import { errorBody } from '@kuroko/contracts/errors';
 import { isWorldBinding } from '@kuroko/contracts/instructions';
+import { isVariableName, isVariableValue } from '@kuroko/contracts/variables';
 import { Router } from 'express';
 import { PromptTemplateError } from '../instructions/promptTemplate';
 import { jsonObject, jsonValue, record } from '../llm/json';
@@ -32,6 +33,24 @@ export function createChatRouter(store: ReturnType<typeof createChatStore>, gmRe
     const chat = store.open(response.locals.user.id, request.params.id);
     if (chat) response.json(chat);
     else response.status(404).json(errorBody('chat_not_found'));
+  });
+  router.get('/:id/variables', (request, response) => {
+    const variables = store.variables(response.locals.user.id, request.params.id);
+    if (variables) response.json(variables);
+    else response.status(404).json(errorBody('chat_not_found'));
+  });
+  router.put('/:id/variables', (request, response) => {
+    const { revision, name, owner, value } = record(request.body) ?? {};
+    if (!nonNegativeInteger(revision) || !isVariableName(name) || typeof owner !== 'string' ||
+        (value !== undefined && !isVariableValue(value))) {
+      response.status(400).json(errorBody('invalid_request'));
+      return;
+    }
+    const result = store.setVariable(response.locals.user.id, request.params.id, revision, { name, owner, value });
+    if (result === 'missing') response.status(404).json(errorBody('chat_not_found'));
+    else if (result === 'conflict') response.status(409).json(errorBody('chat_conflict'));
+    else if (result === 'invalid') response.status(422).json(errorBody('chat_variable_invalid', name));
+    else response.json(result);
   });
   router.post('/:id/copy', (request, response) => {
     const { id, title: name } = record(request.body) ?? {};

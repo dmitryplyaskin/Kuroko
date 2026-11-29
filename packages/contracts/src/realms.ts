@@ -188,7 +188,7 @@ function checkCollection<T extends { id: string }>(value: unknown, field: string
 
 function checkVariables(value: unknown): RealmIssue | undefined {
   if (value === undefined) return;
-  const result = readVariables(value);
+  const result = readVariables(value, true);
   if ('field' in result) return { field: result.field, code: result.field === '/variables' ? 'realm_invalid'
     : result.field.endsWith('/name') ? 'realm_variable_name_invalid' : 'realm_variable_value_invalid' };
 }

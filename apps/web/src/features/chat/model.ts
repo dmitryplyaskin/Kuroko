@@ -3,9 +3,10 @@ import { notifications } from '@mantine/notifications';
 import { combine, createEffect, createEvent, createStore, sample, scopeBind, type StoreValue } from 'effector';
 import {
   chatReplyPrompt, chatTitleLimit, readChatTitle, type ChatActivityEntry, type ChatActivityTurn, type ChatCopyRequest, type ChatCreateRequest, type ChatReasoningBlock, type ChatReplyVariantSelection,
-  type ChatReplyVariants, type ChatSnapshot, type ChatSummary, type ChatToolCall, type SavedChat,
+  type ChatReplyVariants, type ChatSnapshot, type ChatSummary, type ChatToolCall, type ChatVariable, type ChatVariableChange, type SavedChat,
 } from '@kuroko/contracts/chat';
 import type { ToolId } from '@kuroko/contracts/tools';
+import { acceptsVariableValue, isVariableValue, variableFormat } from '@kuroko/contracts/variables';
 import { createChatActivity } from '@kuroko/tool-runtime/chatActivity';
 import { abortFx } from '../../shared/async/abort';
 import { downloadFile } from '../../shared/browser/download';
@@ -29,8 +30,9 @@ type Reply = {
 export type ChatEntry = { id: string; tab: 'chat' | 'log' };
 type Navigation = { session: ActiveSession; action: 'initial' | 'create' | 'open'; id?: string; tab?: ChatEntry['tab']; keepDraft?: boolean; loadList?: boolean; realm?: ChatCreateRequest };
 type Save = { session: ActiveSession; id: string; revision: number } & (
-  (Omit<ChatSnapshot, 'revision'> & { reply?: Reply; draftToRecover?: string; selection?: never }) |
-  { reply?: never; selection: ChatReplyVariantSelection }
+  (Omit<ChatSnapshot, 'revision'> & { reply?: Reply; draftToRecover?: string; selection?: never; variable?: never }) |
+  { reply?: never; selection: ChatReplyVariantSelection; variable?: never } |
+  { reply?: never; selection?: never; variable: ChatVariableChange }
 );
 type ChatManagement = { id: string; action: 'rename'; title: string } | { id: string; action: 'delete' | 'export' } |
   { id: string; action: 'copy'; request: ChatCopyRequest };
@@ -85,6 +87,7 @@ const navigateFx = createEffect(async ({ session, action, id, realm, loadList }:
 const saveChatFx = createEffect((change: Save) => {
   const { session, id, revision } = change;
   if (change.selection) return chatApi.selectVariant(session, id, { revision, ...change.selection });
+  if (change.variable) return chatApi.setVariable(session, id, { revision, ...change.variable });
   const { messages, gmMode, activity, replaceId } = change;
   return chatApi.save(session, id, { revision, messages, gmMode, activity, replaceId });
 });
@@ -111,6 +114,7 @@ const openFailed = inActiveSession(navigateFx.fail, ({ session }) => session);
 const saveSucceeded = inActiveSession(saveChatFx.done, ({ session }) => session);
 const variantSelected = saveSucceeded.filter({ fn: ({ params }) => params.selection !== undefined });
 const saveFailed = inActiveSession(saveChatFx.fail, ({ session }) => session);
+const variableRejected = saveFailed.filter({ fn: ({ params, error }) => Boolean(params.variable && errorCode(error) === 'chat_variable_invalid') });
 const chatMissing = createEvent<{ id: string; draft?: string }>();
 sample({
   clock: saveFailed,
@@ -192,7 +196,7 @@ const $loadError = createStore<{ code: ErrorCode; params: Navigation } | null>(n
   .on(openFailed, (_, { params, error }) => ({ params, code: errorCode(error) }))
   .reset(navigateFx, activeChatDeleted, sessionEnded);
 const $saveError = createStore<{ code: ErrorCode; params: Save } | null>(null)
-  .on(saveFailed, (_, { params, error }) => ({ params, code: errorCode(error) }))
+  .on(saveFailed, (_, { params, error }) => params.variable && errorCode(error) === 'chat_variable_invalid' ? null : { params, code: errorCode(error) })
   .reset(chatMissing)
   .reset(saveChatFx, chatOpened, sessionEnded);
 
@@ -252,6 +256,70 @@ $messages
 
 export const $chatLocked = combine($chatLoading, $saving, $saveError, $reply, $chatManaging,
   (loading, saving, failure, reply, managing) => loading || saving || failure !== null || reply !== null || managing);
+
+type VariableQuery = { id: string; session: ActiveSession };
+type VariablePanel = { query: VariableQuery; data?: ChatVariable[]; loading: boolean; error?: ErrorCode };
+type VariableEdit = { variable: ChatVariable; text: string; invalid?: true };
+export const chatVariablesOpened = createEvent();
+export const chatVariablesClosed = createEvent();
+export const chatVariableChangeRequested = createEvent<ChatVariableChange>();
+export const chatVariableEditStarted = createEvent<ChatVariable>();
+export const chatVariableEditCancelled = createEvent();
+export const chatVariableTextChanged = createEvent<string>();
+export const chatVariableEditSubmitted = createEvent();
+
+const loadVariablesFx = createEffect(({ id, session }: VariableQuery) => chatApi.variables(session, id));
+const variablesLoaded = inActiveSession(loadVariablesFx.done, ({ session }) => session);
+const variablesFailed = inActiveSession(loadVariablesFx.fail, ({ session }) => session);
+const variableSaved = saveSucceeded.filter({ fn: ({ params }) => params.variable !== undefined });
+export const $chatVariables = createStore<VariablePanel | null>(null)
+  .on(loadVariablesFx, (panel, query) => ({ query, loading: true, data: panel?.query.id === query.id ? panel.data : undefined }))
+  .on(variablesLoaded, (panel, { params, result }) => panel?.query === params ? { query: params, loading: false, data: result } : panel)
+  .on(variablesFailed, (panel, { params, error }) => panel?.query === params ? { ...panel, loading: false, error: errorCode(error) } : panel)
+  .on(variableRejected, (panel) => panel && { ...panel, error: 'chat_variable_invalid' })
+  .reset(chatVariablesClosed, chatOpened, chatHidden, activeChatDeleted, chatMissing, sessionEnded);
+export const $chatVariableEdit = createStore<VariableEdit | null>(null)
+  .on(chatVariableEditStarted, (_, variable) => ({ variable, text: variableFormat(variable.definition) === 'json' ? JSON.stringify(variable.value, null, 2) : String(variable.value) }))
+  .on(chatVariableTextChanged, (edit, text) => edit && { ...edit, text, invalid: undefined })
+  .reset(chatVariableEditCancelled, chatVariablesClosed, chatOpened, chatHidden, activeChatDeleted, chatMissing, sessionEnded, variableSaved);
+
+sample({
+  clock: chatVariablesOpened, source: { session: $activeSession, id: $chatId },
+  filter: ({ session, id }) => session !== null && !!id,
+  fn: ({ session, id }) => ({ session: session!, id }), target: loadVariablesFx,
+});
+sample({
+  clock: variableSaved, source: $chatVariables,
+  filter: (panel, { result }) => panel?.query.id === result.id,
+  fn: (panel) => ({ ...panel!.query }), target: loadVariablesFx,
+});
+sample({ clock: variablesFailed, fn: ({ params, error }) => ({ session: params.session, error }), target: protectedRequestFailed });
+
+const variableEditValidated = sample({
+  clock: chatVariableEditSubmitted, source: $chatVariableEdit,
+  filter: (edit) => edit !== null,
+  fn: (edit) => {
+    const { variable: { owner, definition }, text } = edit!;
+    try {
+      const value: unknown = variableFormat(definition) === 'json' ? JSON.parse(text) : text;
+      if (isVariableValue(value)) return { name: definition.name, owner, value } satisfies ChatVariableChange;
+    } catch { /* The form shows the shared value validation error. */ }
+    return null;
+  },
+});
+$chatVariableEdit.on(variableEditValidated, (edit, change) => edit && !change ? { ...edit, invalid: true } : edit);
+sample({ clock: variableEditValidated.filterMap((change) => change ?? undefined), target: chatVariableChangeRequested });
+sample({
+  clock: chatVariableChangeRequested,
+  source: { session: $activeSession, chat: $saved, panel: $chatVariables, locked: $chatLocked },
+  filter: ({ session, chat, panel, locked }, { name, owner, value }) => {
+    const variable = panel?.data?.find(({ definition, owner: key }) => definition.name === name && key === owner);
+    return session !== null && !!chat && panel?.query.id === chat.id && !panel.loading && !locked && !!variable &&
+      (value === undefined ? Boolean(variable.overridden) : !variable.fixed && !variable.conflict && acceptsVariableValue(variable.definition, value));
+  },
+  fn: ({ session, chat }, variable): Save => ({ session: session!, id: chat!.id, revision: chat!.revision, variable }),
+  target: saveChatFx,
+});
 
 sample({
   clock: replyVariantRequested,

@@ -1,3 +1,4 @@
+import type { ChatVariableOverride } from '@kuroko/contracts/chat';
 import { CodedError, errorBody } from '@kuroko/contracts/errors';
 import { hasTemplateSyntax } from '@kuroko/contracts/instructions';
 import type { JsonValue } from '@kuroko/contracts/llm';
@@ -9,6 +10,7 @@ import wasmPath from 'minijinja-js/minijinja_js_bg.wasm' with { type: 'file' };
 import { Environment, initSync, TemplateError } from 'minijinja-js/init';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { resolveVariables } from './resolveVariables';
 
 initSync(readFileSync(resolve(import.meta.dir, wasmPath)));
 
@@ -63,15 +65,25 @@ export function createPromptRenderer(
   findPersona: (userId: number, id: string) => PersonaForPrompt | undefined,
   findActivePersona: (userId: number) => PersonaForPrompt | undefined,
 ) {
-  return (userId: number, context: Context, worldId?: string | null, currentStartId?: string, openingText?: string) => {
+  return (userId: number, context: Context, worldId?: string | null, currentStartId?: string, openingText?: string,
+    options: { overrides?: readonly ChatVariableOverride[]; persona?: PersonaForPrompt } = {},
+  ) => {
     const worlds = new Map<string, WorldFields>();
     const realms = new Map<string, SavedRealm>();
     const pending = new Set<() => unknown>();
+    const worldVariables = new WeakMap<WorldFields, ReturnType<typeof variableContext>>();
     const currentWorld = memo(() => getWorld(worldId, currentStartId, undefined, true));
+    const activePersona = memo(() => options.persona ?? findActivePersona(userId));
+    const withoutWorld = variableContext(undefined, activePersona, options.overrides, (text) => readText(text));
     const readActivePersona = memo(() => {
-      const source = findActivePersona(userId);
-      return source ? personaTemplate(source, currentWorld).fields : null;
+      const source = activePersona();
+      return source ? personaTemplate(source, currentWorld, () => currentVariables().fields()).fields : null;
     });
+
+    function currentVariables() {
+      const world = currentWorld();
+      return (world && worldVariables.get(world)) || withoutWorld;
+    }
 
     function memo<T>(read: () => T): () => T {
       let result: { value: T } | undefined;
@@ -108,21 +120,32 @@ export function createPromptRenderer(
       });
     }
 
-    function templateVariables(variables: Variable[], readText: (text: string) => string) {
-      function readValue(value: JsonValue): unknown {
-        if (typeof value === 'string') return readText(value);
-        if (Array.isArray(value)) return value.map(readValue);
-        if (value === null || typeof value !== 'object') return value;
-        return worldFields(Object.fromEntries(Object.entries(value).map(([key, child]) => [key, memo(() => readValue(child))])));
-      }
-      return worldFields(Object.fromEntries(variables.map(({ name, value }) => [name, memo(() => readValue(value))])));
+    function readValue(value: JsonValue, read: (text: string) => string): unknown {
+      if (typeof value === 'string') return read(value);
+      if (Array.isArray(value)) return value.map((child) => readValue(child, read));
+      if (value === null || typeof value !== 'object') return value;
+      return worldFields(Object.fromEntries(Object.entries(value).map(([key, child]) => [key, memo(() => readValue(child, read))])));
     }
 
-    function personaTemplate(source: PersonaForPrompt, currentWorld: () => WorldFields | null) {
+    function templateVariables(variables: Variable[], read: (text: string) => string) {
+      return worldFields(Object.fromEntries(variables.map(({ name, value }) => [name, memo(() => readValue(value, read))])));
+    }
+
+    function variableContext(world: { id: string; variables?: Variable[] } | undefined, persona: () => PersonaForPrompt | undefined,
+      overrides: readonly ChatVariableOverride[] | undefined, read: (text: string) => string,
+    ) {
+      const list = memo(() => resolveVariables(world, persona(), overrides ?? []));
+      const fields = memo(() => worldFields(Object.fromEntries(list().map(({ definition, value, conflict }) => [definition.name, memo(() => {
+        if (conflict) throw new PromptTemplateError();
+        return readValue(value, read);
+      })]))));
+      return { fields, list };
+    }
+
+    function personaTemplate(source: PersonaForPrompt, currentWorld: () => WorldFields | null, effective: () => WorldFields) {
       const readText = (text: string): string => {
         if (!hasTemplateSyntax(text)) return text;
-        const world = currentWorld();
-        return evaluate(text, (world?.vars as WorldFields | undefined) ?? {}, currentWorld, () => fields);
+        return evaluate(text, effective(), currentWorld, () => fields);
       };
       const description = memo(() => readText(source.description));
       const vars = templateVariables(source.variables, readText);
@@ -146,9 +169,11 @@ export function createPromptRenderer(
       }
       const persona = personaId === undefined ? undefined : findPersona(userId, personaId);
       if (personaId !== undefined && !persona) throw new Error('Persona not found');
-      const explicit = persona ? personaTemplate(persona, () => world) : undefined;
+      const effective = variableContext({ id, variables: realm.variables }, persona ? () => persona : activePersona,
+        id === worldId ? options.overrides : undefined, readText);
+      const explicit = persona ? personaTemplate(persona, () => world, effective.fields) : undefined;
       function readText(text = ''): string {
-        return hasTemplateSyntax(text) ? evaluate(text, vars, () => world, explicit ? () => explicit.fields : undefined) : text;
+        return hasTemplateSyntax(text) ? evaluate(text, effective.fields(), () => world, explicit ? () => explicit.fields : undefined) : text;
       }
       function entryFields(entry: RealmCharacter) {
         return worldFields({
@@ -199,13 +224,15 @@ export function createPromptRenderer(
         }),
       });
       worlds.set(key, world);
+      worldVariables.set(world, effective);
       return world;
     }
 
-    return (text: string) => {
+    function readText(text: string): string {
       if (!hasTemplateSyntax(text)) return text;
-      const world = currentWorld();
-      return evaluate(text, (world?.vars as WorldFields | undefined) ?? {}, currentWorld);
-    };
+      return evaluate(text, currentVariables().fields(), currentWorld);
+    }
+
+    return Object.assign(readText, { variables: () => currentVariables().list() });
   };
 }

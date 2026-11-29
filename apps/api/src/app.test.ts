@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import type { Server, ServerResponse } from 'node:http';
 import type { AgentDraft, SavedAgent } from '@kuroko/contracts/agents';
-import type { ChatActivityTurn, ChatListItem, ChatMessage, ChatSnapshot, ChatToolCall, SavedChat } from '@kuroko/contracts/chat';
+import type { ChatActivityTurn, ChatListItem, ChatMessage, ChatSnapshot, ChatToolCall, ChatVariable, SavedChat } from '@kuroko/contracts/chat';
 import { defaultChatSettings } from '@kuroko/contracts/chatSettings';
 import { defaultConnectionSettings, type ConnectionState, type ProviderKey } from '@kuroko/contracts/connectionSettings';
 import { instructionTextLimit, type InstructionSettings } from '@kuroko/contracts/instructions';
@@ -1198,6 +1198,64 @@ test('applies the generation deadline while waiting to send final tool calls', a
     timer.mockRestore();
     mock.mockRestore();
   }
+});
+
+test('resolves persona, world and chat variables consistently while preserving saved messages and legacy lookups', async () => {
+  await register('variable-owner');
+  const cookie = sessionCookie(await login('variable-owner')).token;
+  const persona: CreatePersona = {
+    id: 'a'.repeat(32), name: 'Таня', description: 'Роль {{ vars.sex }}',
+    variables: [{ name: 'sex', value: 'female', options: ['female', 'male'] }],
+  };
+  const previewPersona = (draft: CreatePersona) => request('/personas/preview', { method: 'POST', cookie, body: draft });
+  expect(await (await previewPersona(persona)).json()).toEqual({ text: 'Роль female' });
+  const invalid = await previewPersona({ ...persona, variables: [{ name: 'sex', value: 'extra', options: ['female'] }] });
+  expect(await invalid.json()).toEqual({ code: 'persona_invalid', field: '/variables/0/value' });
+  expect((await request('/personas', { method: 'POST', cookie, body: persona })).status).toBe(201);
+  expect((await request('/personas/active', { method: 'PUT', cookie, body: { id: persona.id } })).status).toBe(200);
+  const realm: Realm = { specVersion: '0.1.0', id: 'variable-world', title: 'Город', base: 'Роль {{ vars.sex }}',
+    variables: [{ name: 'sex', value: 'male' }] };
+  const world = await (await request('/realms', { method: 'POST', cookie, body: realm })).json() as SavedRealm;
+  const text = '{{ persona.description }} / {{ persona.vars.sex }} / {{ vars.sex }}';
+  expect((await request('/settings/instructions/presets', { method: 'POST', cookie, body: { name: 'Сцена', text } })).status).toBe(201);
+  const openChat = async (body?: object) => (await request('/chats', { method: 'POST', cookie, body })).json() as Promise<SavedChat>;
+  const chat = await openChat({ realmId: world.id });
+  const alone = await openChat();
+  const chatPath = `/chats/${chat.id}`;
+  const preview = async (id: string) => (await request(`/settings/instructions/active?chat=${id}`, { cookie })).json();
+  const getVariables = async () => (await request(`${chatPath}/variables`, { cookie })).json() as Promise<ChatVariable[]>;
+  const change = (revision: number, value?: string) => request(`${chatPath}/variables`, { method: 'PUT', cookie,
+    body: { revision, name: 'sex', owner: `persona:${persona.id}`, value } });
+  const save = async (revision: number, messages: ChatMessage[]) => (await request(chatPath, { method: 'PUT', cookie, body: { revision, messages } })).json() as Promise<SavedChat>;
+
+  expect(await preview(alone.id)).toMatchObject({ text: 'Роль female / female / female' });
+  expect(await preview(chat.id)).toMatchObject({ text: 'Роль male / female / male' });
+  expect(await getVariables()).toMatchObject([{ definition: persona.variables[0], value: 'male', source: 'world' }]);
+  const message: ChatMessage = { id: 1, role: 'user', text: '{{ vars.sex }}', time: 1 };
+  const before = await save(chat.revision, [message]);
+  expect(before.messages[0]?.renderedText).toBe('male');
+  expect((await change(before.revision, 'extra')).status).toBe(422);
+  const changed = await (await change(before.revision, 'female')).json() as SavedChat;
+  expect((await (await change(before.revision, 'female')).json() as SavedChat).revision).toBe(changed.revision);
+  expect((await change(before.revision, 'male')).status).toBe(409);
+  expect(await getVariables()).toMatchObject([{ value: 'female', source: 'chat', overridden: true }]);
+  const after = await save(changed.revision, [message, { ...message, id: 2, time: 2 }]);
+  expect(after.messages.map(({ renderedText }) => renderedText)).toEqual(['male', 'female']);
+  const copyId = 'b'.repeat(32);
+  expect((await request(`${chatPath}/copy`, { method: 'POST', cookie, body: { id: copyId } })).status).toBe(201);
+  expect(await preview(copyId)).toMatchObject({ text: 'Роль female / female / female' });
+  const reset = await (await change(after.revision)).json() as SavedChat;
+  expect(await preview(chat.id)).toMatchObject({ text: 'Роль male / female / male' });
+
+  const updateWorld = (revision: number, value: string) => request(`/realms/${world.id}`, { method: 'PUT', cookie,
+    body: { revision, realm: { ...realm, variables: [{ name: 'sex', value, fixed: true }] } } });
+  const lockedWorld = await (await updateWorld(world.revision, 'male')).json() as SavedRealm;
+  expect(await getVariables()).toMatchObject([{ value: 'male', source: 'world', fixed: true }]);
+  expect((await change(reset.revision, 'female')).status).toBe(422);
+  expect(await preview(copyId)).toMatchObject({ text: 'Роль male / female / male' });
+  expect((await updateWorld(lockedWorld.revision, 'extra')).status).toBe(200);
+  expect(await getVariables()).toMatchObject([{ conflict: true }]);
+  expect(await preview(chat.id)).toMatchObject({ code: 'prompt_template_invalid' });
 });
 
 test('uses saved world variables and start context in chat and game master instructions', async () => {

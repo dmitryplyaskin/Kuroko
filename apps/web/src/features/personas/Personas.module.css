@@ -56,3 +56,4 @@
   .editorHeading { position: static; }
   .editorSurface { padding: 16px; }
 }
+.descriptionPreview { white-space: pre-wrap; overflow-wrap: anywhere; }

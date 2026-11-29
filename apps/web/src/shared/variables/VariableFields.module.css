@@ -1,19 +1,54 @@
-.fields, .row { display: grid; gap: 16px; }
+.fields { display: grid; justify-items: start; gap: 12px; min-inline-size: 0; }
+
+.rows {
+  container-type: inline-size;
+  inline-size: 100%;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 
 .row {
-  gap: 12px;
-  padding-block-end: 16px;
-  border-block-end: 1px solid var(--mantine-color-default-border);
-}
-
-.fields > button, .row > button { justify-self: start; }
-
-.metadata {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  gap: 12px;
+  grid-template-columns: minmax(7rem, 1fr) minmax(0, 2fr) 76px;
+  grid-template-areas: "identity value actions";
+  align-items: center;
+  gap: 4px 16px;
+  min-block-size: 56px;
+  padding-block: 8px;
 }
 
-@media (max-width: 36em) {
-  .metadata { grid-template-columns: minmax(0, 1fr); }
+.row + .row { border-block-start: 1px solid var(--kr-border); }
+.identity { grid-area: identity; min-inline-size: 0; display: grid; gap: 2px; }
+.name { font-family: var(--mantine-font-family-monospace); font-size: var(--mantine-font-size-sm); font-weight: 600; overflow-wrap: anywhere; }
+.detail { display: flex; align-items: center; gap: 4px; color: var(--kr-muted); font-size: var(--mantine-font-size-xs); }
+.detail svg { flex-shrink: 0; }
+.current { grid-area: value; min-inline-size: 0; }
+.actions { grid-area: actions; display: flex; justify-content: flex-end; gap: 4px; }
+.message { grid-column: 1 / -1; margin: 0; color: var(--mantine-color-error); font-size: var(--mantine-font-size-sm); }
+
+.value {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-size: var(--mantine-font-size-sm);
+}
+
+.value[data-empty] { color: var(--kr-muted); }
+.value[data-json] { font-family: var(--mantine-font-family-monospace); }
+.type { display: grid; gap: 4px; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.listFields { display: grid; gap: 12px; }
+.footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block-start: 12px; border-block-start: 1px solid var(--kr-border); }
+.commit { margin-inline-start: auto; }
+
+@container (max-width: 27rem) {
+  .row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "identity identity" "value actions";
+    gap: 8px;
+  }
 }

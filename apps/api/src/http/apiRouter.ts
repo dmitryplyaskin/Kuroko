@@ -57,14 +57,14 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   const semantic = createWorldSearchManager(db, realms.find, worldSearchSettings, keys, worldSearch?.services ?? readWorldSearchServices({}));
   if (worldSearch) semantic.start(worldSearch.signal);
   const worldLookup = createWorldLookup(realms.find, semantic);
-  const delegateTask = createDelegateTask(llm, tools, agents, renderPrompt, worldLookup);
+  const delegateTask = createDelegateTask(llm, tools, agents, renderPrompt, worldLookup, chatTemplate);
   const describeTools = createSubagentToolDescriptions(agents, tools, renderPrompt);
 
   router.use('/llm', requireUser, json({ limit: '4mb' }), createLlmRouter(llm, delegateTask, describeTools, chats.find));
   router.use('/chats', requireUser, json({ limit: '8mb' }), createChatRouter(chats,
     createGmReply(chats, llm, tools.list, delegateTask, describeTools, preparePrompt, worldLookup)));
   router.use('/realms', requireUser, json({ limit: realmRequestByteLimit }), createRealmRouter(realms, personas.find, semantic));
-  router.use('/personas', requireUser, json({ limit: personaRequestByteLimit }), createPersonaRouter(personas));
+  router.use('/personas', requireUser, json({ limit: personaRequestByteLimit }), createPersonaRouter(personas, renderPrompt));
   router.use(json({ limit: '128kb' }));
   router.get('/health', (_request, response) => {
     response.json({ status: 'ok' });

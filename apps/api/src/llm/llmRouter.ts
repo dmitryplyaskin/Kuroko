@@ -107,7 +107,7 @@ export function createLlmRouter(
     try {
       if (streaming) output.start();
       const result = await delegateTask(userId, task, signal,
-        streaming ? (entry, activitySignal) => output.emit({ type: 'activity', entry }, activitySignal) : undefined, chat?.realmId);
+        streaming ? (entry, activitySignal) => output.emit({ type: 'activity', entry }, activitySignal) : undefined, chat ?? undefined);
       if (controller.signal.aborted) return;
       if (streaming) {
         await output.emit({ type: 'done', result }, signal);
