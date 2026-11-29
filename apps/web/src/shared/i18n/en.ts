@@ -709,6 +709,8 @@ export const en = {
   'chat.empty': "Send your first message.",
   'chat.deleteMessage': "Delete message?",
   'chat.image': "Image",
+  'chat.portraitFor': "Portrait of {name}",
+  'chat.closePortrait': "Close portrait of {name}",
   'chat.deleteWarning': "The message will be removed from this chat’s history.",
   'chat.deletedElsewhere': "This chat was deleted in another tab. Open a saved chat or create a new one.",
   'chat.toolsLoadFailed': "Could not load tool settings. Retry loading to send a message.",

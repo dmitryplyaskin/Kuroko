@@ -7,11 +7,19 @@ import { memo, useCallback, useId, useLayoutEffect, useRef, useState, type React
 import { useModuleExtensions } from '../../modules/ModuleExtensions';
 import { notify } from '../../shared/notifications/notifications';
 import { ChatText } from './ChatText';
+import type { ChatPortrait } from './ChatPortraits';
 import { displayMessageBlocks, type ActiveSubagent, type ChatImage, type Message, type ReplyPhase } from './message';
 import type { MessageAction, MessageActionContext } from './messageActions';
 import chatClasses from './Chat.module.css';
 
-export function ChatMessageFrame({ role, author, avatar, avatarFallback, startTitle, time, edited, image, actions, heading: Heading = 'h2', children }: {
+type PortraitControls = {
+  activePortrait?: ChatPortrait;
+  onAvatarToggle?: (role: Message['role'], portrait: ChatPortrait, trigger: HTMLButtonElement) => void;
+};
+
+export function ChatMessageFrame({ role, author, avatar, avatarFallback, startTitle, time, edited, image, actions, heading: Heading = 'h2', children,
+  activePortrait, onAvatarToggle,
+}: PortraitControls & {
   role: Message['role']; author: string; avatar?: string; avatarFallback?: ReactNode; startTitle?: string;
   time: number; edited?: boolean; image?: boolean; actions?: ReactNode; heading?: 'h2' | 'h3'; children: ReactNode;
 }) {
@@ -19,13 +27,24 @@ export function ChatMessageFrame({ role, author, avatar, avatarFallback, startTi
   const title = useId();
   const [failedAvatar, setFailedAvatar] = useState<string>();
   const fallback = avatarFallback ?? (role === 'assistant' ? <Bot size={19} strokeWidth={1.8} /> : Array.from(author)[0]?.toLocaleUpperCase(locale));
+  const src = avatar !== failedAvatar ? avatar : undefined;
+  const avatarClass = ['icon-tile', 'account-avatar', chatClasses['chat-avatar']].join(' ');
+  const avatarImage = src ? <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailedAvatar(src)} /> : fallback;
+  const portraitActive = activePortrait?.src === src && activePortrait?.author === author;
+  const portraitLabel = src && onAvatarToggle ? t('chat.portraitFor', { name: author }) : undefined;
   const timestamp = <time dateTime={new Date(time).toISOString()} title={date.format(time)}>{clock.format(time)}</time>;
   return (
     <article className={chatClasses['chat-message']} data-author={role} data-image={image || undefined} aria-labelledby={title}>
-      <span className={['icon-tile', 'account-avatar', chatClasses['chat-avatar']].join(' ')} aria-hidden="true">
-        {avatar && avatar !== failedAvatar ? <img src={avatar} alt="" loading="lazy" decoding="async" onError={() => setFailedAvatar(avatar)} />
-          : fallback}
-      </span>
+      {src && onAvatarToggle
+        ? <button type="button" className={avatarClass} aria-label={portraitLabel} aria-pressed={portraitActive}
+          title={portraitLabel} onClick={(event) => onAvatarToggle(role, { author, src }, event.currentTarget)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && portraitActive) {
+              event.preventDefault();
+              onAvatarToggle(role, { author, src }, event.currentTarget);
+            }
+          }}>{avatarImage}</button>
+        : <span className={avatarClass} aria-hidden="true">{avatarImage}</span>}
       <div className={chatClasses['chat-message-body']}>
         <header className={chatClasses['chat-message-header']}>
           {role === 'user' && timestamp}
@@ -114,7 +133,7 @@ function ReplyVariants({ variants: { index, total }, locked, realmStart, select 
   );
 }
 
-type Props = {
+type Props = PortraitControls & {
   message: Message;
   username: string;
   userAvatar?: string;
@@ -138,7 +157,7 @@ type Props = {
 
 export const ChatMessage = memo(function ChatMessage({
   message, username, userAvatar, realm, phase, activeSubagents, locked, editor, expandedReasoning, onToggleReasoning,
-  onEdit, onDraftChange, onSaveEdit, onCancelEdit, onRegenerate, variants, onSelectVariant, onDelete, onPreview,
+  onEdit, onDraftChange, onSaveEdit, onCancelEdit, onRegenerate, variants, onSelectVariant, onDelete, onPreview, activePortrait, onAvatarToggle,
 }: Props) {
   const { t, number } = useI18n();
   const { id, time, image, edited } = message;
@@ -257,6 +276,7 @@ export const ChatMessage = memo(function ChatMessage({
 
   return (
     <ChatMessageFrame role={message.role} author={author} avatar={assistant ? realmAvatar : userAvatar}
+      activePortrait={activePortrait} onAvatarToggle={onAvatarToggle}
       avatarFallback={assistant && realm ? <Globe size={19} strokeWidth={1.8} /> : undefined} startTitle={message.realmStart?.title}
       time={time} edited={edited} image={Boolean(image)}
       actions={editor ? (

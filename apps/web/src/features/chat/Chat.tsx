@@ -15,6 +15,7 @@ import { ChatManagementDialog } from './ChatManagementDialog';
 import { ChatVariablesDialog } from './ChatVariablesDialog';
 import { ChatHistory, type ChatHistoryHandle } from './ChatHistory';
 import { ChatMessage, ChatPicture } from './ChatMessage';
+import { ChatPortraits, useChatPortraits } from './ChatPortraits';
 import { $activeSession } from '../../platform/session/model';
 import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
 import { personaSelectionOpened } from '../personas/selectionModel';
@@ -67,6 +68,8 @@ export default function Chat() {
   const logTab = useRef<HTMLButtonElement>(null);
   const agentHeading = useRef<HTMLHeadingElement>(null);
   const history = useRef<ChatHistoryHandle>(null);
+  const focusHistory = useCallback(() => history.current?.focus(), []);
+  const { side, portraits, toggle: togglePortrait, close: closePortrait } = useChatPortraits(chatId, focusHistory);
   const jumpOnSend = useRef(false);
   const focusAfterDelete = useRef(false);
   const { entries, agents } = useMemo(() => chatActivityView(activity, messages), [activity, messages]);
@@ -112,6 +115,7 @@ export default function Chat() {
   const renderMessage = useCallback((message: Message) => (
     <ChatMessage message={message} username={username} realm={realm ?? undefined}
       userAvatar={message.author?.avatarId ? `/api/chats/${encodeURIComponent(chatId)}/author-avatars/${message.author.avatarId}` : undefined}
+      onAvatarToggle={togglePortrait} activePortrait={portraits[message.role]}
       phase={message.id === replyId && replyPhase ? replyPhase : undefined} locked={locked}
       activeSubagents={message.id === replyId ? activeSubagents : undefined}
       editor={editor?.id === message.id ? editor : undefined}
@@ -119,7 +123,7 @@ export default function Chat() {
       onEdit={openEditor} onDraftChange={updateMessageDraft} onCancelEdit={closeEditor} onSaveEdit={saveEdit}
       onRegenerate={message.id === regenerateId ? regenerate : undefined} variants={variants[message.id]} onSelectVariant={selectVariant}
       onDelete={openDelete} onPreview={openPreview} />
-  ), [username, chatId, realm, replyId, replyPhase, activeSubagents, locked, editor, expandedReasoning, setReasoningOpen, openEditor, updateMessageDraft,
+  ), [username, chatId, realm, togglePortrait, portraits, replyId, replyPhase, activeSubagents, locked, editor, expandedReasoning, setReasoningOpen, openEditor, updateMessageDraft,
     closeEditor, saveEdit, regenerateId, regenerate, variants, selectVariant, openDelete, openPreview]);
 
   useEffect(() => {
@@ -194,6 +198,7 @@ export default function Chat() {
           ) : <p className={chatClasses['chat-empty']}>{loading ? t('chat.loading') : chatId && t('chat.empty')}</p>}
           <ChatComposer menu={<ChatMenu hasMessages={Boolean(rows.length)} scrollToStart={() => history.current?.scrollToStart()}
             scrollToEnd={() => history.current?.scrollToEnd()} />} />
+          <ChatPortraits side={side} portraits={portraits} onClose={closePortrait} />
         </div>
         {agent && <AgentConversation key={agent.key} agent={agent} turns={agentTurns} visible={activeTab === 'chat'} onSelect={selectAgent} />}
       </Tabs.Panel>
