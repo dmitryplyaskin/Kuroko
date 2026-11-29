@@ -1,10 +1,13 @@
 import { attach, combine, createEffect, createEvent, createStore, sample } from 'effector';
-import { isAgentToolId, type AgentToolId, type ToolId, type ToolPreset, type ToolsResponse } from '@kuroko/contracts/tools';
-import type { PresetAction } from '@kuroko/contracts/presets';
+import { isAgentToolId, isToolSelection, type AgentToolId, type ToolId, type ToolPreset, type ToolsResponse } from '@kuroko/contracts/tools';
+import { readPresetName, type PresetAction } from '@kuroko/contracts/presets';
 import { inActiveSession, $activeSession, protectedRequestFailed, sessionEnded, sessionStarted, type ActiveSession } from '../../platform/session/model';
 import { sessionRequest } from '../../platform/session/request';
-import { errorCode, type ErrorCode } from '../../shared/http/api';
+import { ApiError, errorCode, type ErrorCode } from '../../shared/http/api';
 import { createPresetControlsModel, requestPresetAction } from '../../platform/presets';
+import { importNamedPreset } from '../../platform/presets/importPreset';
+import { createFileTransfer } from '../../platform/fileTransfer';
+import { downloadTransferFile, fileRecord, importItems, readTransferFile, transferItemLabel } from '../../shared/browser/transferFile';
 
 type Toggle = { id: ToolId; enabled: boolean };
 type Change = { kind: 'toggle'; tool: Toggle } | { kind: 'clear' } | { kind: 'subagent'; presetId: string | null }
@@ -21,6 +24,41 @@ type Preferences = {
 
 const path = '/settings/tools';
 const presetsPath = `${path}/presets`;
+const readToolSettings = (session: ActiveSession) => sessionRequest<ToolsResponse>(session, path);
+
+function createToolPreset(session: ActiveSession, name: string, enabled: ToolId[], apply: boolean) {
+  return sessionRequest<ToolsResponse>(session, presetsPath, { method: 'POST', body: { name, enabled, apply } });
+}
+
+export const toolTransfer = createFileTransfer({
+  async importFile(session, file) {
+    const entries = await readTransferFile(file, 'tools');
+    let data = await readToolSettings(session);
+    const report = await importItems(entries, session.signal, transferItemLabel, async (value) => {
+      const { name: rawName, enabled } = fileRecord(value);
+      const name = readPresetName(rawName);
+      if (!name) throw new ApiError(400, 'preset_name_invalid', 'name');
+      if (!isToolSelection(enabled)) throw new ApiError(400, 'invalid_request', 'enabled');
+      data = await importNamedPreset(name, data.presets ?? [], session.signal,
+        (availableName) => createToolPreset(session, availableName, enabled, false));
+    });
+    return { report, data };
+  },
+  async exportFile(session, { name: currentName = 'Tools', id }) {
+    const { enabled, presets } = await readToolSettings(session);
+    const entries = (presets ?? []).filter((preset) => !id || preset.id === id).map(({ name, enabled }) => ({ name, enabled }));
+    if (id && !entries.length) throw new ApiError(404, 'preset_not_found');
+    if (!id && !entries.some((preset) => preset.enabled.length === enabled.length && enabled.every((id) => preset.enabled.includes(id)))) {
+      const taken = new Set(entries.map(({ name }) => name));
+      let name = currentName;
+      for (let copy = 2; taken.has(name); copy++) name = `${currentName} (${copy})`;
+      entries.push({ name, enabled });
+    }
+    session.signal.throwIfAborted();
+    downloadTransferFile('tools', entries, id ? entries[0]?.name : undefined);
+  },
+});
+
 const initial: Preferences = { status: 'idle', enabled: [], presets: [], activePresetId: null };
 export const toolsInitialized = createEvent();
 export const toolManagerOpened = createEvent();
@@ -31,7 +69,7 @@ export const temporaryAgentToolsSaveRequested = createEvent();
 export const temporaryAgentToolsResetRequested = createEvent();
 
 const $initialized = createStore(false).on(toolsInitialized, () => true);
-export const loadToolSettingsFx = createEffect((session: ActiveSession) => sessionRequest<ToolsResponse>(session, path));
+export const loadToolSettingsFx = createEffect(readToolSettings);
 const saveToolSettingFx = createEffect(({ session, change, enabled }: { session: ActiveSession; change: Change; enabled: ToolId[] }) => {
   switch (change.kind) {
     case 'toggle':
@@ -44,7 +82,7 @@ const saveToolSettingFx = createEffect(({ session, change, enabled }: { session:
     case 'temporaryAgentTools':
       return sessionRequest<ToolsResponse>(session, `${path}/temporary-agent-tools`, { method: 'PUT', body: { tools: change.tools } });
     case 'create':
-      return sessionRequest<ToolsResponse>(session, presetsPath, { method: 'POST', body: { name: change.name, enabled, apply: true } });
+      return createToolPreset(session, change.name, enabled, true);
     case 'update':
       return sessionRequest<ToolsResponse>(session, `${presetsPath}/${encodeURIComponent(change.id)}`, { method: 'PUT', body: { enabled } });
     default:
@@ -59,10 +97,11 @@ const loadFailed = inActiveSession(loadToolSettingsFx.fail, (session) => session
 const saveFailed = inActiveSession(saveToolSettingFx.fail, ({ session }) => session)
   .map(({ params: { session, change }, error }) => ({ session, change, error }));
 
+const toolSettingsReceived = [loaded, saved].map((event) => event.map(({ result }) => result));
 export const $toolSettings = createStore<Preferences>(initial)
   .on(loadToolSettingsFx, (current) => ({ ...current, status: 'loading', error: undefined }))
   .on(saveToolSettingFx, (current) => ({ ...current, status: 'saving', error: undefined }))
-  .on([loaded, saved], (_, { result }) => ({
+  .on([...toolSettingsReceived, toolTransfer.imported.map(({ data }) => data)], (_, result) => ({
     status: 'ready', enabled: result.enabled, presets: result.presets ?? [], activePresetId: result.activePresetId ?? null,
     subagent: result.subagent, temporaryAgentTools: result.temporaryAgentTools,
   }))
@@ -74,9 +113,9 @@ export const $toolSettings = createStore<Preferences>(initial)
   .reset(sessionEnded);
 
 export const toolSettingsChangeFx = attach({
-  source: { session: $activeSession, settings: $toolSettings },
-  async effect({ session, settings }, change: Change) {
-    if (!session || settings.status !== 'ready') return;
+  source: { session: $activeSession, settings: $toolSettings, transfer: toolTransfer.$state },
+  async effect({ session, settings, transfer }, change: Change) {
+    if (!session || settings.status !== 'ready' || transfer.pending) return;
     if (change.kind === 'toggle' && settings.enabled.includes(change.tool.id) === change.tool.enabled) return;
     if (change.kind === 'clear' && settings.enabled.length === 0) return;
     const result = await saveToolSettingFx({ session, change, enabled: settings.enabled });
@@ -130,8 +169,8 @@ export const $toolSettingsReady = $toolSettings.map(({ status }) => status === '
 sample({ clock: sessionStarted, filter: $initialized, target: loadToolSettingsFx });
 sample({
   clock: toolManagerOpened,
-  source: { session: $activeSession, settings: $toolSettings },
-  filter: ({ session, settings }) => session !== null && settings.status === 'ready',
+  source: { session: $activeSession, settings: $toolSettings, transfer: toolTransfer.$state },
+  filter: ({ session, settings, transfer }) => session !== null && settings.status === 'ready' && !transfer.pending,
   fn: ({ session }) => session!,
   target: loadToolSettingsFx,
 });

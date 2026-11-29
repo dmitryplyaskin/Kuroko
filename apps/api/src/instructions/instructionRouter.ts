@@ -1,6 +1,6 @@
 import type { SavedChat } from '@kuroko/contracts/chat';
 import { errorBody } from '@kuroko/contracts/errors';
-import { isWorldBinding, readInstructionText, type ActiveChatInstruction } from '@kuroko/contracts/instructions';
+import { isWorldBinding, readInstructionText, type ActiveChatInstruction, type CreateInstructionPreset } from '@kuroko/contracts/instructions';
 import { isPresetRevision, readPresetName } from '@kuroko/contracts/presets';
 import { Router, type RequestHandler } from 'express';
 import { createPresetRouter, respondToPresetWrite } from '../http/presetRouter';
@@ -98,7 +98,13 @@ export function createInstructionRouter(
       response.status(400).json(errorBody('preset_name_invalid', 'name'));
       return;
     }
-    respondToPresetWrite(response, store.createPreset(userId, name, draft), () => store.read(userId), 201);
+    const apply: unknown = request.body?.apply;
+    if (apply !== undefined && typeof apply !== 'boolean') {
+      response.status(400).json(errorBody('preset_settings_invalid', 'apply'));
+      return;
+    }
+    const input: CreateInstructionPreset = { ...draft, name, apply };
+    respondToPresetWrite(response, store.createPreset(userId, input.name, input, input.apply), () => store.read(userId), 201);
   };
 
   router.post('/presets', save);

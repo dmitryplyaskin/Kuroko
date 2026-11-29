@@ -1,4 +1,4 @@
-import { ActionIcon, Button, NativeSelect, Switch, TextInput } from '@mantine/core';
+import { ActionIcon, Button, Group, NativeSelect, Switch, TextInput } from '@mantine/core';
 import { providers } from '@kuroko/contracts/connectionSettings';
 import { toolIds, type ToolId } from '@kuroko/contracts/tools';
 import { useUnit } from 'effector-react';
@@ -10,7 +10,10 @@ import { tools } from './catalog';
 import {
   $temporaryAgentToolsSelection, $toolSettings, temporaryAgentToolsChanged, temporaryAgentToolsResetRequested,
   temporaryAgentToolsSaveRequested, toolManagerOpened, toolPresetControls, toolSettingChanged, toolSettingsChangeFx, toolSettingsRetried,
+  toolTransfer,
 } from './model';
+import { FileTransferButtons, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
+import library from '../../shared/library/Library.module.css';
 import { PresetControls } from '../../shared/presets/PresetControls';
 import classes from './ToolManager.module.css';
 
@@ -19,6 +22,7 @@ export default function ToolManager() {
   const { settings, toggle, change, retry, open } = useUnit({
     settings: $toolSettings, toggle: toolSettingChanged, change: toolSettingsChangeFx, retry: toolSettingsRetried, open: toolManagerOpened,
   });
+  const [transfer, request] = useUnit([toolTransfer.$state, toolTransfer.requested]);
   useEffect(() => { open(); }, [open]);
   const [search, setSearch] = useState('');
   const searchInput = useRef<HTMLInputElement>(null);
@@ -29,7 +33,7 @@ export default function ToolManager() {
     const text = `${t(tool.label)} ${id} ${t(tool.description)}`.normalize('NFKC').toLocaleLowerCase(locale);
     return terms.every((term) => text.includes(term));
   }) : toolIds;
-  const disabled = settings.status !== 'ready';
+  const disabled = settings.status !== 'ready' || Boolean(transfer.pending);
   const subagentOptions = settings.subagent?.presets.map(({ id, name, model, provider }) => ({
     value: id, label: `${name} · ${provider === 'custom' ? t('connection.custom') : providers[provider].label} · ${model}`,
   })) ?? [];
@@ -41,11 +45,19 @@ export default function ToolManager() {
 
   return (
     <section className={classes['tool-manager']} aria-labelledby="tools-title">
-      <header className="page-heading">
-        <h1 id="tools-title" tabIndex={-1}>{t('tools.label')}</h1>
-        <p>{t('tools.description')}</p>
+      <header className={`page-heading ${library['library-heading']}`}>
+        <div>
+          <h1 id="tools-title" tabIndex={-1}>{t('tools.label')}</h1>
+          <p>{t('tools.description')}</p>
+        </div>
+        <Group gap="xs">
+          <FileTransferButtons pending={transfer.pending} disabled={settings.status !== 'ready'}
+            onImport={(file) => request({ kind: 'import', file })}
+            onExport={() => request({ kind: 'export', name: t('transfer.currentTools') })} />
+        </Group>
       </header>
-      <PresetControls presets={settings.presets} selectedId={settings.activePresetId} disabled={disabled}
+      <ImportFeedback {...transfer} />
+      <PresetControls presets={settings.presets} selectedId={settings.activePresetId} disabled={disabled} onExport={(id) => request({ kind: 'export', id })}
         model={toolPresetControls} />
       {settings.status === 'loading' && <output className={classes['tool-manager-status']}>{t('tools.loading')}</output>}
       {settings.error && (

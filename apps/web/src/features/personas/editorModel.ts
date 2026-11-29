@@ -7,7 +7,7 @@ import { newLocalId } from '../../shared/browser/id';
 import { ApiError, errorCode, type ErrorCode } from '../../shared/http/api';
 import { parseVariableDrafts, variableDrafts, variableDraftsEqual, type VariableDraft } from '../../shared/variables/variableDraft';
 import { createVariableEditor } from '../../shared/variables/variableEditor';
-import { personaEffect, personaPath, personasPath } from './requests';
+import { createPersona, personaEffect, personaPath, personasPath, requestPersona } from './requests';
 
 type Fields = Omit<PersonaDraft, 'variables'> & { variables: VariableDraft[] };
 type Issue = { code: ErrorCode; field?: string };
@@ -48,10 +48,10 @@ export const personaAvatarPicked = createEvent<File>();
 export const personaPreviewRequested = createEvent();
 export const personaPreviewClosed = createEvent();
 
-const detailsFx = personaEffect(({ session, id }: DetailsRequest) => sessionRequest<SavedPersona>(session, personaPath(id)));
+const detailsFx = personaEffect(({ session, id }: DetailsRequest) => requestPersona(session, id));
 const saveFx = personaEffect(({ session, id, draft, revision }: DetailsRequest & { draft: PersonaDraft; revision?: number }) =>
   revision === undefined
-    ? sessionRequest<SavedPersona>(session, personasPath, { method: 'POST', body: { ...draft, id } satisfies CreatePersona })
+    ? createPersona(session, { ...draft, id })
     : sessionRequest<SavedPersona>(session, personaPath(id), { method: 'PUT', body: { ...draft, revision } satisfies UpdatePersona }));
 const deleteFx = personaEffect(({ session, id, revision }: DetailsRequest & DeletePersona) =>
   sessionRequest<void>(session, personaPath(id), { method: 'DELETE', body: { revision } satisfies DeletePersona }));

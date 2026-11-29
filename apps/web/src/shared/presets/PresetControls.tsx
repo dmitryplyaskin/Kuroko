@@ -1,6 +1,6 @@
 import { ActionIcon, Button, Menu, Modal, Select, TextInput, Tooltip } from '@mantine/core';
 import { presetNameLimit, type Preset } from '@kuroko/contracts/presets';
-import { Copy, Ellipsis, Pencil, Plus, Save, Trash2 } from 'lucide-react';
+import { Copy, Download, Ellipsis, Pencil, Plus, Save, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useUnit } from 'effector-react';
 import type { PresetControlsModel } from '../../platform/presets';
@@ -12,6 +12,7 @@ type Props = {
   selectedId: string | null;
   disabled?: boolean;
   saveDisabled?: boolean;
+  onExport?: (id: string) => void;
   model: PresetControlsModel;
 };
 
@@ -23,7 +24,7 @@ const feedback = {
   rename: 'presets.renamed', copy: 'presets.copied', delete: 'presets.deleted',
 } as const;
 
-export function PresetControls({ presets, selectedId, disabled, saveDisabled, model }: Props) {
+export function PresetControls({ presets, selectedId, disabled, saveDisabled, onExport, model }: Props) {
   const { t } = useI18n();
   const [{ dialog, name, submission }, openDialog, close, setName, run, submit] = useUnit([
     model.$state, model.opened, model.closed, model.nameChanged, model.requested, model.submitted,
@@ -97,6 +98,8 @@ export function PresetControls({ presets, selectedId, disabled, saveDisabled, mo
             onClick={() => open({ kind: 'rename', preset: selected })}>{t('presets.rename')}</Menu.Item>
           <Menu.Item leftSection={<Copy size={16} aria-hidden="true" />} aria-haspopup="dialog"
             onClick={() => open({ kind: 'copy', preset: selected })}>{t('presets.copy')}</Menu.Item>
+          {onExport && <Menu.Item leftSection={<Download size={16} aria-hidden="true" />}
+            onClick={() => onExport(selected.id)}>{t('transfer.exportPreset')}</Menu.Item>}
           <Menu.Item color="var(--kr-danger)" leftSection={<Trash2 size={16} aria-hidden="true" />} aria-haspopup="dialog"
             onClick={() => open({ kind: 'delete', preset: selected })}>{t('presets.delete')}</Menu.Item>
         </Menu.Dropdown>}

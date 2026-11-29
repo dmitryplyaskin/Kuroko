@@ -4,19 +4,23 @@ import { createEffect, createEvent, createStore, sample } from 'effector';
 import { inActiveSession, $activeSession, protectedRequestFailed, sessionEnded, type ActiveSession } from '../../platform/session/model';
 import { sessionRequest } from '../../platform/session/request';
 import { ApiError, errorCode, type ErrorCode } from '../../shared/http/api';
+import { createFileTransfer, importWithWorld } from '../../platform/fileTransfer';
+import { downloadTransferFile, importItems, readTransferFile, transferItemLabel } from '../../shared/browser/transferFile';
 
 type Library = { status: 'idle' | 'loading' | 'ready' | 'error'; agents: SavedAgent[]; error?: ErrorCode };
 const path = '/agents';
 const initial: Library = { status: 'idle', agents: [] };
 export const agentsOpened = createEvent();
 
-const loadFx = createEffect((session: ActiveSession) => sessionRequest<SavedAgent[]>(session, path));
+const requestAgents = (session: ActiveSession) => sessionRequest<SavedAgent[]>(session, path);
+const loadFx = createEffect(requestAgents);
 const agentPath = (id: string) => `${path}/${encodeURIComponent(id)}`;
+const requestAgent = (session: ActiveSession, id: string) => sessionRequest<SavedAgent>(session, agentPath(id));
+const createAgent = (session: ActiveSession, draft: AgentDraft) => sessionRequest<SavedAgent>(session, path, { method: 'POST', body: draft });
 const saveFx = createEffect(({ session, agent, draft }: { session: ActiveSession; agent?: SavedAgent; draft: AgentDraft }) =>
   agent ? sessionRequest<SavedAgent>(session, agentPath(agent.id), { method: 'PUT', body: { ...draft, revision: agent.revision } })
-    : sessionRequest<SavedAgent>(session, path, { method: 'POST', body: draft }));
-const compareFx = createEffect(({ session, id }: { session: ActiveSession; id: string }) =>
-  sessionRequest<SavedAgent>(session, agentPath(id)));
+    : createAgent(session, draft));
+const compareFx = createEffect(({ session, id }: { session: ActiveSession; id: string }) => requestAgent(session, id));
 const removeFx = createEffect(({ session, id, revision }: { session: ActiveSession; id: string } & DeleteAgent) =>
   sessionRequest<void>(session, agentPath(id), { method: 'DELETE', body: { revision } }));
 const loaded = inActiveSession(loadFx.done, (session) => session);
@@ -28,17 +32,40 @@ const saveFailed = inActiveSession(saveFx.fail, ({ session }) => session);
 const removeFailed = inActiveSession(removeFx.fail, ({ session }) => session);
 const compareFailed = inActiveSession(compareFx.fail, ({ session }) => session);
 
+export const agentTransfer = createFileTransfer({
+  async importFile(session, file) {
+    const entries = await readTransferFile(file, 'agents');
+    const data: SavedAgent[] = [];
+    const report = await importItems(entries, session.signal, transferItemLabel, async (value) => {
+      const result = readAgent(value);
+      if ('field' in result) throw new ApiError(400, 'agent_invalid', result.field);
+      const { draft } = result;
+      const created = await importWithWorld(draft.worldId, (worldId) => createAgent(session, { ...draft, worldId }));
+      data.push(created.data);
+      return created.warning;
+    });
+    return { report, data };
+  },
+  async exportFile(session, { id }) {
+    const agents = id ? [await requestAgent(session, id)] : await requestAgents(session);
+    const entries = agents.map(({ name, description, instructions, tools, worldId }) => ({ name, description, instructions, tools, worldId }));
+    session.signal.throwIfAborted();
+    downloadTransferFile('agents', entries, id ? entries[0]?.name : undefined);
+  },
+});
+
 export const $agentLibrary = createStore(initial)
   .on(loadFx, (current) => ({ ...current, status: 'loading', error: undefined }))
   .on(loaded, (_, { result }) => ({ status: 'ready', agents: result }))
   .on(failed, (current, { error }) => ({ ...current, status: 'error', error: errorCode(error) }))
   .on([saved, compared], (current, { result }) => ({ ...current, agents: [...current.agents.filter(({ id }) => id !== result.id), result] }))
+  .on(agentTransfer.imported, (current, { data }) => ({ ...current, agents: [...current.agents, ...data] }))
   .reset(sessionEnded);
 
 sample({
   clock: agentsOpened,
-  source: { session: $activeSession, library: $agentLibrary },
-  filter: ({ session, library }) => session !== null && (library.status !== 'loading'),
+  source: { session: $activeSession, library: $agentLibrary, transfer: agentTransfer.$state },
+  filter: ({ session, library, transfer }) => session !== null && library.status !== 'loading' && !transfer.pending,
   fn: ({ session }) => session!,
   target: loadFx,
 });

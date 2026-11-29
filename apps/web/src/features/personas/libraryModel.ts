@@ -4,7 +4,8 @@ import { $activeSession, inActiveSession, sessionEnded, type ActiveSession } fro
 import { sessionRequest } from '../../platform/session/request';
 import { errorCode, type ErrorCode } from '../../shared/http/api';
 import { personaWritten } from './editorModel';
-import { personaEffect, personaPath, personasPath } from './requests';
+import { personaEffect, personaPath, requestPersonas } from './requests';
+import { personaTransfer } from './transferModel';
 
 export const personaCriteriaChanged = createEvent<Partial<PersonaListQuery>>();
 export const personaPageChanged = createEvent<number>();
@@ -17,12 +18,7 @@ type ListRequest = { session: ActiveSession; signal: AbortSignal; query: Persona
 type LibraryState = { request: ListRequest } & (
   { status: 'loading'; data?: PersonaList } | { status: 'ready'; data: PersonaList } | { status: 'error'; error: ErrorCode }
 );
-export const listPersonasFx = personaEffect(({ session, signal, query }: ListRequest) => {
-  const params = new URLSearchParams({
-    q: query.q.trim(), sort: query.sort, variables: query.variables, favorites: query.favorites ? '1' : '0', offset: String(query.offset),
-  });
-  return sessionRequest<PersonaList>(session, `${personasPath}?${params}`, { signal });
-});
+export const listPersonasFx = personaEffect(({ session, signal, query }: ListRequest) => requestPersonas(session, query, signal));
 const loaded = inActiveSession(listPersonasFx.done, ({ session }) => session);
 const loadFailed = inActiveSession(listPersonasFx.fail, ({ session }) => session);
 
@@ -61,6 +57,13 @@ sample({
   clock: [favorited, favoriteFailed.filterMap((failure) => errorCode(failure.error) === 'persona_not_found' ? failure : undefined)],
   source: $personaList,
   filter: (current, { params }) => current?.request.session === params.session && !current.request.signal.aborted,
+  fn: (current) => ({ ...current!.request }),
+  target: listPersonasFx,
+});
+sample({
+  clock: personaTransfer.imported,
+  source: $personaList,
+  filter: (current, { session, report }) => report.imported > 0 && current?.request.session === session && !current.request.signal.aborted,
   fn: (current) => ({ ...current!.request }),
   target: listPersonasFx,
 });

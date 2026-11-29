@@ -1,10 +1,13 @@
-import { readInstructionText, type InstructionDraft, type InstructionSettings } from '@kuroko/contracts/instructions';
-import type { PresetAction } from '@kuroko/contracts/presets';
+import { isWorldBinding, readInstructionText, type CreateInstructionPreset, type InstructionDraft, type InstructionSettings } from '@kuroko/contracts/instructions';
+import { readPresetName, type PresetAction } from '@kuroko/contracts/presets';
 import { attach, createEffect, createEvent, createStore, sample } from 'effector';
 import { createPresetControlsModel, requestPresetAction } from '../../platform/presets';
+import { importNamedPreset } from '../../platform/presets/importPreset';
+import { createFileTransfer, importWithWorld } from '../../platform/fileTransfer';
 import { inActiveSession, $activeSession, protectedRequestFailed, sessionEnded, type ActiveSession } from '../../platform/session/model';
 import { sessionRequest } from '../../platform/session/request';
 import { ApiError, errorCode, type ErrorCode } from '../../shared/http/api';
+import { downloadTransferFile, fileRecord, importItems, readTransferFile, transferItemLabel } from '../../shared/browser/transferFile';
 
 type Change = PresetAction | { kind: 'clear' };
 type Draft = InstructionDraft & { worldTitle?: string; revision?: number; baseId?: string };
@@ -20,11 +23,41 @@ export function requestInstructionSettings(session: ActiveSession, signal?: Abor
   return sessionRequest<InstructionSettings>(session, path, { signal });
 }
 
+function createInstruction(session: ActiveSession, input: CreateInstructionPreset) {
+  return sessionRequest<InstructionSettings>(session, presetsPath, { method: 'POST', body: input });
+}
+
+export const instructionTransfer = createFileTransfer({
+  async importFile(session, file) {
+    const entries = await readTransferFile(file, 'instructions');
+    let data = await requestInstructionSettings(session);
+    const report = await importItems(entries, session.signal, transferItemLabel, async (value) => {
+      const input = fileRecord(value);
+      const name = readPresetName(input.name);
+      if (!name) throw new ApiError(400, 'preset_name_invalid', 'name');
+      const text = readInstructionText(input.text);
+      if (!text || !isWorldBinding(input.worldId)) throw new ApiError(400, 'instruction_text_invalid', 'text');
+      const result = await importWithWorld(input.worldId, (worldId) => importNamedPreset(name, data.presets, session.signal,
+        (availableName) => createInstruction(session, { name: availableName, text, worldId, apply: false })));
+      data = result.data;
+      return result.warning;
+    });
+    return { report, data };
+  },
+  async exportFile(session, { id }) {
+    const { presets } = await requestInstructionSettings(session);
+    const entries = id ? presets.filter((preset) => preset.id === id) : presets;
+    if (id && !entries.length) throw new ApiError(404, 'preset_not_found');
+    session.signal.throwIfAborted();
+    downloadTransferFile('instructions', entries.map(({ name, text, worldId }) => ({ name, text, worldId })), id ? entries[0]?.name : undefined);
+  },
+});
+
 const loadFx = createEffect((session: ActiveSession) => requestInstructionSettings(session));
 const saveFx = createEffect(({ session, change, draft, revision }: { session: ActiveSession; change: Change; draft?: InstructionDraft; revision?: number }) => {
   switch (change.kind) {
     case 'create':
-      return sessionRequest<InstructionSettings>(session, presetsPath, { method: 'POST', body: { name: change.name, ...draft } });
+      return createInstruction(session, { name: change.name, ...draft! });
     case 'update':
       return sessionRequest<InstructionSettings>(session, `${presetsPath}/${encodeURIComponent(change.id)}`, { method: 'PUT', body: { ...draft, revision } });
     case 'clear':
@@ -52,6 +85,7 @@ const saveFailed = inActiveSession(saveFx.fail, ({ session }) => session)
 export const $instructions = createStore<View>({ status: 'idle' })
   .on(loadFx, () => ({ status: 'loading' }))
   .on(loaded, (_, { result }) => ({ status: 'ready', data: result, draft: activeDraft(result) }))
+  .on(instructionTransfer.imported, (view, { data }) => view.status === 'ready' ? { ...view, data } : view)
   .on(loadFailed, (_, { error }) => ({ status: 'error', code: errorCode(error) }))
   .on(instructionDraftChanged, (view, patch) => view.status === 'ready' ? { ...view, draft: { ...view.draft, ...patch } } : view)
   .on(saveFx, (view) => view.status === 'ready' ? { ...view, status: 'saving', error: undefined } : view)
@@ -69,9 +103,9 @@ export const $instructions = createStore<View>({ status: 'idle' })
   .reset(sessionEnded);
 
 export const changeInstructionFx = attach({
-  source: { session: $activeSession, view: $instructions },
-  async effect({ session, view }, change: Change) {
-    if (!session || view.status !== 'ready') return false;
+  source: { session: $activeSession, view: $instructions, transfer: instructionTransfer.$state },
+  async effect({ session, view, transfer }, change: Change) {
+    if (!session || view.status !== 'ready' || transfer.pending) return false;
     const text = readInstructionText(view.draft.text);
     if ((change.kind === 'create' || change.kind === 'update') && !text) return false;
     const { worldId, revision, baseId } = view.draft;
@@ -87,9 +121,9 @@ export const instructionPresetControls = createPresetControlsModel(changeInstruc
 
 sample({
   clock: instructionsOpened,
-  source: { session: $activeSession, view: $instructions },
-  filter: ({ session, view }) => {
-    if (!session || view.status === 'loading' || view.status === 'saving') return false;
+  source: { session: $activeSession, view: $instructions, transfer: instructionTransfer.$state },
+  filter: ({ session, view, transfer }) => {
+    if (!session || transfer.pending || view.status === 'loading' || view.status === 'saving') return false;
     if (view.status !== 'ready') return true;
     const initial = activeDraft(view.data);
     return view.draft.baseId === initial.baseId && view.draft.revision === initial.revision &&

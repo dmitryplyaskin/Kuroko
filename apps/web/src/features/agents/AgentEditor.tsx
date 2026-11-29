@@ -5,6 +5,7 @@ import { useUnit } from 'effector-react';
 import { ArrowLeft } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
+import { ExportJsonButton, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import { useI18n, type MessageKey } from '../../shared/i18n/i18n';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
 import { insertPromptCode, PromptTemplateControls } from '../instructions/PromptTemplateControls';
@@ -12,7 +13,7 @@ import { AgentToolPicker } from '../tools/AgentToolPicker';
 import {
   $agentEditor, $agentEditorDirty, agentComparisonFields, agentComparisonRequested, agentComparisonResolved,
   agentDeleteErrorCleared, agentDeleteRequested, agentDraftChanged, agentEditorClosed, agentFieldChanged,
-  agentIssueCleared, agentSaveRequested, type AgentEditorDraft,
+  agentIssueCleared, agentSaveRequested, agentTransfer, type AgentEditorDraft,
 } from './model';
 import classes from './Agents.module.css';
 
@@ -24,6 +25,7 @@ export function AgentEditor() {
     clearDeleteError: agentDeleteErrorCleared, compare: agentComparisonRequested, resolve: agentComparisonResolved,
   });
   const [tab, setTab] = useState('definition');
+  const [transfer, requestTransfer] = useUnit([agentTransfer.$state, agentTransfer.requested]);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [comparisonOpen, setComparisonOpen] = useState(false);
@@ -71,9 +73,12 @@ export function AgentEditor() {
       </header>
       <div className={classes['agent-editor-actions']}>
         <output className={classes['agent-save-status']}>{saved && t('agents.saved')}</output>
+        {agent && <ExportJsonButton disabled={busy || Boolean(transfer.pending)} pending={transfer.pending === 'export' && transfer.exportId === agent.id}
+          onClick={() => requestTransfer({ kind: 'export', id: agent.id })} />}
         <Button type="submit" loading={status === 'saving'} disabled={confirmLeave || Boolean(conflict) || removing}>{t('common.save')}</Button>
       </div>
     </div>
+    {agent && transfer.exportId === agent.id && <ImportFeedback error={transfer.error} />}
     {issue && !issue.field && <p className={[classes['agents-error'], classes['agent-editor-error']].join(' ')} role="alert">{issueText}</p>}
     {conflict && !confirmLeave && !confirmDelete && <div className={classes['agents-load-error']}>
       <p className={classes['agents-error']} role="alert">{t('error.agent_conflict')}</p>

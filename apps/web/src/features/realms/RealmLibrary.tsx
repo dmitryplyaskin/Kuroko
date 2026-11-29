@@ -7,6 +7,7 @@ import { MessageSquare, Plus, Search, SlidersHorizontal, Star, Upload } from 'lu
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ActiveSession } from '../../platform/session/model';
 import { useI18n } from '../../shared/i18n/i18n';
+import { ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import { LibraryPagination, LibraryViewSwitch } from '../../shared/library/LibraryControls';
 import { LibraryItem } from '../../shared/library/LibraryItem';
 import library from '../../shared/library/Library.module.css';
@@ -34,7 +35,7 @@ export function RealmLibrary({ session, criteria, onCriteria, onOpen, onCreate }
     saveCopy: realmImportCopyRequested, closeCopy: realmImportConflictClosed, favoriteError: $realmFavoriteError,
     chatLocked: $chatLocked, createChat: realmChatCreateRequested,
   });
-  const { pending: importing, issue: importIssue, copy } = importState;
+  const { pending: importing, issue: importIssue, copy, report } = importState;
   const [view, changeView] = useUnit([realmLibraryView.$value, realmLibraryView.changed]);
   const [retry, setRetry] = useState(0);
   const resetFile = useRef<() => void>(null);
@@ -69,10 +70,10 @@ export function RealmLibrary({ session, criteria, onCriteria, onOpen, onCreate }
     onCriteria({ ...criteria, filters, offset: 0 });
   }
 
-  function pickFile(file: File | null) {
-    if (!file) return;
+  function pickFiles([first, ...rest]: File[]) {
+    if (!first) return;
     resetFile.current?.();
-    pick({ file, labels: {
+    pick({ files: [first, ...rest], labels: {
       start: t('realms.importStart'),
       alternateStart: (index) => t('realms.importAlternateStart', { number: number.format(index) }),
       loreEntry: (index) => t('realms.importLoreEntry', { number: number.format(index) }),
@@ -88,7 +89,7 @@ export function RealmLibrary({ session, criteria, onCriteria, onOpen, onCreate }
       <header className={['page-heading', library['library-heading']].join(' ')}>
         <h1 tabIndex={-1}>{t('realms.label')}</h1>
         <div className={[classes['realms-actions'], classes['realms-heading-actions']].join(' ')}>
-          <FileButton accept=".json,application/json,.png,image/png" resetRef={resetFile} onChange={pickFile}>
+          <FileButton multiple accept=".json,application/json,.png,image/png" resetRef={resetFile} onChange={pickFiles}>
             {(props) => <Button {...props} variant="default" loading={importing && !copy}
               leftSection={<Upload size={16} aria-hidden="true" />}>{t('realms.import')}</Button>}
           </FileButton>
@@ -96,6 +97,7 @@ export function RealmLibrary({ session, criteria, onCriteria, onOpen, onCreate }
         </div>
       </header>
       {!copy && error}
+      <ImportFeedback report={report} pending={importing && !copy ? 'import' : undefined} />
       {favoriteError && data?.items.some(({ id }) => id === favoriteError.id) && <p className={[classes['realms-error'], classes['realms-save-error']].join(' ')} role="alert">{t(`error.${favoriteError.code}`)}</p>}
       <div className={library['library-panel']}>
         <div className={library['library-toolbar']}>

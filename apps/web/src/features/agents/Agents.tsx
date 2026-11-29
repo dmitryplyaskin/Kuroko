@@ -1,13 +1,14 @@
-import { Button } from '@mantine/core';
+import { Button, Group } from '@mantine/core';
 import { useUnit } from 'effector-react';
 import { Plus } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { $activeSession } from '../../platform/session/model';
 import { useI18n } from '../../shared/i18n/i18n';
 import { LocalizedText } from '../../shared/i18n/LocalizedText';
+import { FileTransferButtons, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import { $subagentSetupNeeded } from '../tools/model';
 import { AgentEditor } from './AgentEditor';
-import { $agentEditing, $agentLibrary, $agentRemoved, agentEditorOpened, agentsOpened } from './model';
+import { $agentEditing, $agentLibrary, $agentRemoved, agentEditorOpened, agentsOpened, agentTransfer } from './model';
 import classes from './Agents.module.css';
 
 export default function Agents() {
@@ -15,6 +16,7 @@ export default function Agents() {
   const [library, session, setupNeeded, open, editing, removed, edit] = useUnit([
     $agentLibrary, $activeSession, $subagentSetupNeeded, agentsOpened, $agentEditing, $agentRemoved, agentEditorOpened,
   ]);
+  const [transfer, request] = useUnit([agentTransfer.$state, agentTransfer.requested]);
   const content = useRef<HTMLElement>(null);
   useEffect(() => { open(); }, [open, session]);
   useEffect(() => { content.current?.querySelector('h1')?.focus(); }, [editing]);
@@ -29,10 +31,13 @@ export default function Agents() {
           <h1 id="agents-title" tabIndex={-1}>{t('agents.label')}</h1>
           <p>{t('agents.description')}</p>
         </div>
-        {ready && <Button leftSection={<Plus size={16} strokeWidth={1.5} aria-hidden="true" />} onClick={() => edit(undefined)}>
-          {t('agents.create')}
-        </Button>}
+        {ready && <Group gap="xs">
+          <FileTransferButtons pending={transfer.pending} exportDisabled={!agents.length}
+            onImport={(file) => request({ kind: 'import', file })} onExport={() => request({ kind: 'export' })} />
+          <Button leftSection={<Plus size={16} strokeWidth={1.5} aria-hidden="true" />} onClick={() => edit(undefined)}>{t('agents.create')}</Button>
+        </Group>}
       </header>
+      <ImportFeedback {...transfer} />
       {setupNeeded && <p className={classes['agents-setup']}>
         <LocalizedText id="agents.setup" values={{ tools: <a href="#tools">{t('tools.label')}</a> }} />
       </p>}

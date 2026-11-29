@@ -5,6 +5,7 @@ import { ArrowLeft, ChevronDown, ImagePlus, UserRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { avatarFormats } from '../../shared/avatar/avatarFile';
 import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
+import { ExportJsonButton, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import { useI18n, type MessageKey } from '../../shared/i18n/i18n';
 import { LibraryAvatar } from '../../shared/library/LibraryItem';
 import library from '../../shared/library/Library.module.css';
@@ -16,6 +17,7 @@ import {
   personaVariableEditor, type ReadyPersonaEditor,
 } from './editorModel';
 import { PersonaBindingControls } from './PersonaBindingControls';
+import { personaTransfer } from './transferModel';
 import classes from './Personas.module.css';
 
 function issueKey(issue: NonNullable<ReadyPersonaEditor['issue']>): MessageKey {
@@ -37,6 +39,7 @@ export function PersonaEditor({ editor }: { editor: ReadyPersonaEditor }) {
     preview: $personaPreview, showPreview: personaPreviewRequested, hidePreview: personaPreviewClosed,
   });
   const [discard, setDiscard] = useState<'leave' | 'reload'>();
+  const [transfer, requestTransfer] = useUnit([personaTransfer.$state, personaTransfer.requested]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const variableSection = useRef<HTMLDetailsElement>(null);
@@ -67,12 +70,15 @@ export function PersonaEditor({ editor }: { editor: ReadyPersonaEditor }) {
     <header className={`page-heading ${library['library-heading']} ${classes.editorHeading}`}>
       <h1 tabIndex={-1} dir="auto">{saved?.name ?? t('personas.new')}</h1>
       <Group gap="xs" justify="flex-end" ms="auto">
+        {saved && <ExportJsonButton disabled={busy || Boolean(transfer.pending)} pending={transfer.pending === 'export' && transfer.exportId === id}
+          onClick={() => requestTransfer({ kind: 'export', id })} />}
         {saved && <Button type="button" variant="subtle" color="red" disabled={busy || conflict} onClick={() => setConfirmDelete(true)}>
           {t('personas.delete')}
         </Button>}
         <Button type="submit" disabled={!canSave} loading={operation === 'saving'}>{t('common.save')}</Button>
       </Group>
     </header>
+    {saved && transfer.exportId === id && <ImportFeedback error={transfer.error} />}
     {saveNotice && <output className={classes.notice}>{t('personas.saved')}</output>}
     {issue && !confirmDelete && <div className={classes.issue}>
       <p role="alert" className={classes.error}>{t(issueKey(issue))}</p>

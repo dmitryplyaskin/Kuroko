@@ -848,6 +848,14 @@ test('manages private chat instruction presets and reads the current selection a
   expect(await (await request(copyPath, { method: 'DELETE', cookie })).json()).toEqual({
     activePresetId: null, presets: [{ ...preset, name: 'Сцена' }],
   });
+
+  expect((await request(`${presetPath}/apply`, { method: 'PUT', cookie })).status).toBe(200);
+  const imported = await request(`${path}/presets`, { method: 'POST', cookie, body: { name: 'Импорт', text: 'Сохрани стиль.', apply: false } });
+  expect(imported.status).toBe(201);
+  expect(await imported.json()).toMatchObject({ activePresetId, presets: expect.arrayContaining([
+    expect.objectContaining({ name: 'Импорт', text: 'Сохрани стиль.' }),
+  ]) });
+  expect(await active()).toEqual({ text: instruction });
 });
 
 test('stores chats by account and rejects stale writes without losing the saved history', async () => {

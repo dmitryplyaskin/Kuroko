@@ -1,28 +1,40 @@
-import { Button } from '@mantine/core';
+import { Button, Group } from '@mantine/core';
 import { instructionTextLimit, readInstructionText } from '@kuroko/contracts/instructions';
 import { useUnit } from 'effector-react';
 import { useEffect, useRef } from 'react';
 import { useI18n } from '../../shared/i18n/i18n';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
 import { PresetControls } from '../../shared/presets/PresetControls';
-import { $instructions, changeInstructionFx, instructionDraftChanged, instructionPresetControls, instructionsOpened } from './model';
+import { FileTransferButtons, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
+import library from '../../shared/library/Library.module.css';
+import { $instructions, changeInstructionFx, instructionDraftChanged, instructionPresetControls, instructionTransfer, instructionsOpened } from './model';
 import { insertPromptCode, PromptTemplateControls } from './PromptTemplateControls';
 import classes from './Instructions.module.css';
 
 export default function Instructions() {
   const { t } = useI18n();
+  const [view, transfer, request] = useUnit([$instructions, instructionTransfer.$state, instructionTransfer.requested]);
   return <section aria-labelledby="instructions-title">
-    <header className="page-heading">
-      <h1 id="instructions-title" tabIndex={-1}>{t('instructions.label')}</h1>
-      <p>{t('instructions.description')}</p>
+    <header className={`page-heading ${library['library-heading']}`}>
+      <div>
+        <h1 id="instructions-title" tabIndex={-1}>{t('instructions.label')}</h1>
+        <p>{t('instructions.description')}</p>
+      </div>
+      <Group gap="xs">
+        <FileTransferButtons pending={transfer.pending} disabled={view.status !== 'ready'} exportDisabled={view.status === 'ready' && !view.data.presets.length}
+          onImport={(file) => request({ kind: 'import', file })} onExport={() => request({ kind: 'export' })} />
+      </Group>
     </header>
+    <ImportFeedback {...transfer} />
     <InstructionEditor />
   </section>;
 }
 
 function InstructionEditor() {
   const { t } = useI18n();
-  const [view, open, edit, change] = useUnit([$instructions, instructionsOpened, instructionDraftChanged, changeInstructionFx]);
+  const [view, open, edit, change, transfer, request] = useUnit([
+    $instructions, instructionsOpened, instructionDraftChanged, changeInstructionFx, instructionTransfer.$state, instructionTransfer.requested,
+  ]);
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { open(); }, [open]);
 
@@ -35,12 +47,12 @@ function InstructionEditor() {
   if (view.status !== 'ready' && view.status !== 'saving') return <output>{t('instructions.loading')}</output>;
 
   const { activePresetId, presets } = view.data;
-  const saving = view.status === 'saving';
+  const saving = view.status === 'saving' || Boolean(transfer.pending);
   const { text, worldId, worldTitle } = view.draft;
   const valid = Boolean(readInstructionText(text));
 
   return <div className={classes['instruction-editor']}>
-    <PresetControls presets={presets} selectedId={activePresetId} disabled={saving}
+    <PresetControls presets={presets} selectedId={activePresetId} disabled={saving} onExport={(id) => request({ kind: 'export', id })}
       saveDisabled={!valid} model={instructionPresetControls} />
     <PromptTemplateControls text={text} disabled={saving} worldId={worldId} worldTitle={worldTitle}
       onWorld={(world, code) => {

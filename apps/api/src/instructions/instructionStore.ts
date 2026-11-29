@@ -41,10 +41,10 @@ export function createInstructionStore(db: Database) {
     activate.run(userId, id);
   }
 
-  const createPreset = db.transaction((userId: number, name: string, draft: InstructionDraft): PresetWriteResult => {
+  const createPreset = db.transaction((userId: number, name: string, draft: InstructionDraft, apply = true): PresetWriteResult => {
     const id = randomUUID();
     if (!insert.run(id, userId, name, draft.text, draft.worldId ?? null).changes) return 'duplicate';
-    select(userId, id);
+    if (apply) select(userId, id);
     return 'saved';
   });
   const savePreset = db.transaction((userId: number, id: string, draft: UpdateInstructionPreset): PresetWriteResult => {

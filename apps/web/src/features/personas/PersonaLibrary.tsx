@@ -1,4 +1,4 @@
-import { ActionIcon, Button, NativeSelect, TextInput } from '@mantine/core';
+import { ActionIcon, Button, Group, NativeSelect, TextInput } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { defaultPersonaQuery, personaPageSize, personaSearchLimit, personaSorts, personaVariableFilters,
   type PersonaListQuery } from '@kuroko/contracts/personas';
@@ -7,6 +7,7 @@ import { Check, Play, Plus, Search, SlidersHorizontal, Star, UserRound } from 'l
 import { useEffect, useId, useState } from 'react';
 import type { ActiveSession } from '../../platform/session/model';
 import { useI18n } from '../../shared/i18n/i18n';
+import { FileTransferButtons, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import { LibraryPagination, LibraryViewSwitch } from '../../shared/library/LibraryControls';
 import { LibraryAvatar, LibraryFavoriteButton, LibraryItem } from '../../shared/library/LibraryItem';
 import library from '../../shared/library/Library.module.css';
@@ -17,6 +18,7 @@ import {
 import { personaLibraryView } from './module';
 import { personaAvatarUrl } from './requests';
 import { $personaSelection, personaSelectionOpened, personaSelectionRequested } from './selectionModel';
+import { personaTransfer } from './transferModel';
 import classes from './Personas.module.css';
 
 export function PersonaLibrary({ session }: { session: ActiveSession }) {
@@ -26,6 +28,7 @@ export function PersonaLibrary({ session }: { session: ActiveSession }) {
     load: listPersonasFx, create: personaCreated, open: personaOpened, favorite: $personaFavorite, setFavorite: personaFavoriteChanged,
   });
   const [view, changeView] = useUnit([personaLibraryView.$value, personaLibraryView.changed]);
+  const [transfer, request] = useUnit([personaTransfer.$state, personaTransfer.requested]);
   const [selection, readSelection, selectPersona] = useUnit([$personaSelection, personaSelectionOpened, personaSelectionRequested]);
   const [debounced] = useDebouncedValue(criteria.q, 220);
   const [retry, setRetry] = useState(0);
@@ -55,8 +58,13 @@ export function PersonaLibrary({ session }: { session: ActiveSession }) {
   return <>
     <header className={`page-heading ${library['library-heading']}`}>
       <h1 tabIndex={-1}>{t('personas.label')}</h1>
-      <Button leftSection={<Plus size={16} aria-hidden="true" />} onClick={create}>{t('personas.create')}</Button>
+      <Group gap="xs">
+        <FileTransferButtons pending={transfer.pending}
+          onImport={(file) => request({ kind: 'import', file })} onExport={() => request({ kind: 'export' })} />
+        <Button leftSection={<Plus size={16} aria-hidden="true" />} onClick={create}>{t('personas.create')}</Button>
+      </Group>
     </header>
+    <ImportFeedback {...transfer} />
     <div className={library['library-panel']}>
       <div className={library['library-toolbar']}>
         <TextInput type="search" aria-label={t('personas.search')} placeholder={t('personas.searchPlaceholder')}
