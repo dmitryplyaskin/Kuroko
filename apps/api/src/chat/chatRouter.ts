@@ -1,9 +1,11 @@
 import {
   chatActivityKinds, chatActivityStatuses, chatReplyPrompt, readChatTitle,
-  type ChatActivityEntry, type ChatActivityTurn, type ChatMessage, type ChatReasoningBlock, type ChatSnapshot, type ChatToolCall,
+  type ChatActivityEntry, type ChatActivityTurn, type ChatMessage, type ChatReasoningBlock, type ChatReplyContext, type ChatSnapshot, type ChatToolCall,
 } from '@kuroko/contracts/chat';
+import { isModelId, isProvider } from '@kuroko/contracts/connectionSettings';
 import { errorBody } from '@kuroko/contracts/errors';
 import { isWorldBinding } from '@kuroko/contracts/instructions';
+import { isPersonaId } from '@kuroko/contracts/personas';
 import { isVariableName, isVariableValue } from '@kuroko/contracts/variables';
 import { Router } from 'express';
 import { PromptTemplateError } from '../instructions/promptTemplate';
@@ -11,9 +13,10 @@ import { jsonObject, jsonValue, record } from '../llm/json';
 import { LlmError } from '../llm/llmErrors';
 import { isToolCallId, isToolName } from '../llm/readLlmRequest';
 import type { createChatStore } from './chatStore';
+import type { createChatStatus } from './chatStatus';
 import { GmReplyError, type createGmReply } from './gmReply';
 
-export function createChatRouter(store: ReturnType<typeof createChatStore>, gmReply: ReturnType<typeof createGmReply>) {
+export function createChatRouter(store: ReturnType<typeof createChatStore>, gmReply: ReturnType<typeof createGmReply>, status: ReturnType<typeof createChatStatus>) {
   const router = Router();
   const activeGmTurns = new Set<string>();
   router.get('/', (_request, response) => { response.json(store.list(response.locals.user.id)); });
@@ -37,6 +40,12 @@ export function createChatRouter(store: ReturnType<typeof createChatStore>, gmRe
   router.post('/:id/open', (request, response) => {
     const chat = store.enter(response.locals.user.id, request.params.id);
     if (chat) response.json(chat);
+    else response.status(404).json(errorBody('chat_not_found'));
+  });
+  router.get('/:id/status', (request, response) => {
+    const userId: number = response.locals.user.id;
+    const chat = store.find(userId, request.params.id);
+    if (chat) response.json(status(userId, chat));
     else response.status(404).json(errorBody('chat_not_found'));
   });
   router.get('/:id/variables', (request, response) => {
@@ -174,13 +183,26 @@ function readSnapshot(value: unknown): ChatSnapshot | undefined {
     if (message.toolCalls !== undefined && (role !== 'assistant' || !toolCalls)) return;
     const reasoningBlocks = readReasoningBlocks(message.reasoningBlocks, text, toolCalls ?? []);
     if (message.reasoningBlocks !== undefined && (role !== 'assistant' || reasoning !== undefined || !reasoningBlocks)) return;
+    const replyContext = readReplyContext(message.replyContext);
+    if (message.replyContext !== undefined && (role !== 'assistant' || !replyContext)) return;
     if (!text && !toolCalls && !reasoning && !reasoningBlocks) return;
-    messages.push({ id, role, text, time, edited, toolCalls, reasoning, reasoningBlocks });
+    messages.push({ id, role, text, time, edited, toolCalls, reasoning, reasoningBlocks, replyContext });
     previousId = id;
   }
   const activity = readActivity(snapshot.activity, messages);
   if (snapshot.activity !== undefined && !activity) return;
   return { revision: snapshot.revision, messages, gmMode: snapshot.gmMode, activity, replaceId: snapshot.replaceId };
+}
+
+function readReplyContext(value: unknown): ChatReplyContext | undefined {
+  const context = record(value);
+  if (!context) return;
+  const { personaId, instructionVersion } = context;
+  const { provider, model } = record(context.model) ?? {};
+  if ((personaId !== null && !isPersonaId(personaId)) ||
+      (instructionVersion !== null && (typeof instructionVersion !== 'string' || !/^[a-f0-9]{64}$/.test(instructionVersion))) ||
+      !isProvider(provider) || !isModelId(model)) return;
+  return { personaId, instructionVersion, model: { provider, model } };
 }
 
 function readReasoningBlocks(value: unknown, messageText: string, toolCalls: ChatToolCall[]): ChatReasoningBlock[] | undefined {

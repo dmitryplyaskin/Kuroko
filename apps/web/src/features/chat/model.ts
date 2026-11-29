@@ -157,6 +157,7 @@ const $saved = createStore<SavedChat | null>(null)
   .on(chatManagementSucceeded, (chat, { result: { summary } }) => chat && summary?.id === chat.id ? { ...chat, ...summary } : chat)
   .reset(activeChatDeleted, chatMissing, sessionEnded);
 export const $chatId = $saved.map((chat) => chat?.id ?? '');
+export const $chatRevision = $saved.map((chat) => chat?.revision ?? null);
 export const $chatTitle = $saved.map((chat) => chat?.title ?? '');
 export const $chatSummary = $saved.map((chat): ChatSummary | null => chat &&
   { id: chat.id, title: chat.title, realmId: chat.realmId, createdAt: chat.createdAt, updatedAt: chat.updatedAt });
@@ -534,11 +535,11 @@ const generateReplyFx = createEffect(async ({ reply: { generation, replaceId }, 
   const { signal } = generation.controller;
   try {
     const history = replaceId === undefined ? chat.messages : chat.messages.slice(0, -1);
-    const text = await streamChatReply(generation.session, chat.id, history, generation.enabledTools, signal,
+    const result = await streamChatReply(generation.session, chat.id, history, generation.enabledTools, signal,
       (delta) => publish({ generation, ...delta }), (text, toolCalls, reasoningBlocks) => report({ generation, text, toolCalls, reasoningBlocks }),
       (active) => reportSubagent({ generation, active }), start, onActivity, replaceId !== undefined || chat.replyVariants !== undefined, replaceId);
     reply.finish('completed', {});
-    return text;
+    return result;
   } catch (error) {
     reply.finish(signal.aborted ? 'stopped' : 'failed', { error: errorCode(error) });
     throw error;
@@ -628,8 +629,8 @@ const replyCompleted = sample({
   filter: (reply, { params }) => reply?.generation === params.reply.generation,
   fn: (reply, { result }) => {
     const { replaceId, message } = reply!;
-    return typeof result === 'string'
-      ? { replaceId, message: { ...message, text: result }, activity: finishActivity(reply!, 'completed'), saved: null }
+    return 'text' in result
+      ? { replaceId, message: { ...message, ...result }, activity: finishActivity(reply!, 'completed'), saved: null }
       : { replaceId, message: result.messages.at(-1)!, activity: undefined, saved: result };
   },
 });

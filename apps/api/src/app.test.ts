@@ -3,10 +3,10 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import type { Server, ServerResponse } from 'node:http';
 import type { AgentDraft, SavedAgent } from '@kuroko/contracts/agents';
-import type { ChatActivityTurn, ChatListItem, ChatMessage, ChatNavigationResult, ChatSnapshot, ChatToolCall, ChatVariable, SavedChat } from '@kuroko/contracts/chat';
+import type { ChatActivityTurn, ChatListItem, ChatMessage, ChatNavigationResult, ChatSnapshot, ChatStatus, ChatToolCall, ChatVariable, SavedChat } from '@kuroko/contracts/chat';
 import { defaultChatSettings } from '@kuroko/contracts/chatSettings';
 import { defaultConnectionSettings, type ConnectionState, type ProviderKey } from '@kuroko/contracts/connectionSettings';
-import { instructionTextLimit, type InstructionSettings } from '@kuroko/contracts/instructions';
+import { instructionTextLimit, type ActiveChatInstruction, type InstructionSettings } from '@kuroko/contracts/instructions';
 import type { LlmRequest } from '@kuroko/contracts/llm';
 import { personaPageSize, type CreatePersona, type PersonaBindingChange, type PersonaList, type SavedPersona } from '@kuroko/contracts/personas';
 import type { Realm, RealmList, SavedRealm } from '@kuroko/contracts/realms';
@@ -1814,7 +1814,8 @@ test('restores a named GM subagent’s private history across published scenes',
     const reply = await request(`${path}/gm-reply`, { method: 'POST', cookie, body: { revision: saved.revision } });
     expect(reply.status).toBe(200);
     const scene = await reply.json() as SavedChat;
-    expect(scene.messages.at(-1)).toEqual({ id: 2, role: 'assistant', text: 'В коридоре темно.', time: expect.any(Number) });
+    expect(scene.messages.at(-1)).toEqual({ id: 2, role: 'assistant', text: 'В коридоре темно.', time: expect.any(Number),
+      replyContext: { personaId: null, instructionVersion: expect.any(String), model: { provider: 'openai', model: 'main-model' } } });
     expect(db.query<{ turn_json: string }, []>('SELECT turn_json FROM chat_private_turns').get()?.turn_json).toContain(answer);
     const next = await (await request(path, { method: 'PUT', cookie, body: {
       revision: scene.revision, messages: [...scene.messages, { id: 3, role: 'user', text: 'Прислушиваюсь.', time: 3 }],
@@ -1889,12 +1890,12 @@ test('opens chats from owned realms and keeps the selected start with the conver
   const continued = await saved.json() as SavedChat;
   expect(continued).toMatchObject({ title, realmId: savedRealm.id, messages: [second.messages[0]!, { id: 2, role: 'user' }] });
   expect(await (await request(path, { cookie })).json()).toEqual(continued);
-  const prepared = await (await request(`/settings/instructions/active?chat=${chat.id}`, { cookie })).json() as {
-    text: string; messages: LlmRequest['messages'];
-  };
+  const prepared = await (await request(`/settings/instructions/active?chat=${chat.id}`, { cookie })).json() as
+    ActiveChatInstruction & { messages: LlmRequest['messages'] };
   expect(prepared).toEqual({
     text: 'Остров\n\nГород на берегу',
     messages: [{ role: 'assistant', parts: [{ type: 'text', text: 'Волны бьют о берег.' }] }, { role: 'user', content: 'Я ищу укрытие.' }],
+    replyContext: { personaId: null, instructionVersion: null },
   });
   await saveGenerationPreset(cookie, 'openai', 'realm-start-test-key');
   const upstreamMessages: unknown[] = [];
@@ -2009,6 +2010,69 @@ test('manages embedding presets per account and uses only owned OpenRouter keys'
   } finally {
     mock.mockRestore();
   }
+});
+
+test('detects settings changed since the selected chat reply and checks world search availability', async () => {
+  await register('chat-status-owner');
+  const cookie = sessionCookie(await login('chat-status-owner')).token;
+  const personaId = '1'.repeat(32);
+  const selectPersona = (id: string | null) => request('/personas/active', { method: 'PUT', cookie, body: { id } });
+  const instructions = (name: string, text: string) => request('/settings/instructions/presets', { method: 'POST', cookie, body: { name, text } });
+  await request('/personas', { method: 'POST', cookie, body: { id: personaId, name: 'Ада', description: '', variables: [] } });
+  expect((await selectPersona(personaId)).status).toBe(200);
+  const presetId = await saveGenerationPreset(cookie, 'openai', 'chat-status-test-key', 'original-model');
+  await instructions('Original', 'Original instruction');
+  const realm = await (await request('/realms', { method: 'POST', cookie, body: {
+    specVersion: '0.1.0', id: 'chat-status-world', title: 'Остров', base: 'Порт',
+  } })).json() as SavedRealm;
+  let chat = await (await request('/chats', { method: 'POST', cookie, body: { realmId: realm.id } })).json() as SavedChat;
+  const path = `/chats/${chat.id}`;
+  const status = async () => (await request(`${path}/status`, { cookie })).json() as Promise<ChatStatus>;
+  const save = async (body: Omit<ChatSnapshot, 'revision'>) => {
+    const response = await request(path, { method: 'PUT', cookie, body: { ...body, revision: chat.revision } });
+    expect(response.status).toBe(200);
+    chat = await response.json() as SavedChat;
+  };
+  const prepare = async () => (await request(`/settings/instructions/active?chat=${chat.id}`, { cookie })).json() as Promise<ActiveChatInstruction>;
+  expect(await status()).toEqual({ warnings: [], usesWorldSearch: false });
+  const prompt: ChatMessage = { id: 1, role: 'user', text: 'Я ищу гавань.', time: 1 };
+  const first = await prepare();
+  expect(first.replyContext).toMatchObject({ personaId });
+  const original: ChatMessage = { id: 2, role: 'assistant', text: 'Слева виден порт.', time: 2,
+    replyContext: { ...first.replyContext!, model: { provider: 'openai', model: 'original-model' } } };
+  await save({ messages: [prompt, original] });
+  expect((await status()).warnings).toEqual([]);
+
+  await request('/settings/connection/presets', { method: 'POST', cookie, body: {
+    name: 'New model', provider: 'openai', keyId: null, settings: { ...defaultConnectionSettings, model: 'new-model' },
+  } });
+  await selectPersona(null);
+  await instructions('Changed', 'Changed instruction');
+  const { warnings } = await status();
+  expect(warnings).toMatchObject([
+    { kind: 'model', previous: { model: 'original-model' }, current: { model: 'new-model' } },
+    { kind: 'persona', previous: { id: personaId, name: 'Ада' }, current: null },
+    { kind: 'instructions' },
+  ]);
+  const changed = await prepare();
+  await save({ replaceId: original.id, messages: [prompt, { ...original, text: 'Порт справа.',
+    replyContext: { ...changed.replyContext!, model: { provider: 'openai', model: 'new-model' } } }] });
+  expect((await status()).warnings).toEqual([]);
+  const selected = await request(`${path}/reply-variant`, { method: 'PUT', cookie, body: { revision: chat.revision, replyId: original.id, index: 0 } });
+  expect(selected.status).toBe(200);
+  chat = await selected.json() as SavedChat;
+  expect((await status()).warnings).toEqual(warnings);
+
+  await request('/settings/tools/searchWorld', { method: 'PUT', cookie, body: { enabled: true } });
+  expect((await status()).usesWorldSearch).toBe(false);
+  await save({ messages: chat.messages, gmMode: true });
+  expect((await status()).usesWorldSearch).toBe(true);
+  await save({ messages: chat.messages, gmMode: false });
+  await request('/settings/tools/subagent', { method: 'PUT', cookie, body: { enabled: true } });
+  await request('/settings/tools/subagent-connection', { method: 'PUT', cookie, body: { presetId } });
+  expect((await status()).usesWorldSearch).toBe(true);
+  await request('/settings/tools/temporary-agent-tools', { method: 'PUT', cookie, body: { tools: ['getWorldEntries'] } });
+  expect((await status()).usesWorldSearch).toBe(false);
 });
 
 test('lets a saved subagent inherit an owned ordinary chat world and search it', async () => {
@@ -2249,7 +2313,8 @@ test('publishes only the player scene and can retrieve a private roll in a later
     const scene = await result.json() as SavedChat;
     expect(scene).toEqual({
       ...ready, revision: ready.revision + 1, updatedAt: expect.any(Number), messages: [
-        ...ready.messages, { id: 2, role: 'assistant', text: 'Ворота приоткрыты.', time: expect.any(Number) },
+        ...ready.messages, { id: 2, role: 'assistant', text: 'Ворота приоткрыты.', time: expect.any(Number),
+          replyContext: { personaId: null, instructionVersion: null, model: { provider: 'openai', model: 'test-model' } } },
       ],
     });
     expect(await (await request(path, { cookie })).json()).toEqual(scene);
@@ -2270,7 +2335,8 @@ test('publishes only the player scene and can retrieve a private roll in a later
     if (providerAssertion) throw providerAssertion;
     expect(followUp.status).toBe(200);
     const secondScene = await followUp.json() as SavedChat;
-    expect(secondScene.messages.at(-1)).toEqual({ id: 4, role: 'assistant', text: 'Внутри темно.', time: expect.any(Number) });
+    expect(secondScene.messages.at(-1)).toEqual({ id: 4, role: 'assistant', text: 'Внутри темно.', time: expect.any(Number),
+      replyContext: { personaId: null, instructionVersion: null, model: { provider: 'openai', model: 'test-model' } } });
     expect(await (await request(path, { cookie })).json()).toEqual(secondScene);
     expect(round).toBe(4);
   } finally {
@@ -2399,6 +2465,7 @@ test('regenerates only the latest GM reply and restores its instructions and pri
     expect(regenerated.revision).toBe(saved.revision + 1);
     expect(regenerated.messages).toEqual([...saved.messages.slice(0, -1), {
       id: 4, role: 'assistant', text: 'Слышен скрип.', time: expect.any(Number),
+      replyContext: { personaId: null, instructionVersion: expect.any(String), model: { provider: 'openai', model: 'test-model' } },
     }]);
     expect(histories.at(-1)).toContain('Ключ лежит в кармане.');
     expect(histories.at(-1)).toContain('Прислушиваюсь.');

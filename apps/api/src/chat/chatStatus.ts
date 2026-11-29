@@ -1,0 +1,64 @@
+import type { ChatModel, ChatStatus, ChatWarning, SavedChat } from '@kuroko/contracts/chat';
+import { isProvider } from '@kuroko/contracts/connectionSettings';
+import { createHash } from 'node:crypto';
+import type { createAgentsStore } from '../agents/agentsStore';
+import type { createConnectionStore } from '../connection/connectionStore';
+import { instructionVersion } from '../instructions/chatPrompt';
+import type { createInstructionStore } from '../instructions/instructionStore';
+import { record } from '../llm/json';
+import type { createPersonaStore } from '../personas/personaStore';
+import type { createToolsStore } from '../tools/toolsStore';
+import type { createChatStore } from './chatStore';
+
+function warningKey(...values: unknown[]) {
+  return createHash('sha256').update(JSON.stringify(values)).digest('base64url');
+}
+
+function legacyModel(chat: SavedChat, replyIndex: number, activity: ReturnType<typeof createChatStore>['replyActivity']): ChatModel | undefined {
+  const prompt = chat.messages[replyIndex - 1];
+  if (prompt?.role !== 'user') return;
+  const entries = activity(chat.id, prompt.id);
+  if (entries?.some((entry) => !entry.agentId && entry.kind === 'reply' && entry.status !== 'completed')) return;
+  const last = entries?.findLast((entry) => !entry.agentId && entry.kind === 'model' && entry.status === 'completed');
+  const { provider, model } = record(last?.details.response) ?? {};
+  if (isProvider(provider) && typeof model === 'string') return { provider, model };
+}
+
+export function createChatStatus(
+  activity: ReturnType<typeof createChatStore>['replyActivity'], presets: ReturnType<typeof createConnectionStore>,
+  personas: ReturnType<typeof createPersonaStore>, instructions: ReturnType<typeof createInstructionStore>,
+  tools: ReturnType<typeof createToolsStore>, agents: ReturnType<typeof createAgentsStore>,
+) {
+  return (userId: number, chat: SavedChat): ChatStatus => {
+    const warnings: ChatWarning[] = [];
+    const replyIndex = chat.messages.findLastIndex((message) => message.role === 'assistant' && !message.realmStart);
+    const previous = chat.messages[replyIndex]?.replyContext;
+    const preset = presets.find(userId);
+    const previousModel = previous?.model ?? legacyModel(chat, replyIndex, activity);
+    if (previousModel && preset && (previousModel.provider !== preset.provider || previousModel.model !== preset.model)) {
+      const current = { provider: preset.provider, model: preset.model };
+      warnings.push({ kind: 'model', previous: previousModel, current, key: warningKey(previousModel, current) });
+    }
+    if (previous) {
+      const selected = personas.selection(userId);
+      if (previous.personaId !== selected.id) {
+        const previousPersona = previous.personaId === null ? null : {
+          id: previous.personaId, name: personas.find(userId, previous.personaId)?.name ?? null,
+        };
+        warnings.push({ kind: 'persona', previous: previousPersona,
+          current: selected.id === null ? null : { id: selected.id, name: selected.name }, key: warningKey(previous.personaId, selected.id) });
+      }
+      const current = instructionVersion(instructions.active(userId)?.text ?? null);
+      if (previous.instructionVersion !== current) {
+        warnings.push({ kind: 'instructions', key: warningKey(previous.instructionVersion, current) });
+      }
+    }
+    const { realmId } = chat;
+    const enabled = realmId ? tools.list(userId) : [];
+    const direct = chat.gmMode && enabled.includes('searchWorld');
+    const delegated = !direct && enabled.includes('subagent') && tools.subagentPresetId(userId) !== null && (
+      tools.temporaryAgentTools(userId, enabled).includes('searchWorld') ||
+      agents.list(userId).some(({ worldId, tools: allowed }) => (!worldId || worldId === realmId) && allowed.includes('searchWorld')));
+    return { warnings, usesWorldSearch: direct || delegated };
+  };
+}

@@ -73,3 +73,12 @@ function createWorldIndexModel() {
 
 export const chatWorldIndex = createWorldIndexModel();
 export const realmEditorWorldIndex = createWorldIndexModel();
+
+export function hasIncompatibleWorldIndex(state: WorldIndexState | null) {
+  if (state?.state !== 'different' && state?.state !== 'missing') return false;
+  const { model } = state;
+  const stored = state.stored.filter((index) => index.status !== 'incomplete');
+  if (model.profile) return stored.length > 0 && stored.every((index) => index.profile !== model.profile);
+  const known = stored.flatMap((index) => index.model ?? []);
+  return known.length > 0 && known.every((index) => index.provider !== model.provider || index.model !== model.model);
+}

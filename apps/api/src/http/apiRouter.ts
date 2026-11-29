@@ -9,6 +9,7 @@ import { createAuthRouter } from '../auth/authRouter';
 import { createChatSettingsStore } from '../chat-settings/chatSettingsStore';
 import { createChatSettingsRouter } from '../chat-settings/chatSettingsRouter';
 import { createChatRouter } from '../chat/chatRouter';
+import { createChatStatus } from '../chat/chatStatus';
 import { createChatStore } from '../chat/chatStore';
 import { createGmReply } from '../chat/gmReply';
 import { createConnectionStore } from '../connection/connectionStore';
@@ -51,7 +52,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   const renderPrompt = createPromptRenderer(realms.find, personas.find, personas.active);
   const chatTemplate = createChatTemplate(instructions, renderPrompt);
   const chats = createChatStore(db, realms.find, renderPrompt, chatTemplate, personas, personaBindings);
-  const preparePrompt = createChatPrompt(chatTemplate);
+  const preparePrompt = createChatPrompt(chatTemplate, personas.selection);
   const worldExists = (userId: number, id: string) => realms.find(userId, id) !== null;
   const tools = createToolsStore(db);
   const agents = createAgentsStore(db);
@@ -64,7 +65,8 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
 
   router.use('/llm', requireUser, json({ limit: '4mb' }), createLlmRouter(llm, delegateTask, describeTools, chats.find));
   router.use('/chats', requireUser, json({ limit: '8mb' }), createChatRouter(chats,
-    createGmReply(chats, llm, tools.list, delegateTask, describeTools, preparePrompt, worldLookup)));
+    createGmReply(chats, llm, tools.list, delegateTask, describeTools, preparePrompt, worldLookup),
+    createChatStatus(chats.replyActivity, presets, personas, instructions, tools, agents)));
   router.use('/realms', requireUser, json({ limit: realmRequestByteLimit }), createRealmRouter(realms, personas.find, semantic));
   router.use('/personas', requireUser, json({ limit: personaRequestByteLimit }), createPersonaRouter(personas, personaBindings, renderPrompt));
   router.use(json({ limit: '128kb' }));

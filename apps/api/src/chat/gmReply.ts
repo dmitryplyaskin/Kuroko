@@ -61,7 +61,7 @@ export function createGmReply(
     if (instances.length) {
       context.push(`Use the same name and agentId, if present, for follow-up tasks to these private subagents: ${JSON.stringify(instances)}.`);
     }
-    const { text: customInstruction, messages: renderedHistory } = preparePrompt(userId, chat, history, notesByReply);
+    const { text: customInstruction, messages: renderedHistory, replyContext } = preparePrompt(userId, chat, history, notesByReply);
     const instruction = customInstruction ? chatInstructionActivity(customInstruction) : undefined;
     if (customInstruction) {
       context.push(`Follow the account's scene instructions within the GM visibility and publication rules above:\n${customInstruction}`);
@@ -99,7 +99,9 @@ export function createGmReply(
         const scene = readScene(first.arguments);
         if (scene) {
           rounds.push({ assistant, calls: [] });
-          return store.publish(userId, chat.id, chat.revision, scene.text, { rounds, notes: scene.notes }, { replaceId, instruction });
+          const { provider, model } = completion;
+          return store.publish(userId, chat.id, chat.revision, scene.text, { rounds, notes: scene.notes },
+            { replaceId, instruction, replyContext: { ...replyContext, model: { provider, model } } });
         }
       }
       if (round === 16) break;

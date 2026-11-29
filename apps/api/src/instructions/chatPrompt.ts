@@ -1,5 +1,7 @@
 import type { ChatMessage, SavedChat } from '@kuroko/contracts/chat';
 import { toLlmMessages } from '@kuroko/tool-runtime/chatHistory';
+import { createHash } from 'node:crypto';
+import type { createPersonaStore } from '../personas/personaStore';
 import type { createInstructionStore } from './instructionStore';
 import { PromptTemplateError, type createPromptRenderer } from './promptTemplate';
 
@@ -16,7 +18,11 @@ export function createChatTemplate(store: ReturnType<typeof createInstructionSto
   };
 }
 
-export function createChatPrompt(chatTemplate: ReturnType<typeof createChatTemplate>) {
+export function instructionVersion(text: string | null) {
+  return text === null ? null : createHash('sha256').update(text).digest('hex');
+}
+
+export function createChatPrompt(chatTemplate: ReturnType<typeof createChatTemplate>, selection: ReturnType<typeof createPersonaStore>['selection']) {
   return (userId: number, chat: SavedChat, history: ChatMessage[], notes?: ReadonlyMap<number, string>) => {
     const { draft, render } = chatTemplate(userId, chat);
     const rendered = new Map<string, string>();
@@ -30,6 +36,7 @@ export function createChatPrompt(chatTemplate: ReturnType<typeof createChatTempl
     const latest = history.at(-1);
     if (latest?.role === 'user' && !(latest.renderedText ?? renderText(latest.text)).trim()) throw new PromptTemplateError();
     const instruction = renderText(draft?.text ?? (chat.realmId ? '{{ world().context }}' : '')).trim();
-    return { text: instruction || null, messages: toLlmMessages(history, notes, renderText) };
+    return { text: instruction || null, messages: toLlmMessages(history, notes, renderText),
+      replyContext: { personaId: selection(userId).id, instructionVersion: instructionVersion(draft?.text ?? null) } };
   };
 }

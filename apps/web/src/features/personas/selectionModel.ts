@@ -10,6 +10,7 @@ const pendingChanges = new WeakMap<ActiveSession, Promise<unknown>>();
 type ReadRequest = { session: ActiveSession };
 type SelectionState = { selected?: PersonaSelectionResult; pending?: true; read?: ReadRequest; savingId?: string; error?: ErrorCode };
 export const personaSelectionRequested = createEvent<string>();
+export const personaRestorationRequested = createEvent<string>();
 export const personaSelectionOpened = createEvent();
 export const personaSelectionApplied = createEvent<PersonaSelectionResult>();
 
@@ -61,5 +62,12 @@ sample({
   source,
   filter: ({ session, selection }) => session !== null && !selection.pending && selection.selected !== undefined,
   fn: ({ session, selection }, targetId) => ({ session: session!, targetId, id: selection.selected?.id === targetId ? null : targetId }),
+  target: writeFx,
+});
+sample({
+  clock: personaRestorationRequested,
+  source,
+  filter: ({ session, selection }, id) => session !== null && !selection.pending && selection.selected?.id !== id,
+  fn: ({ session }, id) => ({ session: session!, targetId: id, id }),
   target: writeFx,
 });

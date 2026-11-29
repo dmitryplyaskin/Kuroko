@@ -1,3 +1,4 @@
+import type { Provider } from './connectionSettings';
 import type { JsonObject, JsonValue } from './llm';
 import type { PersonaSelectionResult } from './personas';
 import type { RealmSummary } from './realms';
@@ -35,7 +36,19 @@ export type ChatMessage = {
   edited?: boolean;
   toolCalls?: ChatToolCall[];
   realmStart?: { id: string; title: string };
+  replyContext?: ChatReplyContext;
 };
+
+export type ChatModel = { provider: Provider; model: string };
+export type ChatPromptContext = { personaId: string | null; instructionVersion: string | null };
+export type ChatReplyContext = ChatPromptContext & { model: ChatModel };
+type ChatStatusPersona = { id: string; name: string | null };
+export type ChatWarning = { key: string } & (
+  { kind: 'model'; previous: ChatModel; current: ChatModel } |
+  { kind: 'persona'; previous: ChatStatusPersona | null; current: ChatStatusPersona | null } |
+  { kind: 'instructions' }
+);
+export type ChatStatus = { warnings: ChatWarning[]; usesWorldSearch: boolean };
 
 export function chatMessageText({ text, renderedText }: ChatMessage): string {
   return renderedText ?? text;

@@ -1,7 +1,8 @@
+import type { ChatPromptContext } from './chat';
 import type { Preset } from './presets';
 import type { LlmMessage } from './llm';
 
-export type ActiveChatInstruction = { text: string | null; messages?: LlmMessage[] };
+export type ActiveChatInstruction = { text: string | null; messages?: LlmMessage[]; replyContext?: ChatPromptContext };
 export type InstructionDraft = { text: string; worldId?: string | null };
 export type UpdateInstructionPreset = InstructionDraft & { revision: number };
 export type InstructionPreset = Preset & UpdateInstructionPreset & { worldTitle?: string };

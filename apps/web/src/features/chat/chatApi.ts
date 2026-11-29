@@ -1,5 +1,5 @@
 import { isLlmErrorCode } from '@kuroko/contracts/errors';
-import type { ChatActivityEntry, ChatCopyRequest, ChatCreateRequest, ChatListItem, ChatNavigationResult, ChatReasoningBlock, ChatReplyVariantSelection, ChatSnapshot, ChatSummary, ChatToolCall, SavedChat } from '@kuroko/contracts/chat';
+import type { ChatActivityEntry, ChatCopyRequest, ChatCreateRequest, ChatListItem, ChatNavigationResult, ChatReasoningBlock, ChatReplyContext, ChatReplyVariantSelection, ChatSnapshot, ChatStatus, ChatSummary, ChatToolCall, SavedChat } from '@kuroko/contracts/chat';
 import type { ChatVariable, ChatVariableChange } from '@kuroko/contracts/chat';
 import type { ActiveChatInstruction } from '@kuroko/contracts/instructions';
 import type { LlmAssistantPart, LlmCompletion, LlmEvent, LlmMessage, LlmRequest, LlmTextDelta, LlmToolCall } from '@kuroko/contracts/llm';
@@ -18,6 +18,8 @@ export const chatApi = {
   copy: (session: ActiveSession, id: string, body: ChatCopyRequest) =>
     sessionRequest<ChatListItem>(session, `/chats/${encodeURIComponent(id)}/copy`, { method: 'POST', body }),
   open: (session: ActiveSession, id: string) => sessionRequest<SavedChat>(session, `/chats/${encodeURIComponent(id)}`),
+  status: (session: ActiveSession, id: string, signal: AbortSignal) =>
+    sessionRequest<ChatStatus>(session, `/chats/${encodeURIComponent(id)}/status`, { signal }),
   enter: (session: ActiveSession, id: string) =>
     sessionRequest<ChatNavigationResult>(session, `/chats/${encodeURIComponent(id)}/open`, { method: 'POST' }),
   rename: (session: ActiveSession, id: string, title: string) =>
@@ -72,7 +74,7 @@ export async function streamChatReply(
   onDelta: (delta: ChatReplyDelta) => void, onContent: (text: string, calls: ChatToolCall[], reasoning: ChatReasoningBlock[]) => void,
   onSubagentActivity: (active: readonly ActiveSubagent[]) => void, start: ReturnType<typeof createChatActivity>,
   onActivity: (entry: ChatActivityEntry) => void, uniqueToolIds: boolean, replaceId?: number,
-): Promise<string> {
+): Promise<{ text: string; replyContext?: ChatReplyContext }> {
   const tools = enabledTools.length ? toolDeclarations(enabledTools) : undefined;
   const prompt = await readChatPrompt(session, chatId, signal, replaceId);
   const history = chatPromptMessages(prompt, messages);
@@ -119,7 +121,10 @@ export async function streamChatReply(
 
     if (completion.finishReason === 'length') throw new ApiError(422, 'response_length');
     if (!tools || !calls.length) {
-      if (roundText.trim()) return text;
+      if (roundText.trim()) {
+        const { provider, model } = completion;
+        return { text, replyContext: prompt.replyContext && { ...prompt.replyContext, model: { provider, model } } };
+      }
       throw new ApiError(422, completion.finishReason === 'content_filter' ? 'response_blocked' : 'response_empty');
     }
     if (round === maxToolRounds) throw new ApiError(422, 'tool_round_limit');

@@ -1,6 +1,6 @@
 import {
   chatReplyPrompt, type ChatActivityEntry, type ChatCopyRequest, type ChatCreateRequest, type ChatListItem, type ChatMessage, type ChatRealm, type ChatReplyVariantSelection,
-  type ChatNavigationResult, type ChatSnapshot, type ChatSummary, type ChatToolCall, type ChatVariableChange, type ChatVariableOverride, type SavedChat,
+  type ChatNavigationResult, type ChatReplyContext, type ChatSnapshot, type ChatSummary, type ChatToolCall, type ChatVariableChange, type ChatVariableOverride, type SavedChat,
 } from '@kuroko/contracts/chat';
 import { hasTemplateSyntax } from '@kuroko/contracts/instructions';
 import type { LlmAssistantMessage } from '@kuroko/contracts/llm';
@@ -271,7 +271,7 @@ export function createChatStore(
 
   const publish = db.transaction((
     userId: number, id: string, revision: number, text: string, turn: PrivateTurn,
-    { replaceId, instruction }: { replaceId?: number; instruction?: ChatActivityEntry },
+    { replaceId, instruction, replyContext }: { replaceId?: number; instruction?: ChatActivityEntry; replyContext: ChatReplyContext },
   ) => {
     const row = find.get(userId, id);
     if (!row) return 'missing';
@@ -279,7 +279,7 @@ export function createChatStore(
     const chat = readChat(row);
     const prompt = chatReplyPrompt(chat.messages, replaceId);
     if (!prompt) return 'conflict';
-    const reply: ChatMessage = { id: prompt.id + 1, role: 'assistant', text, time: Date.now() };
+    const reply: ChatMessage = { id: prompt.id + 1, role: 'assistant', text, time: Date.now(), replyContext };
     if (replaceId !== undefined) {
       archiveReply(id, chat.messages.pop()!, reply.id, prompt.id);
     }
@@ -369,6 +369,10 @@ export function createChatStore(
       return row && readChat(row);
     },
     open: db.transaction(open),
+    replyActivity(id: string, promptId: number) {
+      const activity = findActivity.get(id, promptId);
+      return activity ? JSON.parse(activity.entriesJson) as ChatActivityEntry[] : undefined;
+    },
     enter: enter.immediate,
     rename(userId: number, id: string, title: string) {
       const row = rename.get(title, userId, id);
