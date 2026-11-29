@@ -1,5 +1,6 @@
 import type { SavedChat } from '@kuroko/contracts/chat';
 import { CodedError } from '@kuroko/contracts/errors';
+import { anthropicForbidsForcedTool } from '@kuroko/contracts/generationSettings';
 import type { JsonObject, LlmMessage, LlmTool } from '@kuroko/contracts/llm';
 import { isWorldLookupToolId, type ToolId } from '@kuroko/contracts/tools';
 import { createSubagentBatch, recentNamedSubagents, runToolCall, toolDeclarations } from '@kuroko/tool-runtime';
@@ -71,15 +72,17 @@ export function createGmReply(
     const rounds: PrivateTurn['rounds'] = [];
     let presetId: string | undefined;
     let finalize = false;
+    let canForcePublish = true;
 
     for (let round = 0; round <= 16; round++) {
       signal.throwIfAborted();
       const completion = await llm.generate(userId, {
-        presetId, messages, tools, stream: true,
-        toolChoice: finalize ? { name: publishScene.name } : 'auto',
+        presetId, messages, tools: finalize && !canForcePublish ? [publishScene] : tools, stream: true,
+        toolChoice: finalize && canForcePublish ? { name: publishScene.name } : 'auto',
       }, signal);
       signal.throwIfAborted();
       presetId = completion.presetId;
+      canForcePublish = completion.provider !== 'anthropic' || !anthropicForbidsForcedTool(completion.model);
       if (completion.finishReason === 'length') throw new GmReplyError('gm_response_length');
       if (completion.finishReason === 'content_filter') throw new GmReplyError('response_blocked');
 

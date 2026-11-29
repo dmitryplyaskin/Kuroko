@@ -1,4 +1,5 @@
 import { isApiKey } from '@kuroko/contracts/connectionSettings';
+import { openRouterReasoningFields } from '@kuroko/contracts/generationSettings';
 import type { LlmCompletion, LlmEvent, LlmRequest } from '@kuroko/contracts/llm';
 import type { createConnectionStore } from '../connection/connectionStore';
 import type { ProviderConnections } from '../connection/providerConnections';
@@ -31,7 +32,10 @@ export function createLlmService(
       const model = provider === 'gemini' ? preset.model.replace(/^models\//, '') : preset.model;
       if (provider === 'gemini' && !/^[a-z\d][a-z\d._-]*$/i.test(model)) throw new LlmError('invalid_request');
       const stream = request.stream ?? false;
-      const settings = { ...preset, ...request.parameters, model };
+      const reasoningDefaults = provider === 'openrouter' && openRouterReasoningFields.some((field) => request.parameters?.[field] != null)
+        ? { reasoningEffort: null, thinkingBudget: null, thinkingMode: null }
+        : undefined;
+      const settings = { ...preset, ...reasoningDefaults, ...request.parameters, model };
       const body = JSON.stringify(adapter.request({
         settings, messages: request.messages, tools: request.tools ?? [], toolChoice: request.toolChoice, stream,
         includeReasoning: request.includeReasoning,

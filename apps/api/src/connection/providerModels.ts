@@ -1,5 +1,6 @@
 import type { ApiErrorCode } from '@kuroko/contracts/errors';
 import { isModelId, isOpenRouterProvider, type OpenRouterEndpoint, type Provider, type ProviderModel } from '@kuroko/contracts/connectionSettings';
+import { reasoningEfforts, type OpenRouterReasoning } from '@kuroko/contracts/generationSettings';
 import { LlmError } from '../llm/llmErrors';
 import { readProviderFrames } from '../llm/providerResponse';
 import type { ProviderConnections } from './providerConnections';
@@ -27,9 +28,10 @@ const catalogProviders: Record<Provider, CatalogProvider> = {
   openrouter: {
     path: 'models/user',
     readPage: dataPage,
-    readModel: ({ id, context_length, top_provider }) => {
+    readModel: ({ id, context_length, top_provider, supported_parameters, reasoning }) => {
       if (!isModelId(id)) return;
-      return { id, contextLimit: tokenLimit(context_length), outputLimit: tokenLimit(asRecord(top_provider)?.max_completion_tokens) };
+      return { id, contextLimit: tokenLimit(context_length), outputLimit: tokenLimit(asRecord(top_provider)?.max_completion_tokens),
+        supportedParameters: parameterList(supported_parameters), reasoning: readReasoning(reasoning) };
     },
   },
   anthropic: {
@@ -45,11 +47,12 @@ const catalogProviders: Record<Provider, CatalogProvider> = {
     path: 'models?pageSize=1000',
     readPage: (page) => ({ items: page.models, cursor: page.nextPageToken }),
     cursorParam: 'pageToken',
-    readModel: ({ name, supportedGenerationMethods, inputTokenLimit, outputTokenLimit }) => {
+    readModel: ({ name, supportedGenerationMethods, inputTokenLimit, outputTokenLimit, topP, topK }) => {
       if (typeof name !== 'string' || !Array.isArray(supportedGenerationMethods) || !supportedGenerationMethods.includes('generateContent')) return;
       const id = name.replace(/^models\//, '');
       if (!isModelId(id)) return;
-      return { id, inputLimit: tokenLimit(inputTokenLimit), outputLimit: tokenLimit(outputTokenLimit) };
+      return { id, inputLimit: tokenLimit(inputTokenLimit), outputLimit: tokenLimit(outputTokenLimit),
+        supportsTopK: tokenLimit(topK) ? true : typeof topP === 'number' ? false : undefined };
     },
   },
 };
@@ -121,10 +124,10 @@ export async function listOpenRouterEndpoints(
     if (!Array.isArray(items)) return;
     const endpoints = new Map<string, OpenRouterEndpoint>();
     for (const item of items) {
-      const { tag, provider_name: name } = asRecord(item) ?? {};
+      const { tag, provider_name: name, supported_parameters } = asRecord(item) ?? {};
       if (!isOpenRouterProvider(tag) || typeof name !== 'string' || !name.trim() || name.length > 128 ||
         tag.includes(apiKey) || name.includes(apiKey)) continue;
-      endpoints.set(tag, { tag, name });
+      endpoints.set(tag, { tag, name, supportedParameters: parameterList(supported_parameters) });
     }
     return [...endpoints.values()].sort((a, b) => a.name.localeCompare(b.name) || a.tag.localeCompare(b.tag));
   } catch {
@@ -145,4 +148,17 @@ function asRecord(value: unknown): JsonObject | undefined {
 
 function tokenLimit(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+function parameterList(value: unknown): string[] | undefined {
+  if (Array.isArray(value)) return value.filter((item): item is string => typeof item === 'string' && /^[a-z_]{1,64}$/.test(item));
+}
+
+function readReasoning(value: unknown): OpenRouterReasoning | undefined {
+  const info = asRecord(value);
+  if (!info) return;
+  const { supported_efforts: supported, mandatory, supports_max_tokens: budget, default_enabled: defaultEnabled } = info;
+  const efforts = reasoningEfforts.filter((effort) => (effort !== 'none' || mandatory !== true) &&
+    (supported === null || Array.isArray(supported) && supported.includes(effort)));
+  return { efforts, budget: budget === true, toggle: typeof defaultEnabled === 'boolean' && mandatory !== true ? true : undefined };
 }

@@ -1,4 +1,4 @@
-import type { ConnectionSettings, Provider } from './connectionSettings';
+import type { ConnectionParameters, Provider } from './connectionSettings';
 import type { LlmErrorCode } from './errors';
 export type { LlmErrorCode } from './errors';
 
@@ -34,7 +34,7 @@ export type LlmMessage =
   | LlmAssistantMessage
   | { role: 'tool'; callId: string; content: JsonValue; isError?: boolean };
 
-export type LlmParameters = Partial<Omit<ConnectionSettings, 'model' | 'baseUrl' | 'openrouterProvider'>>;
+export type LlmParameters = Partial<ConnectionParameters>;
 export type LlmRequest = {
   presetId?: string;
   /** Conversation history may open with assistant text before the first player message. */

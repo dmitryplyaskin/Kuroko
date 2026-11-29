@@ -1,5 +1,8 @@
 # Баги и доработки
 
+- [ ] Добавить OpenAI Responses API для моделей вроде GPT‑6.2 Astra и Sol. Текущий Chat Completions позволяет настроить глубину и подробность, но вызов функций этих моделей требует Responses API. Он также открывает режим мышления `pro`. [Адаптер](apps/api/src/llm/providerAdapters.ts) · [Руководство OpenAI](https://developers.openai.com/api/docs/guides/deployment-checklist)
+- [x] Учитывать новые ограничения моделей в пресетах подключения. Claude 5 и Opus 4.7/4.8 отклоняют часть параметров семплирования, а Gemini 3.6 Flash и новее игнорируют температуру, Top P и Top K. Для Claude с запретом на принудительный вызов ведущий повторяет публикацию с единственным доступным инструментом. [Параметры](packages/contracts/src/generationSettings.ts) · [Ведущий](apps/api/src/chat/gmReply.ts)
+
 - [x] Добавить обмен JSON для пресетов инструкций и инструментов, персон и агентов. Поддержать импорт нескольких файлов миров с отчётом об ошибках по файлам. [Обмен файлами](apps/web/src/shared/file-transfer/FileTransfer.tsx) · [Миры](apps/web/src/features/realms/libraryModel.ts)
 
 - [x] Вернуть вкладки «Чат» и «Лог» к началу верхней панели. Блок с названием растягивался и сдвигал вкладки к правому краю на широком экране. [Стили шапки чата](apps/web/src/features/chat/Chat.module.css)

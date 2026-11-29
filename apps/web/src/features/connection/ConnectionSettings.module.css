@@ -53,6 +53,10 @@
   align-items: end;
 }
 
+.connection-generation .connection-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+}
+
 .connection-fields input::placeholder {
   color: var(--kr-muted);
   opacity: 1;

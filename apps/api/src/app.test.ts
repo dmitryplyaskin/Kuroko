@@ -1194,7 +1194,8 @@ test('loads models with the selected provider’s stored key without echoing pro
       const name = url.searchParams.has('pageToken') ? 'models/gemini-second' : 'models/gemini-first';
       const nextPageToken = url.searchParams.has('pageToken') ? undefined : 'page-2';
       return Promise.resolve(Response.json({ nextPageToken, models: [
-        { name, supportedGenerationMethods: ['generateContent'], inputTokenLimit: 8192, outputTokenLimit: 2048 },
+        { name, supportedGenerationMethods: ['generateContent'], inputTokenLimit: 8192, outputTokenLimit: 2048,
+          topP: 0.95, topK: nextPageToken ? 64 : undefined },
         { name: 'models/embedding-only', supportedGenerationMethods: ['embedContent'] },
       ] }));
     }
@@ -1206,7 +1207,10 @@ test('loads models with the selected provider’s stored key without echoing pro
       }));
     }
     if (url.host === 'openrouter.ai') {
-      return Promise.resolve(Response.json({ data: [{ id: 'author/model:free', context_length: 8192 }, { id: `echo-${apiKey}` }] }));
+      return Promise.resolve(Response.json({ data: [{
+        id: 'author/model:free', context_length: 8192, supported_parameters: ['reasoning', 'temperature', null],
+        reasoning: { supported_efforts: ['none', 'high', 'low', 'invalid'], mandatory: true, supports_max_tokens: true },
+      }, { id: `echo-${apiKey}` }] }));
     }
     return Promise.resolve(Response.json({ error: `Provider included ${apiKey} in its error` }, { status: 401 }));
   };
@@ -1218,7 +1222,8 @@ test('loads models with the selected provider’s stored key without echoing pro
     expect((await catalog('openai', keyIds.get('gemini'))).status).toBe(404);
     expect((await request(modelsPath, { method: 'POST', cookie, body: { provider: 'openai', credential: { apiKey } } })).status).toBe(400);
     expect(await (await catalog('gemini')).json()).toEqual({ models: [
-      { id: 'gemini-first', inputLimit: 8192, outputLimit: 2048 }, { id: 'gemini-second', inputLimit: 8192, outputLimit: 2048 },
+      { id: 'gemini-first', inputLimit: 8192, outputLimit: 2048, supportsTopK: true },
+      { id: 'gemini-second', inputLimit: 8192, outputLimit: 2048, supportsTopK: false },
     ] });
     expect(upstream[0]?.url.searchParams.has('key')).toBe(false);
     expect(new Headers(upstream[0]?.init?.headers).get('x-goog-api-key')).toBe(apiKey);
@@ -1228,7 +1233,10 @@ test('loads models with the selected provider’s stored key without echoing pro
     ] });
     expect(new Headers(upstream[2]?.init?.headers).get('x-api-key')).toBe(apiKey);
     expect(upstream[3]?.url.searchParams.get('after_id')).toBe('claude-first');
-    expect(await (await catalog('openrouter')).json()).toEqual({ models: [{ id: 'author/model:free', contextLimit: 8192 }] });
+    expect(await (await catalog('openrouter')).json()).toEqual({ models: [{
+      id: 'author/model:free', contextLimit: 8192, supportedParameters: ['reasoning', 'temperature'],
+      reasoning: { efforts: ['low', 'high'], budget: true },
+    }] });
     expect(upstream[4]?.url.pathname).toBe('/api/v1/models/user');
     expect(new Headers(upstream[4]?.init?.headers).get('Authorization')).toBe(`Bearer ${apiKey}`);
     const rejected = await catalog('openai');
@@ -2645,10 +2653,11 @@ test('regenerates only the latest GM reply and restores its instructions and pri
   }
 });
 
-test('never falls back to unpublished GM text when the model ignores publication', async () => {
-  await register('gm-no-scene');
-  const cookie = sessionCookie(await login('gm-no-scene')).token;
-  await saveGenerationPreset(cookie, 'openai', 'gm-test-key');
+test.each(['openai', 'anthropic'] as const)('never exposes unpublished GM text with %s', async (provider) => {
+  const username = `gm-no-scene-${provider}`;
+  await register(username);
+  const cookie = sessionCookie(await login(username)).token;
+  await saveGenerationPreset(cookie, provider, 'gm-test-key', provider === 'anthropic' ? 'claude-sonnet-5-5' : undefined);
   const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
   const path = `/chats/${chat.id}`;
   const saved = await (await request(path, { method: 'PUT', cookie, body: {
@@ -2656,14 +2665,28 @@ test('never falls back to unpublished GM text when the model ignores publication
   } })).json() as SavedChat;
   const choices: unknown[] = [];
   const mock = mockGeneration((_url, init) => {
-    choices.push(JSON.parse(String(init?.body)).tool_choice);
+    const body = JSON.parse(String(init?.body));
+    choices.push(body.tool_choice);
+    if (provider === 'anthropic') {
+      if (choices.length === 2) expect(body.tools.map((tool: { name: string }) => tool.name)).toEqual(['publishScene']);
+      const frames = [
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: 'Тайный текст, который нельзя показать.' } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn' } },
+        { type: 'message_stop' },
+      ];
+      return new Response(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(''), {
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    }
     return gmProviderStream('Тайный текст, который нельзя показать.');
   });
   try {
     const reply = await request(`${path}/gm-reply`, { method: 'POST', cookie, body: { revision: saved.revision } });
     expect(reply.status).toBe(422);
     expect(await reply.json()).toEqual({ code: 'gm_scene_unpublished' });
-    expect(choices).toEqual(['auto', { type: 'function', function: { name: 'publishScene' } }]);
+    expect(choices).toEqual(provider === 'anthropic' ? [{ type: 'auto' }, { type: 'auto' }]
+      : ['auto', { type: 'function', function: { name: 'publishScene' } }]);
     expect(await (await request(path, { cookie })).json()).toEqual(saved);
     expect(db.query('SELECT * FROM chat_private_turns').all()).toEqual([]);
   } finally {
@@ -2677,22 +2700,29 @@ test('uses the selected OpenRouter model endpoint without provider fallbacks', a
   const { id: keyId } = await (await addKey(cookie, 'openrouter', 'Routing key', 'route-test-key')).json() as ProviderKey;
   const model = 'author/selected:free';
   const tag = 'provider/turbo';
+  const supportedParameters = ['reasoning', 'min_p', 'top_a', 'frequency_penalty', 'seed'];
+  const options = { reasoningEffort: 'high', minP: 0.05, topA: 0, frequencyPenalty: -0.2, seed: 0 } as const;
   const paths: string[] = [];
   const mock = mockGeneration((url, init) => {
     paths.push(url.pathname);
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer route-test-key');
     if (init?.method !== 'POST') return Response.json({ data: { endpoints: [
-      { tag, provider_name: 'Provider' }, { tag, provider_name: 'Provider' }, { tag: '../invalid', provider_name: 'Invalid' },
+      { tag, provider_name: 'Provider', supported_parameters: supportedParameters }, { tag: '../invalid', provider_name: 'Invalid' },
     ] } });
-    expect(JSON.parse(String(init.body))).toMatchObject({ model, provider: { only: [tag], allow_fallbacks: false } });
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      model, provider: { only: [tag], allow_fallbacks: false },
+      reasoning: { effort: 'high' }, min_p: 0.05, top_a: 0, frequency_penalty: -0.2, seed: 0,
+    });
     return Response.json({ choices: [{ message: { content: 'Ответ' }, finish_reason: 'stop' }] });
   });
   try {
     const catalog = await request(`${connectionPath}/openrouter/endpoints`, { method: 'POST', cookie, body: { model, keyId } });
-    expect(await catalog.json()).toEqual({ endpoints: [{ tag, name: 'Provider' }] });
-    expect((await request(`${connectionPath}/presets`, { method: 'POST', cookie, body: {
-      name: 'OpenRouter', provider: 'openrouter', keyId, settings: { ...defaultConnectionSettings, model, openrouterProvider: tag },
-    } })).status).toBe(201);
+    expect(await catalog.json()).toEqual({ endpoints: [{ tag, name: 'Provider', supportedParameters }] });
+    const saved = await request(`${connectionPath}/presets`, { method: 'POST', cookie, body: {
+      name: 'OpenRouter', provider: 'openrouter', keyId, settings: { ...defaultConnectionSettings, ...options, model, openrouterProvider: tag },
+    } });
+    expect(saved.status).toBe(201);
+    expect((await saved.json() as ConnectionState).presets[0]).toMatchObject(options);
     expect((await request(generatePath, { method: 'POST', cookie, body: { messages: greeting } })).status).toBe(200);
     expect(paths).toEqual(['/api/v1/models/author/selected%3Afree/endpoints', '/api/v1/chat/completions']);
   } finally {
@@ -2768,6 +2798,8 @@ test('generates JSON with the active or selected owned preset and applies per-re
   try {
     expect(await (await post(other, { ...body, presetId: openai })).json()).toMatchObject({ code: 'missing_preset' });
     expect((await post(cookie, { ...body, presetId: openai, parameters: { topK: 2 } })).status).toBe(400);
+    expect((await post(cookie, { ...body, parameters: { frequencyPenalty: -2.1 } })).status).toBe(400);
+    expect((await post(cookie, { ...body, parameters: { seed: 2.5 } })).status).toBe(400);
     expect((await post(cookie, { ...body, messages: [...greeting, { role: 'tool', callId: 'unmatched', content: 'bad' }] })).status).toBe(400);
     const invalidUrl = { ...body, baseUrl: 'http://127.0.0.1' };
     expect((await post(cookie, invalidUrl)).status).toBe(400);

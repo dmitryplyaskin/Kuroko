@@ -1,21 +1,32 @@
 import type { Preset } from './presets';
+import {
+  openRouterReasoningFields, providerSamplingFields, reasoningEfforts, samplingParameters, thinkingModes, verbosityLevels,
+  type OpenRouterReasoning, type ReasoningEffort, type SamplingField, type ThinkingMode, type Verbosity,
+} from './generationSettings';
 
 export const providers = {
-  openai: { label: 'OpenAI', temperatureMax: 2, topK: false },
-  openrouter: { label: 'OpenRouter', temperatureMax: 2, topK: true },
-  anthropic: { label: 'Anthropic', temperatureMax: 1, topK: true },
-  gemini: { label: 'Google Gemini', temperatureMax: 2, topK: true },
-  custom: { label: 'Custom API', temperatureMax: 2, topK: false },
+  openai: { label: 'OpenAI', temperatureMax: 2 },
+  openrouter: { label: 'OpenRouter', temperatureMax: 2 },
+  anthropic: { label: 'Anthropic', temperatureMax: 1 },
+  gemini: { label: 'Google Gemini', temperatureMax: 2 },
+  custom: { label: 'Custom API', temperatureMax: 2 },
 } as const;
 
 export type Provider = keyof typeof providers;
-export type ConnectionSettings = {
-  model: string;
+export type ConnectionParameters = {
   contextTokens: number | null;
   responseTokens: number | null;
   temperature: number | null;
   topP: number | null;
   topK: number | null;
+  thinkingBudget?: number | null;
+  reasoningEffort?: ReasoningEffort | null;
+  thinkingMode?: ThinkingMode | null;
+  verbosity?: Verbosity | null;
+} & Partial<Record<Exclude<SamplingField, 'temperature' | 'topP' | 'topK'>, number | null>>;
+
+export type ConnectionSettings = ConnectionParameters & {
+  model: string;
   baseUrl?: string;
   openrouterProvider?: string;
 };
@@ -33,8 +44,11 @@ export type ConnectionState = {
 export function isConnectionPresetId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f\d-]{32,36}$/i.test(value);
 }
-export type ProviderModel = { id: string; inputLimit?: number; outputLimit?: number; contextLimit?: number };
-export type OpenRouterEndpoint = { tag: string; name: string };
+export type ProviderModel = {
+  id: string; inputLimit?: number; outputLimit?: number; contextLimit?: number;
+  supportedParameters?: string[]; reasoning?: OpenRouterReasoning; supportsTopK?: boolean;
+};
+export type OpenRouterEndpoint = { tag: string; name: string; supportedParameters?: string[] };
 export const customUrlLimit = 2048;
 
 export function readCustomBaseUrl(value: unknown): string | undefined {
@@ -75,14 +89,27 @@ export function isApiKey(value: unknown): value is string {
 }
 
 const tokenRange = { min: 1, max: Number.MAX_SAFE_INTEGER, integer: true };
+const probabilityRange = { min: 0, max: 1, integer: false };
+const penaltyRange = { min: -2, max: 2, integer: false };
+const coreNumericFields = ['contextTokens', 'responseTokens', 'temperature', 'topP', 'topK'] as const;
+export const connectionNumericFields = ['contextTokens', 'responseTokens', ...Object.keys(samplingParameters) as SamplingField[], 'thinkingBudget'] as const;
+export type ConnectionNumericField = (typeof connectionNumericFields)[number];
+export const connectionChoiceFields = { reasoningEffort: reasoningEfforts, thinkingMode: thinkingModes, verbosity: verbosityLevels } as const;
 
 export function connectionParameterRanges(provider: Provider) {
   return {
     contextTokens: tokenRange,
     responseTokens: tokenRange,
     temperature: { min: 0, max: providers[provider].temperatureMax, integer: false },
-    topP: { min: 0, max: 1, integer: false },
-    topK: tokenRange,
+    topP: probabilityRange,
+    topK: { ...tokenRange, min: provider === 'custom' ? -1 : provider === 'openrouter' ? 0 : 1 },
+    minP: probabilityRange,
+    topA: probabilityRange,
+    frequencyPenalty: penaltyRange,
+    presencePenalty: penaltyRange,
+    repetitionPenalty: { min: provider === 'custom' ? Number.MIN_VALUE : 0, max: 2, integer: false },
+    seed: { min: -2_147_483_648, max: 2_147_483_647, integer: true },
+    thinkingBudget: { ...tokenRange, min: provider === 'gemini' ? -1 : provider === 'anthropic' ? 1024 : 1 },
   };
 }
 
@@ -90,16 +117,40 @@ export function isOptionalConnectionNumber(value: unknown, { min, max, integer }
   return value === null || (typeof value === 'number' && value >= min && value <= max && (!integer || Number.isSafeInteger(value)));
 }
 
+export function isConnectionChoice<Field extends keyof typeof connectionChoiceFields>(field: Field, value: unknown):
+  value is (typeof connectionChoiceFields)[Field][number] {
+  return (connectionChoiceFields[field] as readonly unknown[]).includes(value);
+}
+
+export function isConnectionParameter(name: string, value: unknown, provider?: Provider) {
+  const numericField = connectionNumericFields.find((field) => field === name);
+  if (numericField) {
+    if (!provider) return value === null || typeof value === 'number' && Number.isFinite(value);
+    if (!isOptionalConnectionNumber(value, connectionParameterRanges(provider)[numericField])) return false;
+    if (value === null) return true;
+    if (numericField === 'thinkingBudget') return provider === 'anthropic' || provider === 'gemini' || provider === 'openrouter';
+    if (numericField === 'contextTokens' || numericField === 'responseTokens') return true;
+    return providerSamplingFields(provider).includes(numericField);
+  }
+  if (name === 'reasoningEffort') return value === null || isConnectionChoice(name, value);
+  if (name === 'thinkingMode') {
+    return value === null || isConnectionChoice(name, value) && (!provider ||
+      provider === 'anthropic' && value !== 'enabled' ||
+      provider === 'openrouter' && (value === 'enabled' || value === 'disabled'));
+  }
+  if (name === 'verbosity') return value === null || (!provider || ['openai', 'openrouter', 'custom'].includes(provider)) && isConnectionChoice(name, value);
+  return false;
+}
+
 export function readConnectionSettings(provider: Provider, value: unknown): ConnectionSettings | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const { model, contextTokens, responseTokens, temperature, topP, topK, baseUrl, openrouterProvider } = value as Record<string, unknown>;
-  const ranges = connectionParameterRanges(provider);
-  if (!isModelId(model) || !isOptionalConnectionNumber(contextTokens, ranges.contextTokens) ||
-    !isOptionalConnectionNumber(responseTokens, ranges.responseTokens) ||
-    !isOptionalConnectionNumber(temperature, ranges.temperature) || !isOptionalConnectionNumber(topP, ranges.topP) ||
-    !isOptionalConnectionNumber(topK, ranges.topK) || (!providers[provider].topK && topK !== null)) return undefined;
-
-  const settings = { model, contextTokens, responseTokens, temperature, topP, topK };
+  const input = value as Record<string, unknown>;
+  const { model, baseUrl, openrouterProvider } = input;
+  if (!isModelId(model) || coreNumericFields.some((field) => !isConnectionParameter(field, input[field], provider))) return;
+  const fields = [...connectionNumericFields, ...Object.keys(connectionChoiceFields)].filter((field) => input[field] !== undefined);
+  if (fields.some((field) => !isConnectionParameter(field, input[field], provider))) return;
+  if (provider === 'openrouter' && openRouterReasoningFields.filter((field) => input[field] != null).length > 1) return;
+  const settings = { model, ...Object.fromEntries(fields.map((field) => [field, input[field]])) } as ConnectionSettings;
   if (provider === 'custom') {
     const url = readCustomBaseUrl(baseUrl);
     return url ? { ...settings, baseUrl: url } : undefined;

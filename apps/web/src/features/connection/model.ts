@@ -1,7 +1,8 @@
 import { attach, combine, createEffect, createEvent, createStore, sample, type StoreValue } from 'effector';
 import {
-  isApiKey, providers, readConnectionName, type ConnectionState, type Provider, type ProviderKey, type SaveConnectionPreset, type UpdateConnectionPreset,
+  isApiKey, readConnectionName, type ConnectionState, type Provider, type ProviderKey, type SaveConnectionPreset, type UpdateConnectionPreset,
 } from '@kuroko/contracts/connectionSettings';
+import { openRouterReasoningFields, providerSamplingFields } from '@kuroko/contracts/generationSettings';
 import { readPresetName, type PresetAction, type PresetManagementAction } from '@kuroko/contracts/presets';
 import { abortFx } from '../../shared/async/abort';
 import { ApiError, errorCode, type ErrorCode } from '../../shared/http/api';
@@ -178,7 +179,9 @@ const providerChanged = sample({
   source: $draft,
   filter: (draft, provider) => provider !== draft.provider,
   fn: (draft, provider): Partial<ConnectionDraft> => ({
-    provider, model: '', keyId: '', baseUrl: '', topK: providers[provider].topK ? draft.topK : '',
+    ...createDraft(), base: draft.base, provider, contextTokens: draft.contextTokens, responseTokens: draft.responseTokens,
+    temperature: draft.temperature, topP: draft.topP,
+    topK: providerSamplingFields(provider).includes('topK') ? draft.topK : '',
   }),
 });
 
@@ -191,6 +194,12 @@ const draftChanged = sample({
     const modelChanged = draft.model.trim() !== next.model.trim();
     const keyChanged = draft.keyId !== next.keyId;
     if (providerChanged || modelChanged) next.openrouterProvider = '';
+    if (next.provider === 'openrouter') {
+      const reasoningField = openRouterReasoningFields.find((field) => change[field] !== undefined && change[field] !== '');
+      if (reasoningField) {
+        for (const field of openRouterReasoningFields) if (field !== reasoningField) next[field] = '';
+      }
+    }
     return {
       draft: next,
       resetCatalog: keyChanged || providerChanged || draft.baseUrl.trim() !== next.baseUrl.trim(),
@@ -237,7 +246,9 @@ export const connectionPresetChangeFx = attach({
     if (action.kind === 'create' || action.kind === 'update') {
       if (catalog.status === 'loading' || endpoints.status === 'loading') return false;
       const { draft, keyId } = selection;
-      const result = validateDraft(draft, keyId);
+      const model = catalog.status === 'ready' ? catalog.models.find(({ id }) => id === draft.model.trim()) : undefined;
+      const endpoint = endpoints.status === 'ready' ? endpoints.endpoints.find(({ tag }) => tag === draft.openrouterProvider) : undefined;
+      const result = validateDraft(draft, keyId, model, endpoint);
       if ('code' in result) throw new ApiError(400, result.code);
       if (action.kind === 'create') {
         const name = readPresetName(action.name);

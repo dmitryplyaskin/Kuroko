@@ -1,4 +1,5 @@
-import type { ConnectionSettings } from '@kuroko/contracts/connectionSettings';
+import type { ConnectionSettings, Provider } from '@kuroko/contracts/connectionSettings';
+import { generationCapabilities, isThinkingBudget, samplingParameters, type SamplingField } from '@kuroko/contracts/generationSettings';
 import type { JsonObject, JsonValue, LlmFinishReason, LlmMessage, LlmTextDelta, LlmTool, LlmToolCall, LlmToolChoice } from '@kuroko/contracts/llm';
 import { jsonObject, list, parseObject, record } from './json';
 import { LlmError, upstreamError } from './llmErrors';
@@ -33,9 +34,22 @@ function toolText(content: JsonValue, isError?: boolean) {
   return typeof content === 'string' ? content : JSON.stringify(content);
 }
 
+function samplingValues(settings: ConnectionSettings, fields: readonly SamplingField[], provider: Provider) {
+  return Object.fromEntries(fields.flatMap((field) => {
+    const value = settings[field];
+    return value == null ? [] : [[provider === 'gemini' ? field : samplingParameters[field], value]];
+  }));
+}
+
 function chatRequest({ settings, messages, tools, toolChoice, stream }: GenerationInput, provider: 'openai' | 'openrouter' | 'custom' = 'openai') {
   const openrouter = provider === 'openrouter';
   const custom = provider === 'custom';
+  const capabilities = generationCapabilities(provider, settings.model, settings.reasoningEffort);
+  const effort = settings.reasoningEffort && capabilities.efforts?.includes(settings.reasoningEffort) ? settings.reasoningEffort : undefined;
+  const budget = capabilities.budget && settings.thinkingBudget != null ? settings.thinkingBudget : undefined;
+  const thinkingMode = capabilities.efforts && settings.thinkingMode;
+  const reasoning = effort ? { effort } : budget !== undefined ? { max_tokens: budget }
+    : thinkingMode === 'enabled' || thinkingMode === 'disabled' ? { enabled: thinkingMode === 'enabled' } : undefined;
   return {
     model: settings.model,
     messages: messages.map((message) => {
@@ -60,9 +74,10 @@ function chatRequest({ settings, messages, tools, toolChoice, stream }: Generati
     max_completion_tokens: custom ? undefined : settings.responseTokens ?? undefined,
     max_tokens: custom ? settings.responseTokens ?? undefined : undefined,
     provider: openrouter && settings.openrouterProvider ? { only: [settings.openrouterProvider], allow_fallbacks: false } : undefined,
-    temperature: settings.temperature ?? undefined,
-    top_p: settings.topP ?? undefined,
-    top_k: settings.topK ?? undefined,
+    ...samplingValues(settings, capabilities.samplers, provider),
+    reasoning_effort: openrouter ? undefined : effort,
+    reasoning: openrouter ? reasoning : undefined,
+    verbosity: capabilities.verbosity ? settings.verbosity ?? undefined : undefined,
     tools: tools.length ? tools.map((tool) => ({ type: 'function', function: tool })) : undefined,
     tool_choice: tools.length
       ? typeof toolChoice === 'object' ? { type: 'function', function: toolChoice } : toolChoice
@@ -180,18 +195,31 @@ function anthropicRequest({ settings, messages, tools, toolChoice, stream, inclu
   const choice = typeof toolChoice === 'object' ? { type: 'tool', name: toolChoice.name }
     : toolChoice ? { type: toolChoice === 'required' ? 'any' : toolChoice } : undefined;
   const forcesTool = choice?.type === 'any' || choice?.type === 'tool';
-  const adaptive = /^claude-(?:(?:opus|sonnet|haiku|fable|mythos)-5(?:-|$)|mythos-preview(?:-|$))/i.test(settings.model);
-  const adaptive4 = /^claude-(?:opus-4-[678]|sonnet-4-6)(?:-|$)/i.test(settings.model) &&
-    settings.temperature == null && settings.topK == null && (settings.topP == null || settings.topP >= 0.95);
+  const capabilities = generationCapabilities('anthropic', settings.model, settings.reasoningEffort);
+  const maxTokens = settings.responseTokens ?? 4096;
+  const budget = capabilities.budget && !forcesTool ? settings.thinkingBudget ?? undefined : undefined;
+  if (capabilities.budget && budget !== undefined && (!isThinkingBudget(budget, capabilities.budget) || budget >= maxTokens)) invalidRequest();
+  const effort = settings.reasoningEffort && capabilities.efforts?.includes(settings.reasoningEffort) ? settings.reasoningEffort : undefined;
+  const mode = settings.thinkingMode && capabilities.modes?.includes(settings.thinkingMode) ? settings.thinkingMode : undefined;
+  const adaptiveWithSamplers = settings.temperature == null && settings.topK == null && (settings.topP == null || settings.topP >= 0.95);
+  const autoAdaptive = capabilities.modes && !forcesTool &&
+    (effort || includeReasoning && (!capabilities.samplers.length || adaptiveWithSamplers));
+  const thinkingType = mode ?? (autoAdaptive ? 'adaptive' : undefined);
+  const thinking = budget !== undefined ? { type: 'enabled', budget_tokens: budget }
+    : thinkingType ? { type: thinkingType, display: thinkingType === 'adaptive' && includeReasoning ? 'summarized' : undefined }
+      : undefined;
+  const samplers = budget !== undefined || thinkingType === 'adaptive'
+    ? capabilities.samplers.filter((field) => field === 'topP' && (settings.topP ?? 0) >= 0.95) : capabilities.samplers;
+  // Opus 4.1 rejects requests with both temperature and top_p.
+  const sampling = samplingValues(settings, samplers, 'anthropic');
+  if (/^claude-opus-4-1(?:-|$)/i.test(settings.model) && Object.hasOwn(sampling, 'temperature')) delete sampling.top_p;
   return {
     model: settings.model, stream, messages: turns,
     system: system.length ? system.join('\n\n') : undefined,
-    max_tokens: settings.responseTokens ?? 4096,
-    temperature: settings.temperature ?? undefined,
-    top_p: settings.topP ?? undefined,
-    top_k: settings.topK ?? undefined,
-    thinking: includeReasoning && (adaptive || adaptive4) && !forcesTool
-      ? { type: 'adaptive', display: 'summarized' } : undefined,
+    max_tokens: maxTokens,
+    ...sampling,
+    thinking,
+    output_config: effort ? { effort } : undefined,
     tools: tools.length ? tools.map(({ name, description, parameters }) => ({ name, description, input_schema: parameters })) : undefined,
     tool_choice: tools.length ? choice : undefined,
   };
@@ -356,14 +384,16 @@ function geminiRequest({ settings, messages, tools, toolChoice, includeReasoning
   }
   const forced = typeof toolChoice === 'object';
   const mode = forced || toolChoice === 'required' ? 'ANY' : toolChoice === 'none' ? 'NONE' : 'AUTO';
-  const supportsThoughts = /^gemini-(?:(?:2\.5|[3-9](?:\.\d+)?)-(?:flash|pro)|(?:flash|pro)-latest|4-hydrogen)(?:-|$)/i.test(settings.model) &&
-    !/-(?:image|tts|live|native-audio)(?:-|$)/i.test(settings.model);
+  const capabilities = generationCapabilities('gemini', settings.model);
+  const budget = capabilities.budget ? settings.thinkingBudget ?? undefined : undefined;
+  if (capabilities.budget && budget !== undefined && !isThinkingBudget(budget, capabilities.budget)) invalidRequest();
+  const effort = settings.reasoningEffort && capabilities.efforts?.includes(settings.reasoningEffort) ? settings.reasoningEffort : undefined;
+  const includeThoughts = includeReasoning && capabilities.thoughtSummaries ? true : undefined;
   const generationConfig = {
     maxOutputTokens: settings.responseTokens ?? undefined,
-    temperature: settings.temperature ?? undefined,
-    topP: settings.topP ?? undefined,
-    topK: settings.topK ?? undefined,
-    ...(includeReasoning && supportsThoughts && { thinkingConfig: { includeThoughts: true } }),
+    ...samplingValues(settings, capabilities.samplers, 'gemini'),
+    thinkingConfig: includeThoughts || effort || budget !== undefined
+      ? { includeThoughts, thinkingBudget: budget, thinkingLevel: effort?.toUpperCase() } : undefined,
   };
   return {
     contents, systemInstruction: system.length ? { parts: system } : undefined,
@@ -375,6 +405,10 @@ function geminiRequest({ settings, messages, tools, toolChoice, includeReasoning
       ? { functionCallingConfig: { mode, allowedFunctionNames: forced ? [toolChoice.name] : undefined } }
       : undefined,
   };
+}
+
+function invalidRequest(): never {
+  throw new LlmError('invalid_request');
 }
 
 function geminiReason(reason: string): LlmFinishReason {

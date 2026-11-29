@@ -11,6 +11,7 @@
     "./chatSettings": "./src/chatSettings.ts",
     "./connectionSettings": "./src/connectionSettings.ts",
     "./errors": "./src/errors.ts",
+    "./generationSettings": "./src/generationSettings.ts",
     "./instructions": "./src/instructions.ts",
     "./llm": "./src/llm.ts",
     "./personas": "./src/personas.ts",

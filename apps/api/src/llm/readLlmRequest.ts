@@ -1,11 +1,10 @@
-import { connectionParameterRanges, isConnectionPresetId, isOptionalConnectionNumber, providers, type Provider } from '@kuroko/contracts/connectionSettings';
+import { isConnectionParameter, isConnectionPresetId, type Provider } from '@kuroko/contracts/connectionSettings';
+import { openRouterReasoningFields } from '@kuroko/contracts/generationSettings';
 import type {
   AnthropicThinkingBlock, LlmAssistantPart, LlmMessage, LlmParameters, LlmRequest, LlmTool, LlmToolChoice,
 } from '@kuroko/contracts/llm';
 import { jsonObject, jsonValue, record } from './json';
 import { LlmError } from './llmErrors';
-
-const parameterNames = ['contextTokens', 'responseTokens', 'temperature', 'topP', 'topK'] as const;
 
 function invalid(): never {
   throw new LlmError('invalid_request');
@@ -123,13 +122,8 @@ function readParameters(value: unknown): LlmParameters | undefined {
   if (value === undefined) return;
   const params = record(value);
   if (!params) invalid();
-  const parameters: LlmParameters = {};
-  for (const [name, number] of Object.entries(params)) {
-    const key = parameterNames.find((key) => key === name);
-    if (!key || (number !== null && (typeof number !== 'number' || !Number.isFinite(number)))) invalid();
-    parameters[key] = number;
-  }
-  return parameters;
+  if (Object.entries(params).some(([name, value]) => !isConnectionParameter(name, value))) invalid();
+  return params as LlmParameters;
 }
 
 export function readLlmRequest(value: unknown): LlmRequest {
@@ -148,10 +142,7 @@ export function readLlmRequest(value: unknown): LlmRequest {
 }
 
 export function validateParameterOverrides(provider: Provider, parameters: LlmParameters | undefined) {
-  const ranges = connectionParameterRanges(provider);
-  for (const name of parameterNames) {
-    const value = parameters?.[name];
-    if (value === undefined) continue;
-    if (!isOptionalConnectionNumber(value, ranges[name]) || (!providers[provider].topK && name === 'topK' && value !== null)) invalid();
-  }
+  if (!parameters) return;
+  if (Object.entries(parameters).some(([name, value]) => !isConnectionParameter(name, value, provider))) invalid();
+  if (provider === 'openrouter' && openRouterReasoningFields.filter((field) => parameters[field] != null).length > 1) invalid();
 }

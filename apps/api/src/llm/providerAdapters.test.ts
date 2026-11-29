@@ -39,6 +39,47 @@ const input: GenerationInput = {
   messages, tools: [tool], toolChoice: 'required', stream: true,
 };
 
+test('maps reasoning and sampling to the API supported by each model', () => {
+  const gpt = providerAdapters.openai.request({
+    ...input, settings: { ...input.settings, model: 'gpt-6.2-sol', reasoningEffort: 'max', verbosity: 'low', topP: 0.8 },
+  });
+  expect(gpt).toMatchObject({ reasoning_effort: 'max', verbosity: 'low' });
+  expect(Object.keys(gpt)).not.toContain('temperature');
+  expect(Object.keys(gpt)).not.toContain('top_p');
+  expect(Object.keys(gpt)).not.toContain('top_k');
+  expect(providerAdapters.openai.request({
+    ...input, settings: { ...input.settings, model: 'gpt-5.4', reasoningEffort: 'none', frequencyPenalty: -0.2 },
+  })).toMatchObject({ reasoning_effort: 'none', temperature: 0, frequency_penalty: -0.2 });
+  expect(providerAdapters.openrouter.request({
+    ...input, settings: { ...input.settings, model: 'author/model', thinkingBudget: 1024 },
+  })).toMatchObject({ reasoning: { max_tokens: 1024 }, reasoning_effort: undefined });
+  const claude = providerAdapters.anthropic.request({
+    ...input, toolChoice: 'auto', includeReasoning: true,
+    settings: { ...input.settings, model: 'claude-sonnet-5-5', reasoningEffort: 'xhigh', thinkingMode: 'adaptive' },
+  });
+  expect(claude).toMatchObject({ thinking: { type: 'adaptive', display: 'summarized' }, output_config: { effort: 'xhigh' } });
+  expect(Object.keys(claude)).not.toContain('temperature');
+  expect(Object.keys(claude)).not.toContain('top_k');
+  expect(providerAdapters.anthropic.request({
+    ...input, toolChoice: 'auto', settings: { ...input.settings, model: 'claude-opus-4-5', responseTokens: 4096, thinkingBudget: 1024 },
+  })).toMatchObject({ thinking: { type: 'enabled', budget_tokens: 1024 } });
+  const gemini = JSON.parse(JSON.stringify(providerAdapters.gemini.request({
+    ...input, includeReasoning: true, settings: { ...input.settings, model: 'gemini-4-neon', reasoningEffort: 'xhigh', seed: 0 },
+  })));
+  expect(gemini.generationConfig).toEqual({
+    maxOutputTokens: 60, thinkingConfig: { includeThoughts: true, thinkingLevel: 'XHIGH' }, seed: 0,
+  });
+  expect(providerAdapters.gemini.request({
+    ...input, settings: { ...input.settings, model: 'gemini-2.5-flash-lite', thinkingBudget: 0, presencePenalty: -0.25 },
+  })).toMatchObject({ generationConfig: { thinkingConfig: { thinkingBudget: 0 }, presencePenalty: -0.25 } });
+  expect(() => providerAdapters.gemini.request({
+    ...input, settings: { ...input.settings, model: 'gemini-2.5-flash-lite', thinkingBudget: 128 },
+  })).toThrow();
+  expect(providerAdapters.custom.request({
+    ...input, settings: { ...input.settings, reasoningEffort: 'medium', topK: -1, minP: 0.05, repetitionPenalty: 1.1 },
+  })).toMatchObject({ reasoning_effort: 'medium', top_k: -1, min_p: 0.05, repetition_penalty: 1.1 });
+});
+
 test('Anthropic accepts native settings and streams mixed text, tools and cumulative usage', async () => {
   const adapter = providerAdapters.anthropic;
   const output = new ProviderOutput();

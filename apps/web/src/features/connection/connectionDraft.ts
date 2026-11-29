@@ -1,30 +1,33 @@
 import type { ErrorCode } from '../../shared/http/api';
 import {
-  defaultConnectionSettings, readConnectionSettings, readCustomBaseUrl,
-  type ConnectionPreset, type Provider, type SaveConnectionPreset,
+  connectionNumericFields, defaultConnectionSettings, readConnectionSettings, readCustomBaseUrl,
+  type ConnectionNumericField, type ConnectionPreset, type OpenRouterEndpoint, type Provider, type ProviderModel, type SaveConnectionPreset,
 } from '@kuroko/contracts/connectionSettings';
+import {
+  generationCapabilities, isThinkingBudget, type ReasoningEffort, type ThinkingMode, type Verbosity,
+} from '@kuroko/contracts/generationSettings';
 
-export type NumericField = 'contextTokens' | 'responseTokens' | 'temperature' | 'topP' | 'topK';
 type NumericValue = number | string;
-export type ConnectionDraft = Record<NumericField, NumericValue> & {
+export type ConnectionDraft = Record<ConnectionNumericField, NumericValue> & {
   provider: Provider; model: string; keyId: string; baseUrl: string; openrouterProvider: string;
+  reasoningEffort: ReasoningEffort | ''; thinkingMode: ThinkingMode | ''; verbosity: Verbosity | '';
   base?: Pick<ConnectionPreset, 'id' | 'revision'>;
 };
 
 export function createDraft(preset?: ConnectionPreset): ConnectionDraft {
   const settings = preset ?? defaultConnectionSettings;
+  const numbers = Object.fromEntries(connectionNumericFields.map((field) => [field, settings[field] ?? ''])) as Record<ConnectionNumericField, NumericValue>;
   return {
+    ...numbers,
     base: preset && { id: preset.id, revision: preset.revision },
     provider: preset?.provider ?? 'openai',
     model: settings.model,
     keyId: preset?.keyId ?? '',
     baseUrl: settings.baseUrl ?? '',
     openrouterProvider: settings.openrouterProvider ?? '',
-    contextTokens: settings.contextTokens ?? '',
-    responseTokens: settings.responseTokens ?? '',
-    temperature: settings.temperature ?? '',
-    topP: settings.topP ?? '',
-    topK: settings.topK ?? '',
+    reasoningEffort: settings.reasoningEffort ?? '',
+    thinkingMode: settings.thinkingMode ?? '',
+    verbosity: settings.verbosity ?? '',
   };
 }
 
@@ -32,9 +35,38 @@ export function numericValue(value: NumericValue) {
   return value === '' ? null : Number(value);
 }
 
-export function validateDraft(draft: ConnectionDraft, keyId: string):
+export function draftGenerationCapabilities(draft: ConnectionDraft, model?: ProviderModel, endpoint?: OpenRouterEndpoint) {
+  const capabilities = generationCapabilities(draft.provider, draft.model, draft.reasoningEffort || undefined, {
+    supportedParameters: endpoint?.supportedParameters ?? model?.supportedParameters,
+    reasoning: endpoint?.supportedParameters && !endpoint.supportedParameters.includes('reasoning') ? undefined : model?.reasoning,
+    supportsTopK: model?.supportsTopK,
+  });
+  const budgetSelected = draft.thinkingBudget !== '' && capabilities.budget;
+  const adaptive = draft.thinkingMode === 'adaptive' || draft.thinkingMode === '' && draft.reasoningEffort && capabilities.modes;
+  const anthropicThinking = draft.provider === 'anthropic' && (budgetSelected || adaptive);
+  return { ...capabilities, samplers: anthropicThinking ? capabilities.samplers.filter((field) => field === 'topP') : capabilities.samplers,
+    minTopP: anthropicThinking ? 0.95 : undefined };
+}
+
+export function validDraftThinkingBudget(draft: ConnectionDraft, capabilities: ReturnType<typeof draftGenerationCapabilities>) {
+  const value = numericValue(draft.thinkingBudget);
+  return value === null || !capabilities.budget || isThinkingBudget(value, capabilities.budget) &&
+    (draft.provider !== 'anthropic' || value < (numericValue(draft.responseTokens) ?? 4096));
+}
+
+export function validateDraft(draft: ConnectionDraft, keyId: string, model?: ProviderModel, endpoint?: OpenRouterEndpoint):
   { preset: Omit<SaveConnectionPreset, 'name'> } | { code: ErrorCode } {
   if (draft.provider === 'custom' && !readCustomBaseUrl(draft.baseUrl)) return { code: 'custom_api_url_invalid' };
+  const capabilities = draftGenerationCapabilities(draft, model, endpoint);
+  if (!validDraftThinkingBudget(draft, capabilities)) return { code: 'preset_settings_invalid' };
+  if (draft.topP !== '' && capabilities.minTopP !== undefined && Number(draft.topP) < capabilities.minTopP) {
+    return { code: 'preset_settings_invalid' };
+  }
+
+  const numbers = Object.fromEntries(capabilities.samplers.flatMap((field) => {
+    const value = numericValue(draft[field]);
+    return value === null ? [] : [[field, value]];
+  }));
 
   const settings = readConnectionSettings(draft.provider, {
     model: draft.model.trim(),
@@ -42,9 +74,12 @@ export function validateDraft(draft: ConnectionDraft, keyId: string):
     openrouterProvider: draft.openrouterProvider || undefined,
     contextTokens: numericValue(draft.contextTokens),
     responseTokens: numericValue(draft.responseTokens),
-    temperature: numericValue(draft.temperature),
-    topP: numericValue(draft.topP),
-    topK: numericValue(draft.topK),
+    temperature: null, topP: null, topK: null,
+    ...numbers,
+    reasoningEffort: draft.reasoningEffort && capabilities.efforts?.includes(draft.reasoningEffort) ? draft.reasoningEffort : undefined,
+    thinkingMode: draft.thinkingMode && capabilities.modes?.includes(draft.thinkingMode) ? draft.thinkingMode : undefined,
+    thinkingBudget: capabilities.budget ? numericValue(draft.thinkingBudget) ?? undefined : undefined,
+    verbosity: capabilities.verbosity && draft.verbosity ? draft.verbosity : undefined,
   });
   if (!settings) return { code: 'preset_settings_invalid' };
 
