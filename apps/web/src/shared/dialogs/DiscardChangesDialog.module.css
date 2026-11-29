@@ -1,0 +1,12 @@
+.actions > button {
+  max-inline-size: 100%;
+  block-size: auto;
+  padding-block: var(--mantine-spacing-xs);
+}
+
+.actions .label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+  text-align: center;
+}

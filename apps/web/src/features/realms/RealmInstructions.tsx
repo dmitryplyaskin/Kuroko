@@ -28,7 +28,7 @@ export function RealmInstructions({ value, issue, onChange }: {
   }
 
   return <div className={classes['realms-record-fields']}>
-    <NativeSelect label={t('realms.instructions.preset')} description={t('realms.instructions.presetHelp')}
+    <NativeSelect label={t('realms.instructions.preset')}
       value={selected} data={options} error={issue === '/instructions/preset'}
       onChange={(event) => {
         const next = presets.find(({ id }) => id === event.currentTarget.value);
@@ -40,9 +40,11 @@ export function RealmInstructions({ value, issue, onChange }: {
       <Button type="button" variant="subtle" onClick={load}>{t('common.retryLoad')}</Button>
     </Group>}
     <NativeSelect label={t('realms.instructions.mode')} value={mode}
+      inputWrapperOrder={['label', 'input', 'description', 'error']}
+      description={t(`realms.instructions.${mode}Hint`)}
       data={realmInstructionModes.map((option) => ({ value: option, label: t(`realms.instructions.${option}`) }))}
       onChange={(event) => onChange({ ...value, mode: event.currentTarget.value === 'replace' ? 'replace' : 'append' })} />
-    <PromptTextarea scope="chat" label={t('realms.instructions.text')} description={t('realms.instructions.textHelp')}
+    <PromptTextarea scope="chat" label={t('realms.instructions.text')}
       value={value?.text ?? ''} autosize minRows={8} maxRows={24} maxLength={instructionTextLimit} error={issue === '/instructions/text'}
       onChange={(event) => onChange({ ...value, mode, text: event.currentTarget.value || undefined })} />
   </div>;
