@@ -143,6 +143,45 @@
 }
 
 .realms-record-toolbar > .realms-actions { grid-column: 2; }
+.realms-record-pagination {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.realms-record-pagination :global(.mantine-Group-root) { justify-content: center; }
+.realms-pagination-settings {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 4px 16px;
+  color: var(--kr-muted);
+  font-size: .8125rem;
+}
+
+.realms-pagination-settings p { margin: 0; }
+.realms-pagination-size { display: flex; align-items: center; gap: 8px; }
+.realms-pagination-size .realms-pagination-select { min-block-size: 32px; font-size: .875rem; }
+
+.realms-record-pagination .realms-pagination-button {
+  padding-inline: 4px;
+  border-color: transparent;
+  background: transparent;
+  font-size: .875rem;
+}
+
+.realms-record-pagination .realms-pagination-button:enabled:hover { background: var(--kr-hover); }
+.realms-record-pagination .realms-pagination-button[data-active] {
+  border-color: var(--kr-accent);
+  background: var(--kr-accent-surface);
+  color: var(--kr-text);
+  font-weight: 600;
+}
+
+.realms-pagination-dots { min-inline-size: 16px; color: var(--kr-muted); }
+.realms-delete-record-description { overflow-wrap: anywhere; }
 .realms-remove-record, .realms-section-settings > button { justify-self: end; }
 .realms-section-editor { display: grid; gap: 20px; }
 .realms-section-settings { padding-block-end: 20px; border-block-end: 1px solid var(--kr-border); }

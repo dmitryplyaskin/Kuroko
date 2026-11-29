@@ -137,6 +137,7 @@ export function RealmEditor({ editor }: { editor: RealmEditorState }) {
             onChange={(instructions) => patch({ instructions })} />}
           {(part === 'characters' || part === 'lorebook') && <EntriesEditor key={part} entries={draft[part] ?? []}
             kind={part === 'characters' ? 'character' : 'entry'} invalidIndex={invalidIndex}
+            paginationLabel={part === 'lorebook' ? t('realms.lorebookPagination') : undefined}
             onChange={(entries, removed) => patch({ [part]: entries }, removed)} />}
           {part === 'playerRoles' && <RecordEditor<RealmPlayerRole> items={draft.playerRoles ?? []} invalidIndex={invalidIndex}
             addLabel={t('realms.playerRole.add')} emptyLabel={t('realms.playerRole.empty')}
