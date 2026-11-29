@@ -18,12 +18,19 @@
 .dropdown { max-inline-size: calc(100vw - 24px); }
 .body, .options { display: grid; gap: 8px; }
 .body p { margin: 0; }
+.models { display: grid; gap: 8px; margin: 0; }
+.models dt { font-size: var(--mantine-font-size-sm); color: var(--kr-muted); }
+.models dd { margin: 0; overflow-wrap: anywhere; }
 .title { color: var(--kr-text); font-weight: 600; }
 .model, .note, .error { font-size: var(--mantine-font-size-sm); overflow-wrap: anywhere; }
 .model, .note { color: var(--kr-muted); }
 .error { color: var(--kr-danger); }
 .options { padding-block-start: 8px; border-block-start: 1px solid var(--kr-border); }
-.options button { justify-self: stretch; }
+.modelOption { min-block-size: 44px; block-size: auto; padding-block: 8px; }
+.modelOption .modelOptionLabel { block-size: auto; white-space: normal; overflow-wrap: anywhere; }
+.deleteDialog { display: grid; gap: 12px; }
+.deleteDialog p { margin: 0; }
+.deleteActions { display: flex; justify-content: end; flex-wrap: wrap; gap: 8px; }
 
 @media (max-width: 700px) {
   .trigger { padding-inline: 0; }

@@ -16,6 +16,7 @@ import { getRealmSection, RealmContents, realmParts, sectionPart, type RealmPart
 import { RealmFavoriteButton } from './RealmFavoriteButton';
 import { EntriesEditor, PlayerRoleFields, RecordEditor, StartFields } from './RealmFields';
 import { RealmVariables } from './RealmVariables';
+import { WorldIndexControl } from './WorldIndexControl';
 import classes from './Realms.module.css';
 
 export function RealmEditor({ editor }: { editor: RealmEditorState }) {
@@ -95,6 +96,7 @@ export function RealmEditor({ editor }: { editor: RealmEditorState }) {
         </div>
         <div className={[classes['realms-actions'], classes['realms-heading-actions']].join(' ')}>
           {saveNotice && <output className={classes['realms-muted']}>{t('realms.saved')}</output>}
+          {saved && <WorldIndexControl key={saved.id} realmId={saved.id} surface="editor" revision={saved.revision} dirty={dirty} busy={busy} />}
           {saved && <Button type="button" variant="subtle" color="red" disabled={busy}
             onClick={() => { clearDeleteError(); setDialog('delete'); }} leftSection={<Trash2 size={16} aria-hidden="true" />}>
             {t('realms.deleteRealm')}

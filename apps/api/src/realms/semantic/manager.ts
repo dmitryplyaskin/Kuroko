@@ -1,6 +1,7 @@
 import { isApiKey } from '@kuroko/contracts/connectionSettings';
 import type { SavedRealm } from '@kuroko/contracts/realms';
-import type { WorldIndexAction, WorldIndexModel, WorldIndexStatus, WorldSearchPreset, WorldSearchSettings } from '@kuroko/contracts/worldSearchSettings';
+import type { StoredWorldIndex, WorldIndexAction, WorldIndexModel, WorldIndexState, WorldIndexStatus,
+  WorldSearchPreset, WorldSearchSettings } from '@kuroko/contracts/worldSearchSettings';
 import type { Database } from 'bun:sqlite';
 import type { ProviderKeyStore } from '../../connection/providerKeyStore';
 import type { createRealmStore } from '../realmStore';
@@ -15,9 +16,14 @@ import { createSemanticWorldSearch, worldPassageCount, worldScope } from './worl
 
 type Candidate = { settings: IndexedModel; config: WorldSearchConfig };
 type Job = NonNullable<WorldIndexStatus['job']> & { controller: AbortController };
+type Removal = NonNullable<WorldIndexState['removal']>;
 
 function modelOf({ config: { profile, provider, model } }: Candidate): WorldIndexModel {
   return { profile, provider, model };
+}
+
+function collectionName(profile: string) {
+  return /^zvec:(world_[a-f0-9]{20})$/.exec(profile)?.[1];
 }
 
 function hasRecords(saved: SavedRealm) {
@@ -31,6 +37,7 @@ export function createWorldSearchManager(db: Database, findRealm: ReturnType<typ
   const vectors = createWorldVectorIndex(services.indexDirectory);
   const profiles = createWorldIndexProfiles(db);
   const jobs = new Map<string, Job>();
+  const removals = new Map<string, Removal>();
   const shutdown = new AbortController();
   let queue = Promise.resolve();
   let closing: Promise<void> | undefined;
@@ -73,7 +80,7 @@ export function createWorldSearchManager(db: Database, findRealm: ReturnType<typ
     return selection && target?.config.profile !== selection ? candidates(userId, active).get(selection) : target;
   }
 
-  function describe(userId: number, saved: SavedRealm) {
+  function describe(userId: number, saved: SavedRealm, indexed = profiles.revisions(userId, saved.id)) {
     const active = settingsStore.get(userId);
     if (!active?.enabled || !hasRecords(saved)) return;
     const known = candidates(userId, active);
@@ -81,7 +88,7 @@ export function createWorldSearchManager(db: Database, findRealm: ReturnType<typ
     const selectedId = profiles.selected(userId, saved.id);
     const selected = selectedId ? known.get(selectedId) : undefined;
     const chosen = selectedId ? selected : target;
-    const revisions = new Map(profiles.revisions(userId, saved.id).map(({ profile, revision }) => [profile, revision]));
+    const revisions = new Map(indexed.map(({ profile, revision }) => [profile, revision]));
     const available = [...known.values()].filter(({ config }) =>
       revisions.get(config.profile) === saved.revision && vectors.exists(config.collection));
     const stored = selectedId ? profiles.list(userId).find(({ profile }) => profile === selectedId) : undefined;
@@ -90,7 +97,11 @@ export function createWorldSearchManager(db: Database, findRealm: ReturnType<typ
     const previous = chosen && revisions.get(model.profile) != null && vectors.exists(chosen.config.collection);
     const state = ready ? 'ready' : previous ? 'stale' : available.length ? 'different' : 'missing';
     const running = jobs.get(saved.id);
-    const status: WorldIndexStatus = { state, revision: saved.revision, model, target: target ? modelOf(target) : null, available: available.map(modelOf) };
+    const status: WorldIndexStatus = {
+      state, model, canBuild: Boolean(chosen), selection: selectedId ? 'world' : 'default',
+      defaultModel: { provider: active.provider, model: active.model },
+      target: target ? modelOf(target) : null, available: available.map(modelOf),
+    };
     if (running) {
       const { status: jobStatus, model, done, total } = running;
       status.job = { status: jobStatus, model, done, total };
@@ -100,6 +111,58 @@ export function createWorldSearchManager(db: Database, findRealm: ReturnType<typ
 
   function enqueue(run: () => Promise<void>) {
     queue = queue.then(run).catch((error) => console.warn('world_search_index_job_failed', error));
+  }
+
+  async function removeProjection(userId: number, id: string, profile: string) {
+    const name = collectionName(profile);
+    if (name) await vectors.removeWorld(name, worldScope(userId, id), shutdown.signal);
+    profiles.remove(userId, id, profile);
+  }
+
+  function deleteIndex(userId: number, id: string, profile: string) {
+    const job = jobs.get(id);
+    if (!collectionName(profile) || (job && job.status !== 'failed')) return false;
+    // Stop using this projection before native deletion. An interrupted removal stays visible for retry.
+    if (!profiles.unpublish(userId, id, profile)) return false;
+    if (job?.model.profile === profile) cancel(id);
+    const removal: Removal = { profile, status: 'pending' };
+    removals.set(id, removal);
+    enqueue(async () => {
+      try {
+        await removeProjection(userId, id, profile);
+        if (removals.get(id) === removal) removals.delete(id);
+      } catch (error) {
+        removal.status = 'failed';
+        if (!shutdown.signal.aborted) console.warn('world_search_index_delete_failed', error);
+      }
+    });
+    return true;
+  }
+
+  function status(userId: number, saved: SavedRealm): WorldIndexState {
+    const indexed = profiles.revisions(userId, saved.id);
+    const visible = indexed.filter(({ profile }) => {
+      const name = collectionName(profile);
+      return name && vectors.exists(name);
+    });
+    const models = new Map<string, NonNullable<StoredWorldIndex['model']>>();
+    if (visible.length) {
+      for (const { profile, provider, model } of profiles.list(userId)) models.set(profile, { provider, model });
+      for (const preset of settingsStore.read(userId).presets) {
+        if (preset.dimensions === null) continue;
+        const { profile, provider, model } = worldSearchConfig(embeddingConnection(preset, services), preset.dimensions, preset.minScore);
+        if (!models.has(profile)) models.set(profile, { provider, model });
+      }
+    }
+    const stored = visible.map(({ profile, revision }): StoredWorldIndex => ({
+      profile, model: models.get(profile) ?? null,
+      status: revision === null ? 'incomplete' : revision === saved.revision ? 'ready' : 'stale',
+    }));
+    const search = describe(userId, saved, indexed)?.status;
+    return {
+      ...(search ?? { state: hasRecords(saved) ? 'disabled' : 'empty' }),
+      revision: saved.revision, stored, removal: removals.get(saved.id),
+    };
   }
 
   function cancel(id: string) {
@@ -122,8 +185,15 @@ export function createWorldSearchManager(db: Database, findRealm: ReturnType<typ
       return true;
     }
     if (shutdown.signal.aborted || saved.revision !== action.revision) return false;
+    if (removals.get(saved.id)?.status === 'pending') return false;
+    if (action.action === 'delete') return deleteIndex(userId, saved.id, action.profile);
     const info = describe(userId, saved);
     if (!info || (info.status.job && info.status.job.status !== 'failed')) return false;
+    if (action.action === 'use-default') {
+      profiles.clear(userId, saved.id);
+      cancel(saved.id);
+      return true;
+    }
     const existing = info.available.find(({ config }) => config.profile === action.profile);
     if (existing) {
       profiles.apply(userId, saved.id, existing.settings);
@@ -155,6 +225,7 @@ export function createWorldSearchManager(db: Database, findRealm: ReturnType<typ
         if (profiles.selected(userId, saved.id)) profiles.apply(userId, saved.id, match.settings);
         else profiles.remember(userId, match.settings);
         jobs.delete(saved.id);
+        if (removals.get(saved.id)?.profile === match.config.profile) removals.delete(saved.id);
       } catch (error) {
         if (signal.aborted) return;
         job.status = 'failed';
@@ -165,8 +236,7 @@ export function createWorldSearchManager(db: Database, findRealm: ReturnType<typ
   }
 
   return {
-    connection, apply, close,
-    status: (userId: number, saved: SavedRealm) => describe(userId, saved)?.status ?? null,
+    connection, apply, close, status,
     start(signal: AbortSignal) {
       const stop = () => { void close().catch((error) => console.warn('world_search_index_close_failed', error)); };
       if (signal.aborted) stop();
@@ -174,12 +244,9 @@ export function createWorldSearchManager(db: Database, findRealm: ReturnType<typ
     },
     removeWorld(userId: number, id: string) {
       cancel(id);
+      removals.delete(id);
       enqueue(async () => {
-        for (const { profile } of profiles.revisions(userId, id)) {
-          const name = /^zvec:(world_[a-f0-9]{20})$/.exec(profile)?.[1];
-          if (name) await vectors.removeWorld(name, worldScope(userId, id), shutdown.signal);
-          profiles.remove(userId, id, profile);
-        }
+        for (const { profile } of profiles.revisions(userId, id)) await removeProjection(userId, id, profile);
       });
     },
     progress(userId: number, settings: WorldSearchPreset | null) {

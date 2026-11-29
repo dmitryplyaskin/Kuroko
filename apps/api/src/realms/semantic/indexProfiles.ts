@@ -11,7 +11,7 @@ export function createWorldIndexProfiles(db: Database) {
   `);
   const selection = db.query<{ profile: string }, [number, string]>('SELECT profile FROM world_search_selection WHERE user_id = ? AND realm_id = ?');
   const revisions = db.query<{ profile: string; revision: number | null }, [number, string]>(`
-    SELECT profile, revision FROM world_search_index WHERE user_id = ? AND realm_id = ?
+    SELECT profile, revision FROM world_search_index WHERE user_id = ? AND realm_id = ? ORDER BY profile
   `);
   const save = db.query(`
     INSERT INTO world_search_profiles (user_id, profile, provider, model, key_id, min_score, dimensions) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -29,12 +29,16 @@ export function createWorldIndexProfiles(db: Database) {
     select.run(realmId, userId, settings.profile);
   });
   const remove = db.query('DELETE FROM world_search_index WHERE user_id = ? AND realm_id = ? AND profile = ?');
+  const unpublish = db.query('UPDATE world_search_index SET revision = NULL, lease = NULL WHERE user_id = ? AND realm_id = ? AND profile = ?');
+  const clear = db.query('DELETE FROM world_search_selection WHERE user_id = ? AND realm_id = ?');
   return {
     list: (userId: number): IndexedModel[] => list.all(userId).map((row) => ({ ...row, enabled: true })),
     selected: (userId: number, realmId: string) => selection.get(userId, realmId)?.profile,
     revisions: (userId: number, realmId: string) => revisions.all(userId, realmId),
     remember,
     apply: apply.immediate,
+    clear: (userId: number, realmId: string) => { clear.run(userId, realmId); },
+    unpublish: (userId: number, realmId: string, profile: string) => Boolean(unpublish.run(userId, realmId, profile).changes),
     remove: (userId: number, realmId: string, profile: string) => remove.run(userId, realmId, profile),
   };
 }

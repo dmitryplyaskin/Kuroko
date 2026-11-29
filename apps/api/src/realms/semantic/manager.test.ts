@@ -51,6 +51,7 @@ test('indexes only requested worlds and reuses an explicitly selected older mode
     const search = () => service.search(1, store.find(1, first.saved.id)!, ['Where can someone get medical help?'], shutdown.signal);
     const initial = status()!;
     const secondStatus = manager.status(1, second.saved)!;
+    if (!('model' in initial) || !('model' in secondStatus)) throw new Error('Expected an enabled index.');
     expect(initial.state).toBe('missing');
     expect(await search()).toEqual({ hits: undefined });
     await Bun.sleep(30);
@@ -59,39 +60,73 @@ test('indexes only requested worlds and reuses an explicitly selected older mode
     expect(manager.apply(1, first.saved, { action: 'build', profile: initial.model.profile, revision: initial.revision })).toBe(true);
     await begun.promise;
     expect(manager.apply(1, second.saved, { action: 'build', profile: secondStatus.model.profile, revision: secondStatus.revision })).toBe(true);
-    expect(manager.status(1, second.saved)?.job?.status).toBe('queued');
+    expect(manager.status(1, second.saved)).toMatchObject({ job: { status: 'queued' } });
     expect(manager.apply(1, second.saved, { action: 'cancel' })).toBe(true);
     release.resolve();
-    async function waitForReady() {
+    async function waitFor(check: () => boolean) {
       for (let attempts = 0; attempts < 200; attempts++) {
-        if (!status()?.job && status()?.state === 'ready') return;
+        if (check()) return;
         await Bun.sleep(10);
       }
-      throw new Error('Expected the requested world to be indexed.');
+      throw new Error('Expected the index job to finish.');
     }
-    await waitForReady();
+    const ready = () => {
+      const current = status();
+      return current.state === 'ready' && !current.job;
+    };
+    await waitFor(ready);
     expect(inputs).toEqual([{ model: 'first-model', input: ['Clinic\nThe staff treat injured seafarers.'] }]);
     expect(manager.status(1, second.saved)?.state).toBe('missing');
+    expect(manager.apply(1, second.saved, { action: 'build', profile: secondStatus.model.profile, revision: secondStatus.revision })).toBe(true);
+    await waitFor(() => {
+      const current = service.status(1, second.saved);
+      return current.state === 'ready' && !current.job;
+    });
 
     expect(settings.save(1, { ...defaultWorldSearchSettings, enabled: true, model: 'second-model', name: 'Second' }, 2)).toBe('saved');
+    const secondPreset = settings.get(1)!;
     expect(settings.removePreset(1, firstPreset.id)).toBe(true);
     const different = status()!;
     expect(different).toMatchObject({ state: 'different', model: { model: 'second-model' }, available: [{ model: 'first-model' }] });
     expect(await search()).toEqual({ hits: undefined });
-    expect(inputs).toHaveLength(1);
+    expect(inputs).toHaveLength(2);
     expect(manager.apply(1, first.saved, { action: 'use', profile: initial.model.profile, revision: initial.revision })).toBe(true);
-    expect(status()).toMatchObject({ state: 'ready', model: { model: 'first-model' } });
+    expect(status()).toMatchObject({ state: 'ready', selection: 'world', model: { model: 'first-model' }, defaultModel: { model: 'second-model' } });
     expect(settings.get(1)?.model).toBe('second-model');
     expect(await search()).toMatchObject({ hits: [[{ offset: 0 }]] });
     expect(inputs.at(-1)?.model).toBe('first-model');
+    const beforeDefault = inputs.length;
+    expect(manager.apply(1, first.saved, { action: 'use-default', revision: initial.revision })).toBe(true);
+    expect(status()).toMatchObject({ state: 'different', selection: 'default', model: { model: 'second-model' } });
+    expect(await search()).toEqual({ hits: undefined });
+    expect(inputs).toHaveLength(beforeDefault);
+    expect(manager.apply(1, first.saved, { action: 'use', profile: initial.model.profile, revision: initial.revision })).toBe(true);
 
     expect(store.save(1, first.saved.id, { revision: 0, realm: { ...world, title: 'Updated harbor' } })).toMatchObject({ revision: 1 });
     expect(status()).toMatchObject({ state: 'stale', model: { model: 'first-model' } });
     expect(manager.apply(1, store.find(1, first.saved.id)!, { action: 'build', profile: initial.model.profile, revision: 0 })).toBe(false);
     const calls = inputs.length;
     expect(manager.apply(1, store.find(1, first.saved.id)!, { action: 'build', profile: initial.model.profile, revision: 1 })).toBe(true);
-    await waitForReady();
+    await waitFor(ready);
     expect(inputs).toHaveLength(calls);
+
+    expect(settings.save(1, { ...defaultWorldSearchSettings, name: 'Disabled' }, null)).toBe('saved');
+    const indexed = status();
+    expect(indexed).toMatchObject({ state: 'disabled', stored: [{ profile: initial.model.profile, model: { model: 'first-model' }, status: 'ready' }] });
+    const latestWorld = store.find(1, first.saved.id)!;
+    const deleteIndex = { action: 'delete', profile: initial.model.profile, revision: latestWorld.revision } as const;
+    expect(service.apply(2, latestWorld, deleteIndex)).toBe(false);
+    expect(service.apply(1, latestWorld, deleteIndex)).toBe(true);
+    expect(status()).toMatchObject({ removal: { status: 'pending' }, stored: [{ status: 'incomplete' }] });
+    expect(service.apply(1, latestWorld, deleteIndex)).toBe(false);
+    await waitFor(() => !status().removal);
+    expect(status()).toMatchObject({ state: 'disabled', stored: [] });
+    expect(store.find(1, first.saved.id)?.realm.lorebook).toEqual(world.lorebook);
+    expect(settings.applyPreset(1, secondPreset.id)).toBe(true);
+    expect(await search()).toEqual({ hits: undefined });
+    expect(inputs).toHaveLength(calls);
+    expect(service.apply(1, second.saved, { action: 'use', profile: initial.model.profile, revision: second.saved.revision })).toBe(true);
+    expect(await service.search(1, second.saved, ['Where are the ships?'], shutdown.signal)).toMatchObject({ hits: [[{ offset: 0 }]] });
   } finally {
     release.resolve();
     shutdown.abort();

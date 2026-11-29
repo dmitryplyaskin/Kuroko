@@ -25,21 +25,36 @@ export type WorldSearchSettingsState = {
 export type WorldSearchConnectionCheck = { dimensions: number };
 
 export type WorldIndexModel = { profile: string; provider: EmbeddingProvider; model: string };
+export type StoredWorldIndex = {
+  profile: string;
+  model: Pick<WorldIndexModel, 'provider' | 'model'> | null;
+  status: 'ready' | 'stale' | 'incomplete';
+};
 export type WorldIndexStatus = {
   state: 'ready' | 'missing' | 'stale' | 'different';
-  revision: number;
   model: WorldIndexModel;
+  canBuild: boolean;
+  selection: 'world' | 'default';
+  defaultModel: Pick<WorldIndexModel, 'provider' | 'model'>;
   target: WorldIndexModel | null;
   available: WorldIndexModel[];
   job?: { status: 'queued' | 'indexing' | 'failed'; model: WorldIndexModel; done: number; total: number };
 };
-export type WorldIndexAction = { action: 'build' | 'use'; profile: string; revision: number } | { action: 'cancel' };
+export type WorldIndexState = (WorldIndexStatus | { state: 'disabled' } | { state: 'empty' }) & {
+  revision: number;
+  stored: StoredWorldIndex[];
+  removal?: { profile: string; status: 'pending' | 'failed' };
+};
+export type WorldIndexAction = { action: 'build' | 'use' | 'delete'; profile: string; revision: number }
+  | { action: 'use-default'; revision: number }
+  | { action: 'cancel' };
 
 export function readWorldIndexAction(value: unknown): WorldIndexAction | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return;
   const { action, profile, revision } = value as Record<string, unknown>;
   if (action === 'cancel') return { action };
-  if ((action === 'build' || action === 'use') && typeof profile === 'string' &&
+  if (action === 'use-default' && isPresetRevision(revision)) return { action, revision };
+  if ((action === 'build' || action === 'use' || action === 'delete') && typeof profile === 'string' &&
     /^zvec:world_[\da-f]{20}$/.test(profile) && isPresetRevision(revision)) return { action, profile, revision };
 }
 
