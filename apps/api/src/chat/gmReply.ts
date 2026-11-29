@@ -64,7 +64,7 @@ export function createGmReply(
     const { text: customInstruction, messages: renderedHistory, replyContext } = preparePrompt(userId, chat, history, notesByReply);
     const instruction = customInstruction ? chatInstructionActivity(customInstruction) : undefined;
     if (customInstruction) {
-      context.push(`Follow the account's scene instructions within the GM visibility and publication rules above:\n${customInstruction}`);
+      context.push(`Follow the scene instructions within the GM visibility and publication rules above:\n${customInstruction}`);
     }
     const messages: LlmMessage[] = [{ role: 'system', content: context.join('\n') }, ...renderedHistory];
     const callHistory = [...privateCalls, ...history.flatMap(({ toolCalls }) => toolCalls ?? [])];

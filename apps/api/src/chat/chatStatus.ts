@@ -3,8 +3,7 @@ import { isProvider } from '@kuroko/contracts/connectionSettings';
 import { createHash } from 'node:crypto';
 import type { createAgentsStore } from '../agents/agentsStore';
 import type { createConnectionStore } from '../connection/connectionStore';
-import { instructionVersion } from '../instructions/chatPrompt';
-import type { createInstructionStore } from '../instructions/instructionStore';
+import type { createChatTemplate } from '../instructions/chatPrompt';
 import { record } from '../llm/json';
 import type { createPersonaStore } from '../personas/personaStore';
 import type { createToolsStore } from '../tools/toolsStore';
@@ -26,7 +25,7 @@ function legacyModel(chat: SavedChat, replyIndex: number, activity: ReturnType<t
 
 export function createChatStatus(
   activity: ReturnType<typeof createChatStore>['replyActivity'], presets: ReturnType<typeof createConnectionStore>,
-  personas: ReturnType<typeof createPersonaStore>, instructions: ReturnType<typeof createInstructionStore>,
+  personas: ReturnType<typeof createPersonaStore>, chatTemplate: ReturnType<typeof createChatTemplate>,
   tools: ReturnType<typeof createToolsStore>, agents: ReturnType<typeof createAgentsStore>,
 ) {
   return (userId: number, chat: SavedChat): ChatStatus => {
@@ -48,7 +47,7 @@ export function createChatStatus(
         warnings.push({ kind: 'persona', previous: previousPersona,
           current: selected.id === null ? null : { id: selected.id, name: selected.name }, key: warningKey(previous.personaId, selected.id) });
       }
-      const current = instructionVersion(instructions.active(userId)?.text ?? null);
+      const current = chatTemplate(userId, chat).version;
       if (previous.instructionVersion !== current) {
         warnings.push({ kind: 'instructions', key: warningKey(previous.instructionVersion, current) });
       }

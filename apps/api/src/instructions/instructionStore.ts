@@ -1,4 +1,6 @@
 import type { InstructionDraft, InstructionPreset, InstructionSettings, UpdateInstructionPreset } from '@kuroko/contracts/instructions';
+import { presetNameLimit, readPresetName } from '@kuroko/contracts/presets';
+import type { RealmInstructionPreset } from '@kuroko/contracts/realms';
 import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import type { PresetWriteResult } from '../http/presetRouter';
@@ -19,6 +21,12 @@ export function createInstructionStore(db: Database) {
   `);
   const find = db.query<RevisionRow, [number, string]>('SELECT text, world_id AS worldId, revision FROM instruction_presets WHERE user_id = ? AND id = ?');
   const findActive = db.query<DraftRow, [number]>('SELECT text, world_id AS worldId FROM instruction_presets WHERE user_id = ? AND active = 1');
+  const findRealmPreset = db.query<Required<RealmInstructionPreset>, [number, string]>(
+    'SELECT id, name, text FROM instruction_presets WHERE user_id = ? AND id = ?',
+  );
+  const findByName = db.query<{ id: string; text: string; worldId: string | null }, [number, string]>(
+    'SELECT id, text, world_id AS worldId FROM instruction_presets WHERE user_id = ? AND name = ?',
+  );
   const insert = db.query(`
     INSERT INTO instruction_presets (id, user_id, name, text, world_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT (user_id, name) DO NOTHING
   `);
@@ -77,6 +85,21 @@ export function createInstructionStore(db: Database) {
     active(userId: number) {
       const row = findActive.get(userId);
       return row && readDraft(row);
+    },
+    realmPreset: (userId: number, id: string) => findRealmPreset.get(userId, id),
+    restoreRealmPreset(userId: number, preset: RealmInstructionPreset) {
+      const originalName = readPresetName(preset.name)!;
+      for (let copy = 1; ; copy++) {
+        const suffix = copy === 1 ? '' : ` (${copy})`;
+        const name = originalName.slice(0, presetNameLimit - suffix.length).toWellFormed().trimEnd() + suffix;
+        const existing = findByName.get(userId, name);
+        if (existing?.text === preset.text && existing.worldId === null) return existing.id;
+        if (!existing) {
+          const id = randomUUID();
+          insert.run(id, userId, name, preset.text, null);
+          return id;
+        }
+      }
     },
     clearActive: (userId: number) => deactivate.run(userId),
     createPreset: createPreset.immediate,

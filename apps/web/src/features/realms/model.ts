@@ -12,7 +12,8 @@ import { toAvatar } from '../../shared/avatar/avatarFile';
 import { newLocalId } from '../../shared/browser/id';
 import { parseVariableDrafts, variableDrafts, variableDraftsEqual, type VariableDraft } from '../../shared/variables/variableDraft';
 import { createVariableEditor } from '../../shared/variables/variableEditor';
-import { downloadRealmFile, type ImportedRealm } from './realmFile';
+import { requestInstructionSettings } from '../instructions/model';
+import { downloadRealmFile, portableRealm, type ImportedRealm } from './realmFile';
 
 type Request = { session: ActiveSession; signal: AbortSignal };
 type ListRequest = Request & { query: RealmListQuery };
@@ -60,6 +61,27 @@ export function requestRealmList({ session, signal, query }: ListRequest) {
 }
 
 export const listRealmsFx = realmEffect(requestRealmList);
+
+export const realmInstructionPresetsOpened = createEvent();
+const loadInstructionPresetsFx = realmEffect((request: { session: ActiveSession }) => requestInstructionSettings(request.session));
+export const $realmInstructionPresets = createStore<
+  { status: 'idle' | 'loading' } | { status: 'error'; code: ErrorCode } |
+  { status: 'ready'; presets: Awaited<ReturnType<typeof requestInstructionSettings>>['presets'] }
+>({ status: 'idle' })
+  .on(loadInstructionPresetsFx, () => ({ status: 'loading' }))
+  .on(inActiveSession(loadInstructionPresetsFx.done, ({ session }) => session), (_, { result }) =>
+    ({ status: 'ready', presets: result.presets }))
+  .on(inActiveSession(loadInstructionPresetsFx.fail, ({ session }) => session), (_, { error }) =>
+    ({ status: 'error', code: errorCode(error) }))
+  .reset(sessionEnded);
+
+sample({
+  clock: realmInstructionPresetsOpened,
+  source: { session: $activeSession, data: $realmInstructionPresets },
+  filter: ({ session, data }) => session !== null && data.status !== 'loading',
+  fn: ({ session }) => ({ session: session! }),
+  target: loadInstructionPresetsFx,
+});
 
 const realmPath = (id: string) => `/realms/${encodeURIComponent(id)}`;
 
@@ -204,12 +226,15 @@ function hasAvatarTarget(view: RealmEditorState, characterId?: string) {
 function validateEditor({ draft, variables }: RealmEditorState): { realm: Realm } | RealmSaveIssue {
   const parsed = parseVariableDrafts(variables);
   if ('field' in parsed) return { code: 'realm_variable_value_invalid', field: parsed.field };
+  const instructions = draft.instructions;
+  const text = instructions?.text?.trim() ? instructions.text : undefined;
   return readRealm({
     ...draft, title: draft.title.trim(), sections: draft.sections?.map((entry) => ({ ...entry, title: entry.title.trim() })),
     playerRoles: draft.playerRoles?.map((role) => ({
       ...role, title: role.title.trim(), name: role.name?.trim() || undefined, description: role.description?.trim() || undefined,
     })),
     variables: parsed.variables.length ? parsed.variables : undefined,
+    instructions: instructions && (text || instructions.preset) ? { ...instructions, text } : undefined,
   });
 }
 
@@ -252,7 +277,16 @@ function ownsAvatarRequest(view: RealmEditorView | null, request: AvatarRequest)
 }
 
 const writeRealmFx = attach({ effect: saveRealmFx });
-const exportRealmFx = createEffect(({ realm }: { session: ActiveSession; realm: Realm }) => downloadRealmFile(realm));
+const exportRealmFx = realmEffect(async ({ session, realm }: { session: ActiveSession; realm: Realm }) => {
+  const instructions = realm.instructions;
+  const id = instructions?.preset?.id;
+  const current = id ? (await requestInstructionSettings(session)).presets.find((preset) => preset.id === id) : undefined;
+  session.signal.throwIfAborted();
+  downloadRealmFile(portableRealm(instructions && current
+    ? { ...realm, instructions: { ...instructions, preset: current } }
+    : realm));
+});
+export const $realmExportPending = exportRealmFx.pending;
 const savedRealm = inActiveSession(writeRealmFx.done, ({ session }) => session);
 const realmSaveFailed = inActiveSession(writeRealmFx.fail, ({ session }) => session);
 const realmExportFailed = inActiveSession(exportRealmFx.fail, ({ session }) => session);
@@ -297,7 +331,8 @@ export const $realmEditor = createStore<RealmEditorView | null>(null)
     ? { ...view, saved: { ...view.saved, favorite: result.favorite ? true : undefined } } : view)
   .on(realmSaveFailed, (view, { error }) => view?.status === 'ready' && view.saving
     ? { ...view, saving: false, issue: saveIssue(error) } : view)
-  .on(realmExportFailed, (view, { error }) => canEdit(view) ? { ...view, issue: saveIssue(error, 'realm_file_download_failed') } : view)
+  .on(realmExportFailed, (view, { params, error }) => canEdit(view) && view.draft.id === params.realm.id
+    ? { ...view, issue: saveIssue(error, 'realm_file_download_failed') } : view)
   .on(deleteRealmFx, (view) => canEdit(view) ? { ...view, deleting: true, deleteError: undefined } : view)
   .on(realmDeleteFailed, (view, { error }) => view?.status === 'ready' && view.deleting
     ? { ...view, deleting: false, deleteError: errorCode(error) } : view)
@@ -355,8 +390,8 @@ sample({ clock: editorClosed.filterMap(({ controller }) => controller), target: 
 
 const editorAction = sample({
   clock: realmEditorActionRequested,
-  source: { session: $activeSession, view: $realmEditor },
-  filter: ({ session, view }) => session !== null && canEdit(view),
+  source: { session: $activeSession, view: $realmEditor, exporting: $realmExportPending },
+  filter: ({ session, view, exporting }, action) => session !== null && canEdit(view) && (action !== 'export' || !exporting),
   fn: ({ session, view }, action) => {
     const editor = view as RealmEditorState;
     const unchanged = action === 'save' && Boolean(editor.saved) && !editorDirty(editor);

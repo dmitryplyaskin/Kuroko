@@ -4,7 +4,7 @@ import { Plus } from 'lucide-react';
 import { useI18n } from '../../shared/i18n/i18n';
 import classes from './Realms.module.css';
 
-export const realmParts = ['base', 'characters', 'playerRoles', 'lorebook', 'starts', 'variables'] as const;
+export const realmParts = ['base', 'instructions', 'characters', 'playerRoles', 'lorebook', 'starts', 'variables'] as const;
 type StandardPart = typeof realmParts[number];
 export type RealmPart = StandardPart | `section:${string}`;
 
@@ -56,7 +56,8 @@ export function RealmContents({ realm, variableCount, part, onPart, onCreateSect
         <nav className={classes['realms-index']} aria-label={t('realms.index')} ref={index}>
           <div className={classes['realms-index-group']}>
             {realmParts.map((section) => sectionButton(section, t(`realms.part.${section}`),
-              section === 'base' ? undefined : section === 'variables' ? variableCount : realm[section]?.length ?? 0))}
+              section === 'base' || section === 'instructions' ? undefined
+                : section === 'variables' ? variableCount : realm[section]?.length ?? 0))}
           </div>
           {Boolean(realm.sections?.length) && <div className={[classes['realms-index-group'], classes['realms-index-custom']].join(' ')}>
             {realm.sections?.map((section) => sectionButton(sectionPart(section.id), section.title.trim() || untitledSection, section.entries.length))}

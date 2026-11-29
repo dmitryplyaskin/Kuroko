@@ -7,7 +7,7 @@ import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog'
 import { useI18n, type MessageKey } from '../../shared/i18n/i18n';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
 import {
-  $realmEditorDirty, $realmFavoriteError, newRealmId, realmEditorActionRequested, realmEditorClosed, realmEditorDeleteErrorCleared,
+  $realmEditorDirty, $realmExportPending, $realmFavoriteError, newRealmId, realmEditorActionRequested, realmEditorClosed, realmEditorDeleteErrorCleared,
   realmEditorDeleteRequested, realmEditorDraftChanged, realmEditorDraftDiscarded,
   type RealmEditorState, type RealmSaveIssue,
 } from './model';
@@ -15,16 +15,17 @@ import { AvatarEditor, PreviewableRealmAvatar } from './RealmAvatar';
 import { getRealmSection, RealmContents, realmParts, sectionPart, type RealmPart } from './RealmContents';
 import { RealmFavoriteButton } from './RealmFavoriteButton';
 import { EntriesEditor, PlayerRoleFields, RecordEditor, StartFields } from './RealmFields';
+import { RealmInstructions } from './RealmInstructions';
 import { RealmVariables } from './RealmVariables';
 import { WorldIndexControl } from './WorldIndexControl';
 import classes from './Realms.module.css';
 
 export function RealmEditor({ editor }: { editor: RealmEditorState }) {
   const { t } = useI18n();
-  const { dirty, close, change, action, discard, remove, clearDeleteError, favoriteError } = useUnit({
+  const { dirty, close, change, action, discard, remove, clearDeleteError, favoriteError, exporting } = useUnit({
     dirty: $realmEditorDirty, close: realmEditorClosed, change: realmEditorDraftChanged,
     action: realmEditorActionRequested, discard: realmEditorDraftDiscarded, remove: realmEditorDeleteRequested,
-    clearDeleteError: realmEditorDeleteErrorCleared, favoriteError: $realmFavoriteError,
+    clearDeleteError: realmEditorDeleteErrorCleared, favoriteError: $realmFavoriteError, exporting: $realmExportPending,
   });
   const { saved, baseline, draft, imported, variables, issue, saving, deleting, deleteError, saveNotice } = editor;
   const [part, onPart] = useState<RealmPart>('base');
@@ -84,7 +85,8 @@ export function RealmEditor({ editor }: { editor: RealmEditorState }) {
         </button>
         <div className={classes['realms-actions']}>
           {saved && <RealmFavoriteButton id={saved.id} title={saved.realm.title} favorite={Boolean(saved.favorite)} disabled={busy} />}
-          <Button type="button" variant="default" disabled={busy} onClick={() => action('export')} leftSection={<Download size={16} aria-hidden="true" />}>
+          <Button type="button" variant="default" disabled={busy} loading={exporting} onClick={() => action('export')}
+            leftSection={<Download size={16} aria-hidden="true" />}>
             {t('realms.export')}
           </Button>
         </div>
@@ -131,6 +133,8 @@ export function RealmEditor({ editor }: { editor: RealmEditorState }) {
             <PromptTextarea scope="world" label={t('realms.authorNotes')} autosize minRows={6} maxRows={20} value={draft.authorNotes ?? ''}
               onChange={(event) => patch({ authorNotes: event.currentTarget.value || undefined })} />
           </div>}
+          {part === 'instructions' && <RealmInstructions value={draft.instructions} issue={issue?.field}
+            onChange={(instructions) => patch({ instructions })} />}
           {(part === 'characters' || part === 'lorebook') && <EntriesEditor key={part} entries={draft[part] ?? []}
             kind={part === 'characters' ? 'character' : 'entry'} invalidIndex={invalidIndex}
             onChange={(entries, removed) => patch({ [part]: entries }, removed)} />}

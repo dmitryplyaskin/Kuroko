@@ -4,7 +4,8 @@ import { resolveRealmContext } from '@kuroko/contracts/realmContext';
 import { readRealm, readRealmAvatar, realmPageSize, realmSearchMaxLength, realmSorts, realmStartsFilters,
   type RealmListQuery } from '@kuroko/contracts/realms';
 import { readWorldIndexAction } from '@kuroko/contracts/worldSearchSettings';
-import { Router } from 'express';
+import { Router, type Response } from 'express';
+import { PromptTemplateError, validatePromptTemplate } from '../instructions/promptTemplate';
 import type { createRealmStore } from './realmStore';
 import type { createWorldSearchManager } from './semantic/manager';
 
@@ -24,12 +25,9 @@ export function createRealmRouter(store: ReturnType<typeof createRealmStore>, fi
   });
 
   router.post('/', (request, response) => {
-    const document = readRealm(request.body);
-    if ('code' in document) {
-      response.status(400).json(errorBody(document.code, document.field));
-      return;
-    }
-    const result = store.create(response.locals.user.id, document.realm);
+    const realm = readRealmDocument(request.body, response);
+    if (!realm) return;
+    const result = store.create(response.locals.user.id, realm);
     if (result === 'duplicate') response.status(409).json(errorBody('realm_id_taken', '/id'));
     else response.location(`/api/realms/${result.saved.id}`).status(result.created ? 201 : 200).json(result.saved);
   });
@@ -98,12 +96,9 @@ export function createRealmRouter(store: ReturnType<typeof createRealmStore>, fi
       response.status(400).json(errorBody('invalid_request', 'revision'));
       return;
     }
-    const document = readRealm(realm);
-    if ('code' in document) {
-      response.status(400).json(errorBody(document.code, document.field));
-      return;
-    }
-    const result = store.save(response.locals.user.id, request.params.id, { revision, realm: document.realm });
+    const document = readRealmDocument(realm, response);
+    if (!document) return;
+    const result = store.save(response.locals.user.id, request.params.id, { revision, realm: document });
     if (result === 'missing') response.status(404).json(errorBody('realm_not_found'));
     else if (result === 'conflict') response.status(409).json(errorBody('realm_conflict'));
     else if (result === 'identity') response.status(400).json(errorBody('realm_invalid', '/id'));
@@ -139,6 +134,27 @@ export function createRealmRouter(store: ReturnType<typeof createRealmStore>, fi
   });
 
   return router;
+}
+
+function readRealmDocument(value: unknown, response: Response) {
+  const document = readRealm(value);
+  if ('code' in document) {
+    response.status(400).json(errorBody(document.code, document.field));
+    return;
+  }
+  const { instructions } = document.realm;
+  for (const [field, text] of [
+    ['/instructions/text', instructions?.text], ['/instructions/preset', instructions?.preset?.text],
+  ] as const) {
+    try {
+      if (text !== undefined) validatePromptTemplate(text);
+    } catch (error) {
+      if (!(error instanceof PromptTemplateError)) throw error;
+      response.status(422).json(errorBody(error.code, field));
+      return;
+    }
+  }
+  return document.realm;
 }
 
 function isRevision(value: unknown): value is number {

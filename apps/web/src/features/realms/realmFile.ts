@@ -33,7 +33,7 @@ export async function readRealmFile(file: File, labels: ImportLabels): Promise<
     throw new ApiError(400, 'realm_file_invalid_json');
   }
   const result = readRealm(value);
-  if ('realm' in result) return { source: 'kuroko', realm: result.realm };
+  if ('realm' in result) return { source: 'kuroko', realm: portableRealm(result.realm) };
   const realm = convertSillyTavernCard(value, labels);
   if (realm) return { source: 'sillytavern', realm: validateConvertedRealm(realm) };
   if (!result.field || result.field === '/specVersion') throw new ApiError(400, 'realm_file_format');
@@ -48,6 +48,14 @@ function validateConvertedRealm(realm: Realm) {
 }
 
 const jsonType = { type: 'application/json;charset=utf-8' };
+
+export function portableRealm(realm: Realm): Realm {
+  const instructions = realm.instructions;
+  const preset = instructions?.preset;
+  return instructions && preset
+    ? { ...realm, instructions: { ...instructions, preset: { name: preset.name, text: preset.text } } }
+    : realm;
+}
 
 function realmBlob(realm: Realm) {
   const formatted = new Blob([JSON.stringify(realm, null, 2), '\n'], jsonType);

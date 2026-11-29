@@ -375,6 +375,77 @@ test('applies persona pins at the matching chat entry and allows manual changes'
   expect(await (await createChat(realmId)).json()).toMatchObject({ personaSelection: { id: defaultId } });
 });
 
+test('uses world instructions for existing chats and restores a portable preset without activating it', async () => {
+  await register('world-instructions-owner');
+  await register('world-instructions-recipient');
+  const cookie = sessionCookie(await login('world-instructions-owner')).token;
+  const recipient = sessionCookie(await login('world-instructions-recipient')).token;
+  const path = '/settings/instructions';
+  async function addPreset(owner: string, name: string, text: string) {
+    const response = await request(`${path}/presets`, { method: 'POST', cookie: owner, body: { name, text } });
+    expect(response.status).toBe(201);
+    const settings = await response.json() as InstructionSettings;
+    return settings.presets.find(({ id }) => id === settings.activePresetId)!;
+  }
+  const pinned = await addPreset(cookie, 'Guide', 'Preset for {{ world().title }}.');
+  const account = await addPreset(cookie, 'General', 'Account instruction.');
+  const world: Realm = {
+    specVersion: '0.1.0', id: 'instruction-world', title: 'Harbor', base: 'An old harbor.',
+    instructions: {
+      mode: 'append', text: 'Start: {{ world().starts[0].title }}.',
+      preset: { id: pinned.id, name: pinned.name, text: pinned.text },
+    },
+    starts: [{ id: 'arrival', title: 'Arrival', scenario: 'At the docks.' }],
+  };
+  const invalid = await request('/realms', { method: 'POST', cookie, body: {
+    ...world, instructions: { ...world.instructions, text: '{{ ' },
+  } });
+  expect(invalid.status).toBe(422);
+  expect(await invalid.json()).toMatchObject({ code: 'prompt_template_invalid', field: '/instructions/text' });
+
+  const created = await request('/realms', { method: 'POST', cookie, body: world });
+  expect(created.status).toBe(201);
+  const saved = await created.json() as SavedRealm;
+  async function start(owner: string, realmId?: string) {
+    const response = await request('/chats', { method: 'POST', cookie: owner, body: realmId ? { realmId } : undefined });
+    expect(response.status).toBe(201);
+    return (await response.json() as SavedChat).id;
+  }
+  const chat = await start(cookie, saved.id);
+  const readPrompt = async (owner: string, id: string) => (await request(`${path}/active?chat=${id}`, { cookie: owner })).json();
+  expect(await readPrompt(cookie, chat)).toMatchObject({ text: 'Account instruction.\n\nPreset for Harbor.\n\nStart: Arrival.' });
+  expect(await readPrompt(cookie, await start(cookie))).toMatchObject({ text: account.text });
+
+  const replacing: Realm = { ...world, instructions: { ...world.instructions!, mode: 'replace' } };
+  expect((await request(`/realms/${saved.id}`, { method: 'PUT', cookie, body: { revision: saved.revision, realm: replacing } })).status).toBe(200);
+  expect(await readPrompt(cookie, chat)).toMatchObject({ text: 'Preset for Harbor.\n\nStart: Arrival.' });
+  const updatedText = 'Updated guide for {{ world().title }}.';
+  expect((await request(`${path}/presets/${pinned.id}`, {
+    method: 'PUT', cookie, body: { revision: pinned.revision, text: updatedText },
+  })).status).toBe(200);
+  expect(await readPrompt(cookie, chat)).toMatchObject({ text: 'Updated guide for Harbor.\n\nStart: Arrival.' });
+
+  const existing = await addPreset(recipient, 'Guide', 'Recipient instruction.');
+  const file: Realm = { ...replacing, instructions: {
+    ...replacing.instructions!, preset: { name: pinned.name, text: updatedText },
+  } };
+  const load = (realm: Realm) => request('/realms', { method: 'POST', cookie: recipient, body: realm });
+  const imported = await load(file);
+  expect(imported.status).toBe(201);
+  const copy = await imported.json() as SavedRealm;
+  expect((await load(file)).status).toBe(200);
+  const settings = await (await request(path, { cookie: recipient })).json() as InstructionSettings;
+  expect(settings.activePresetId).toBe(existing.id);
+  expect(settings.presets).toMatchObject([{ id: existing.id, text: existing.text }, {
+    id: copy.realm.instructions?.preset?.id, name: 'Guide (2)', text: updatedText,
+  }]);
+  expect(await readPrompt(recipient, await start(recipient, copy.id))).toMatchObject({
+    text: 'Updated guide for Harbor.\n\nStart: Arrival.',
+  });
+  expect((await request(`${path}/presets/${pinned.id}`, { method: 'DELETE', cookie })).status).toBe(200);
+  expect(await readPrompt(cookie, chat)).toMatchObject({ text: 'Preset for Harbor.\n\nStart: Arrival.' });
+});
+
 test('applies a start’s role to its player persona in realm context and chat instructions', async () => {
   await register('player-role-owner');
   await register('player-role-other');

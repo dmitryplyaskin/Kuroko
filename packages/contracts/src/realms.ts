@@ -1,4 +1,5 @@
 import { readAvatar as readRealmAvatar } from './avatar';
+import { isWorldBinding, readInstructionText } from './instructions';
 import { personaDescriptionLimit } from './personas';
 import { readPresetName } from './presets';
 import { readVariables, type Variable as RealmVariable } from './variables';
@@ -15,6 +16,13 @@ export type RealmCharacter = RealmTextRecord & { summary?: string; avatar?: stri
 export type RealmSection = { id: string; title: string; entries: RealmEntry[] };
 export type RealmSectionEntryRef = { sectionId: string; entryId: string };
 export const realmPlayerRoleModes = ['append', 'replace'] as const;
+export const realmInstructionModes = ['append', 'replace'] as const;
+export type RealmInstructionPreset = { id?: string; name: string; text: string };
+export type RealmInstructions = {
+  mode: typeof realmInstructionModes[number];
+  preset?: RealmInstructionPreset;
+  text?: string;
+};
 export type RealmPlayerRole = {
   id: string;
   title: string;
@@ -51,6 +59,7 @@ export type Realm = {
   playerRoles?: RealmPlayerRole[];
   starts?: RealmStart[];
   variables?: RealmVariable[];
+  instructions?: RealmInstructions;
 };
 
 export type SavedRealm = { id: string; revision: number; createdAt: number; updatedAt: number; favorite?: true; realm: Realm };
@@ -193,10 +202,22 @@ function checkVariables(value: unknown): RealmIssue | undefined {
     : result.field.endsWith('/name') ? 'realm_variable_name_invalid' : 'realm_variable_value_invalid' };
 }
 
+function checkInstructions(value: unknown): RealmIssue | undefined {
+  if (value === undefined) return;
+  if (!objectWithKeys(value, ['mode', 'preset', 'text']) || !realmInstructionModes.some((mode) => mode === value.mode) ||
+    (value.preset === undefined && value.text === undefined)) return { code: 'realm_invalid', field: '/instructions' };
+  if (value.text !== undefined && !readInstructionText(value.text)) return { code: 'realm_invalid', field: '/instructions/text' };
+  const { preset } = value;
+  if (preset !== undefined && (!objectWithKeys(preset, ['id', 'name', 'text']) || !readPresetName(preset.name) ||
+    !readInstructionText(preset.text) || (preset.id !== undefined && (typeof preset.id !== 'string' || !isWorldBinding(preset.id))))) {
+    return { code: 'realm_invalid', field: '/instructions/preset' };
+  }
+}
+
 export function readRealm(value: unknown): { realm: Realm } | RealmIssue {
   if (!objectWithKeys(value, [
     'specVersion', 'id', 'title', 'base', 'description', 'author', 'version', 'authorNotes', 'tags', 'avatar',
-    'characters', 'lorebook', 'sections', 'playerRoles', 'starts', 'variables',
+    'characters', 'lorebook', 'sections', 'playerRoles', 'starts', 'variables', 'instructions',
   ])) {
     return { code: 'realm_invalid', field: '' };
   }
@@ -212,7 +233,7 @@ export function readRealm(value: unknown): { realm: Realm } | RealmIssue {
   const issue = checkCollection(value.characters, '/characters', isCharacter) ??
     checkCollection(value.lorebook, '/lorebook', isEntry) ?? checkCollection(value.sections, '/sections', isSection) ??
     checkCollection(value.playerRoles, '/playerRoles', isPlayerRole) ??
-    checkCollection(value.starts, '/starts', isStart) ?? checkVariables(value.variables);
+    checkCollection(value.starts, '/starts', isStart) ?? checkVariables(value.variables) ?? checkInstructions(value.instructions);
   if (issue) return issue;
   const realm = value as Realm;
   for (const [index, section] of (realm.sections ?? []).entries()) {

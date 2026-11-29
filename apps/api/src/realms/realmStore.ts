@@ -1,9 +1,10 @@
 import {
   realmDocumentsEqual, realmSearchKey, realmSorts, type Realm, type RealmEntry, type RealmFilterOption, type RealmFilterOptions, type RealmListQuery,
-  type RealmSort, type RealmStartsFilter, type RealmSummary, type SavedRealm, type UpdateRealm,
+  type RealmInstructions, type RealmSort, type RealmStartsFilter, type RealmSummary, type SavedRealm, type UpdateRealm,
 } from '@kuroko/contracts/realms';
 import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
+import { createInstructionStore } from '../instructions/instructionStore';
 import { realmFilterKey, realmTagKeys } from './realmFilterKeys';
 
 type Row = Omit<SavedRealm, 'realm' | 'favorite'> & { documentId: string; documentJson: string; favorite: 0 | 1 };
@@ -76,7 +77,16 @@ function sortedOptions(options: Map<string, string>): RealmFilterOption[] {
   return Array.from(options, ([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
 }
 
-export function createRealmStore(db: Database) {
+function sameDocument(saved: Realm, incoming: Realm) {
+  const instructions = incoming.instructions;
+  const preset = instructions?.preset;
+  if (!preset || preset.id) return realmDocumentsEqual(saved, incoming);
+  return realmDocumentsEqual(saved, { ...incoming, instructions: {
+    ...instructions, preset: { ...preset, id: saved.instructions?.preset?.id },
+  } });
+}
+
+export function createRealmStore(db: Database, instructionPresets = createInstructionStore(db)) {
   const lists = new Map(realmSorts.map((sort) => [sort, db.query<SummaryRow, [...FilterArgs, number, number]>(`
     SELECT id, title, excerpt, created_at AS createdAt, updated_at AS updatedAt, favorite,
       json_extract(document_json, '$.tags') AS tagsJson,
@@ -93,6 +103,9 @@ export function createRealmStore(db: Database) {
   const find = db.query<Row, [number, string]>(`SELECT ${rowFields} FROM realms WHERE user_id = ? AND id = ?`);
   const findAvatar = db.query<{ avatar: string | null }, [number, string]>(`
     SELECT json_extract(document_json, '$.avatar') AS avatar FROM realms WHERE user_id = ? AND id = ?
+  `);
+  const findInstructions = db.query<{ instructions: string | null }, [number, string]>(`
+    SELECT json_extract(document_json, '$.instructions') AS instructions FROM realms WHERE user_id = ? AND id = ?
   `);
   const findDocument = db.query<Row, [number, string]>(`SELECT ${rowFields} FROM realms WHERE user_id = ? AND document_id = ?`);
   const insert = db.query(`
@@ -120,12 +133,21 @@ export function createRealmStore(db: Database) {
     return { items, total: count.get(...args)!.total };
   });
 
-  const create = db.transaction((userId: number, realm: Realm) => {
-    const existing = findDocument.get(userId, realm.id);
+  function restorePreset(userId: number, realm: Realm): Realm {
+    const instructions = realm.instructions;
+    const preset = instructions?.preset;
+    if (!instructions || !preset || preset.id) return realm;
+    const id = instructionPresets.restoreRealmPreset(userId, preset);
+    return { ...realm, instructions: { ...instructions, preset: { ...preset, id } } };
+  }
+
+  const create = db.transaction((userId: number, draft: Realm) => {
+    const existing = findDocument.get(userId, draft.id);
     if (existing) {
       const saved = readRow(existing);
-      return realmDocumentsEqual(saved.realm, realm) ? { saved, created: false } : 'duplicate';
+      return sameDocument(saved.realm, draft) ? { saved, created: false } : 'duplicate';
     }
+    const realm = restorePreset(userId, draft);
     const documentJson = JSON.stringify(realm);
     const id = randomUUID();
     const now = Date.now();
@@ -134,16 +156,17 @@ export function createRealmStore(db: Database) {
     return { saved: { id, createdAt: now, updatedAt: now, revision: 0, realm }, created: true };
   });
 
-  const save = db.transaction((userId: number, id: string, { revision, realm }: UpdateRealm) => {
+  const save = db.transaction((userId: number, id: string, { revision, realm: draft }: UpdateRealm) => {
     const row = find.get(userId, id);
     if (!row) return 'missing';
-    const documentJson = JSON.stringify(realm);
     if (row.revision === revision || row.revision === revision + 1) {
       const saved = readRow(row);
-      if (realmDocumentsEqual(saved.realm, realm)) return saved;
+      if (sameDocument(saved.realm, draft)) return saved;
     }
     if (row.revision !== revision) return 'conflict';
-    if (row.documentId !== realm.id) return 'identity';
+    if (row.documentId !== draft.id) return 'identity';
+    const realm = restorePreset(userId, draft);
+    const documentJson = JSON.stringify(realm);
     const { titleKey, excerpt, searchText, authorKey, tagsJson } = indexRealm(realm);
     const updatedAt = Math.max(Date.now(), row.updatedAt + 1);
     update.run(realm.title, titleKey, excerpt, searchText, authorKey, tagsJson, updatedAt, documentJson, userId, id);
@@ -175,6 +198,10 @@ export function createRealmStore(db: Database) {
       return row && { id: row.id, favorite: Boolean(row.favorite) };
     },
     avatar: (userId: number, id: string) => findAvatar.get(userId, id)?.avatar,
+    instructions(userId: number, id: string): RealmInstructions | undefined {
+      const text = findInstructions.get(userId, id)?.instructions;
+      return text ? JSON.parse(text) : undefined;
+    },
     find(userId: number, id: string) {
       const row = find.get(userId, id);
       return row && readRow(row);
