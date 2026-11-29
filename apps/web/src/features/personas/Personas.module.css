@@ -20,12 +20,19 @@
 
 .editorSurface { padding: 24px; }
 .editor :is(input, textarea) { scroll-margin-block-start: 8rem; }
-.fields, .variableBody { display: grid; gap: 16px; }
+.fields { display: grid; gap: 16px; }
 .avatarField { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; }
 .editor .editorAvatar { inline-size: 96px; block-size: 96px; }
 .avatarControls { display: grid; gap: 4px; min-inline-size: 0; }
-.variableSection { margin-block-start: 24px; padding-block-start: 4px; border-block-start: 1px solid var(--kr-border); }
-.variableSummary {
+.bindingButton[aria-pressed='true']:not(:disabled) {
+  --button-bg: var(--kr-accent-surface);
+  --button-hover: var(--kr-accent-surface);
+  --button-color: var(--kr-accent);
+  --button-hover-color: var(--kr-accent);
+  --button-bd: 1px solid var(--kr-accent);
+}
+.editorSection { margin-block-start: 24px; padding-block-start: 4px; border-block-start: 1px solid var(--kr-border); }
+.editorSummary {
   display: block;
   margin-inline: -8px;
   padding: 8px;
@@ -33,10 +40,10 @@
   cursor: pointer;
 }
 
-.variableSummary::-webkit-details-marker { display: none; }
-.variableSummary:hover { background: var(--kr-hover); }
-.variableSummary:focus-visible { outline: 2px solid var(--kr-accent); outline-offset: 2px; }
-.variableSummary h2 {
+.editorSummary::-webkit-details-marker { display: none; }
+.editorSummary:hover { background: var(--kr-hover); }
+.editorSummary:focus-visible { outline: 2px solid var(--kr-accent); outline-offset: 2px; }
+.editorSummary h2 {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -47,10 +54,25 @@
   font-weight: 650;
 }
 
-.variableSummary svg { flex: none; color: var(--kr-muted); }
-.variableSection[open] .variableSummary svg { transform: rotate(180deg); }
-.variableBody { margin-block-start: 8px; }
-.avatarControls p, .variableSection p { font-size: var(--mantine-font-size-sm); color: var(--kr-muted); }
+.editorSummary svg { flex: none; color: var(--kr-muted); }
+.editorSection[open] .editorSummary svg { transform: rotate(180deg); }
+.sectionBody { margin-block-start: 8px; }
+.avatarControls p { font-size: var(--mantine-font-size-sm); color: var(--kr-muted); }
+.bindingList { list-style: none; margin: 4px 0 0; padding: 0; }
+.bindingRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+  min-block-size: 44px;
+  padding-block: 8px;
+  border-block-start: 1px solid var(--kr-border);
+}
+.bindingTarget { display: flex; align-items: center; gap: 12px; flex: 1 1 10rem; min-inline-size: 0; }
+.bindingTarget .bindingAvatar { inline-size: 40px; block-size: 40px; }
+.bindingCopy { min-inline-size: 0; overflow-wrap: anywhere; }
+.bindingMetadata { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
 
 @media (max-width: 36em) {
   .editorHeading { position: static; }

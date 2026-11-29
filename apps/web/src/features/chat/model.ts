@@ -14,6 +14,7 @@ import { newLocalId } from '../../shared/browser/id';
 import { ApiError, errorCode, type ErrorCode } from '../../shared/http/api';
 import { notify } from '../../shared/notifications/notifications';
 import { inActiveSession, $activeSession, protectedRequestFailed, sessionEnded, type ActiveSession } from '../../platform/session/model';
+import { personaSelectionApplied, runPersonaSelectionChange } from '../personas/selectionModel';
 import { $enabledTools, $toolSettingsReady } from '../tools/model';
 import { chatApi, streamChatReply, type ChatReplyDelta } from './chatApi';
 import { editMessageText, hasMessageContent, messageDraftTexts, type ActiveSubagent, type Message, type ReplyPhase } from './message';
@@ -71,19 +72,13 @@ export const replyVariantRequested = createEvent<ChatReplyVariantSelection>();
 export const reasoningToggled = createEvent<{ id: number; afterToolCallId: string | undefined; open: boolean }>();
 
 export const $chatVisible = createStore(false).on(chatShown, () => true).reset(chatHidden, sessionEnded);
-const navigateFx = createEffect(async ({ session, action, id, realm, loadList }: Navigation) => {
-  if (action === 'create') {
-    const chats = realm ? await chatApi.list(session) : undefined;
-    return { chat: await chatApi.create(session, realm), chats };
-  }
-  if (action === 'open' && id) {
-    const [chat, chats] = await Promise.all([chatApi.open(session, id), loadList ? chatApi.list(session) : undefined]);
-    return { chat, chats };
-  }
-  const chats = await chatApi.list(session);
-  const chat = chats[0] ? await chatApi.open(session, chats[0].id) : await chatApi.create(session);
-  return { chat, chats };
-});
+const navigateFx = createEffect(({ session, action, id, realm, loadList }: Navigation) =>
+  runPersonaSelectionChange(session, async () => {
+    const chats = action === 'initial' || loadList || (action === 'create' && realm) ? await chatApi.list(session) : undefined;
+    const target = action === 'initial' ? chats?.[0]?.id : id;
+    const { personaSelection, ...chat } = target ? await chatApi.enter(session, target) : await chatApi.create(session, realm);
+    return { chat, chats, personaSelection };
+  }));
 const saveChatFx = createEffect((change: Save) => {
   const { session, id, revision } = change;
   if (change.selection) return chatApi.selectVariant(session, id, { revision, ...change.selection });
@@ -110,6 +105,7 @@ const manageChatFx = createEffect(async ({ session, change }: { session: ActiveS
   return { deleted: change.id };
 });
 const chatOpened = inActiveSession(navigateFx.done, ({ session }) => session);
+sample({ clock: chatOpened, fn: ({ result }) => result.personaSelection, target: personaSelectionApplied });
 const openFailed = inActiveSession(navigateFx.fail, ({ session }) => session);
 const saveSucceeded = inActiveSession(saveChatFx.done, ({ session }) => session);
 const variantSelected = saveSucceeded.filter({ fn: ({ params }) => params.selection !== undefined });
@@ -451,9 +447,11 @@ export const $chatEntry = createStore<ChatEntry | null>(null)
   .reset(activeChatDeleted, chatMissing, sessionEnded);
 sample({
   clock: chatEntryRequested,
-  source: $chatNavigation,
-  filter: ({ session, locked, current }, { id }) => session !== null && !locked && id !== current,
-  fn: ({ session, current }, { id, tab }): Navigation => ({ session: session!, action: 'open', id, tab, keepDraft: !current, loadList: !current }),
+  source: { navigation: $chatNavigation, visible: $chatVisible },
+  filter: ({ navigation: { session, locked, current }, visible }, { id, tab }) =>
+    session !== null && !locked && (id !== current || (!visible && tab === 'chat')),
+  fn: ({ navigation: { session, current } }, { id, tab }): Navigation =>
+    ({ session: session!, action: 'open', id, tab, keepDraft: !current || id === current, loadList: !current }),
   target: navigateFx,
 });
 

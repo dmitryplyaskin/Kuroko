@@ -341,10 +341,15 @@ function withSavedChats(
     if (typeof input === 'string' && input.startsWith('/api/chats/')) {
       const gmReply = input.endsWith('/gm-reply');
       const selectVariant = input.endsWith('/reply-variant');
-      const path = gmReply || selectVariant ? input.slice(0, input.lastIndexOf('/')) : input;
+      const enter = input.endsWith('/open');
+      const path = gmReply || selectVariant || enter ? input.slice(0, input.lastIndexOf('/')) : input;
       const index = chats.findIndex((chat) => `/api/chats/${chat.id}` === path);
       assert.ok(index >= 0);
       const chat = chats[index]!;
+      if (enter) {
+        assert.equal(init?.method, 'POST');
+        return Response.json({ ...chat, personaSelection: { id: null } });
+      }
       if (gmReply) {
         assert.ok(chat.gmMode && publishScene);
         assert.equal(init?.method, 'POST');

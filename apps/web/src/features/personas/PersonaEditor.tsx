@@ -15,6 +15,7 @@ import {
   personaPreviewClosed, personaPreviewRequested, personaSaveRequested,
   personaVariableEditor, type ReadyPersonaEditor,
 } from './editorModel';
+import { PersonaBindingControls } from './PersonaBindingControls';
 import classes from './Personas.module.css';
 
 function issueKey(issue: NonNullable<ReadyPersonaEditor['issue']>): MessageKey {
@@ -109,11 +110,12 @@ export function PersonaEditor({ editor }: { editor: ReadyPersonaEditor }) {
           error={issue?.field === '/description'} onChange={(event) => change({ description: event.currentTarget.value })} />
         <Group><Button type="button" variant="default" disabled={busy || conflict} onClick={showPreview}>{t('variables.previewDescription')}</Button></Group>
       </div>
-      <details ref={variableSection} className={classes.variableSection} open>
-        <summary className={classes.variableSummary}>
+      {saved && <PersonaBindingControls id={id} disabled={busy} />}
+      <details ref={variableSection} className={classes.editorSection} open>
+        <summary className={classes.editorSummary}>
           <h2>{t('personas.variables')} <ChevronDown size={18} aria-hidden="true" /></h2>
         </summary>
-        <div className={classes.variableBody}>
+        <div className={classes.sectionBody}>
           <VariableFields scope="personaValue" model={personaVariableEditor} variables={draft.variables} issue={issue?.field} disabled={busy} />
         </div>
       </details>

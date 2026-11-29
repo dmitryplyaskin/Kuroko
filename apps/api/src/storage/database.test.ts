@@ -33,6 +33,9 @@ test('moves the saved embedding configuration into an active preset and retains 
           revision INTEGER NOT NULL
         ) STRICT;
         INSERT INTO world_search_index (profile, realm_id, user_id, revision) VALUES ('zvec:world_existing', 'old-world', 1, 3);
+        DROP TABLE default_personas;
+        DROP TABLE world_personas;
+        DROP TABLE chat_personas;
         PRAGMA user_version = 28;
       `);
       old.run(`INSERT INTO world_search_settings (user_id, enabled, provider, model, key_id, min_score, dimensions, revision)
@@ -71,6 +74,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
   try {
     const old = openDatabase(path, vaultKey);
     try {
+      old.exec('DROP TABLE default_personas; DROP TABLE world_personas; DROP TABLE chat_personas');
       old.exec('DROP TABLE world_search_presets');
       old.exec('ALTER TABLE chats DROP COLUMN created_at; ALTER TABLE chats DROP COLUMN last_message; ALTER TABLE chats DROP COLUMN copied_from; ALTER TABLE chats DROP COLUMN variable_overrides_json');
       if (version < 25) old.exec('DROP INDEX chats_realm; ALTER TABLE chats DROP COLUMN realm_id');
@@ -141,7 +145,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
 
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 31 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 32 });
       const personas = createPersonaStore(migrated);
       expect(personas.selection(1)).toEqual({ id: null });
       const library = personas.list(1, { ...defaultPersonaQuery, variables: 'with', favorites: true });
@@ -216,6 +220,9 @@ test('imports a previously shared encrypted key into separate provider managers 
       old.exec(`
         DROP TABLE world_search_presets;
         DROP TABLE active_personas;
+        DROP TABLE default_personas;
+        DROP TABLE world_personas;
+        DROP TABLE chat_personas;
         DROP TABLE personas;
         DROP TABLE instruction_presets;
         DROP TABLE temporary_agent_tools;

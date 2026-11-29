@@ -21,6 +21,7 @@ import { createChatPrompt, createChatTemplate } from '../instructions/chatPrompt
 import { createPromptRenderer } from '../instructions/promptTemplate';
 import { createLlmRouter } from '../llm/llmRouter';
 import { createLlmService } from '../llm/llmService';
+import { createPersonaBindingsStore } from '../personas/personaBindingsStore';
 import { createPersonaRouter } from '../personas/personaRouter';
 import { createPersonaStore } from '../personas/personaStore';
 import { createRealmRouter } from '../realms/realmRouter';
@@ -45,10 +46,11 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   const llm = createLlmService(presets, keys, connections);
   const realms = createRealmStore(db);
   const personas = createPersonaStore(db);
+  const personaBindings = createPersonaBindingsStore(db);
   const instructions = createInstructionStore(db);
   const renderPrompt = createPromptRenderer(realms.find, personas.find, personas.active);
   const chatTemplate = createChatTemplate(instructions, renderPrompt);
-  const chats = createChatStore(db, realms.find, renderPrompt, chatTemplate);
+  const chats = createChatStore(db, realms.find, renderPrompt, chatTemplate, personas, personaBindings);
   const preparePrompt = createChatPrompt(chatTemplate);
   const worldExists = (userId: number, id: string) => realms.find(userId, id) !== null;
   const tools = createToolsStore(db);
@@ -64,7 +66,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   router.use('/chats', requireUser, json({ limit: '8mb' }), createChatRouter(chats,
     createGmReply(chats, llm, tools.list, delegateTask, describeTools, preparePrompt, worldLookup)));
   router.use('/realms', requireUser, json({ limit: realmRequestByteLimit }), createRealmRouter(realms, personas.find, semantic));
-  router.use('/personas', requireUser, json({ limit: personaRequestByteLimit }), createPersonaRouter(personas, renderPrompt));
+  router.use('/personas', requireUser, json({ limit: personaRequestByteLimit }), createPersonaRouter(personas, personaBindings, renderPrompt));
   router.use(json({ limit: '128kb' }));
   router.get('/health', (_request, response) => {
     response.json({ status: 'ok' });

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { realmFilterKey, realmTagKeys } from '../realms/realmFilterKeys';
 import { defaultChatTitle, lastMessagePreview } from '../chat/chatSummary';
 
-const latestVersion = 31;
+const latestVersion = 32;
 
 function migrateChatSummaries(db: Database) {
   db.exec(`
@@ -458,6 +458,27 @@ export function migrateDatabase(db: Database, vaultKey: Buffer) {
     `);
 
     if (version < 31) db.exec("ALTER TABLE chats ADD COLUMN variable_overrides_json TEXT NOT NULL DEFAULT '[]'");
+
+    if (version < 32) {
+      db.exec(`
+        CREATE TABLE default_personas (
+          user_id INTEGER PRIMARY KEY,
+          persona_id TEXT NOT NULL,
+          FOREIGN KEY (user_id, persona_id) REFERENCES personas(user_id, id) ON DELETE CASCADE
+        ) STRICT;
+      `);
+      for (const [table, target] of [['world_personas', 'realms'], ['chat_personas', 'chats']]) {
+        db.exec(`
+          CREATE TABLE ${table} (
+            target_id TEXT PRIMARY KEY REFERENCES ${target}(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL,
+            persona_id TEXT NOT NULL,
+            FOREIGN KEY (user_id, persona_id) REFERENCES personas(user_id, id) ON DELETE CASCADE
+          ) STRICT;
+          CREATE INDEX ${table}_persona ON ${table} (user_id, persona_id);
+        `);
+      }
+    }
 
     if (version < latestVersion) db.exec(`PRAGMA user_version = ${latestVersion}`);
   }).immediate();

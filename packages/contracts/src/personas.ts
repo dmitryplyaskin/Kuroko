@@ -15,6 +15,18 @@ export type PersonaSummary = Pick<SavedPersona, 'id' | 'name' | 'revision'> &
   PersonaFavorite & { excerpt: string; hasAvatar: boolean; variableCount: number };
 export type PersonaIdentity = Pick<PersonaSummary, 'id' | 'name' | 'revision' | 'hasAvatar'>;
 export type PersonaSelectionResult = PersonaIdentity | { id: null };
+export type PersonaBindingContext = { realmId?: string; chatId?: string };
+export type PersonaBindings = { default: string | null; world: string | null; chat: string | null };
+export type PersonaBindingChange = { scope: keyof PersonaBindings; id: string; pinned: boolean };
+export type PersonaBindingUpdate = Omit<PersonaBindingChange, 'id'> & { targetId?: string };
+export type PersonaBindingTarget = { id: string; title: string };
+export type PersonaWorldBindingTarget = PersonaBindingTarget & { hasAvatar?: true };
+export type PersonaChatBindingTarget = PersonaBindingTarget & { createdAt: number; realm?: PersonaWorldBindingTarget };
+export type PersonaBindingDetails = {
+  current: PersonaBindings;
+  worlds: PersonaWorldBindingTarget[];
+  chats: PersonaChatBindingTarget[];
+};
 
 export const personaSorts = ['updated', 'created', 'name-asc', 'name-desc'] as const;
 export const personaVariableFilters = ['any', 'with', 'without'] as const;

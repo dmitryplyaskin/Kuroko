@@ -34,6 +34,11 @@ export function createChatRouter(store: ReturnType<typeof createChatStore>, gmRe
     if (chat) response.json(chat);
     else response.status(404).json(errorBody('chat_not_found'));
   });
+  router.post('/:id/open', (request, response) => {
+    const chat = store.enter(response.locals.user.id, request.params.id);
+    if (chat) response.json(chat);
+    else response.status(404).json(errorBody('chat_not_found'));
+  });
   router.get('/:id/variables', (request, response) => {
     const variables = store.variables(response.locals.user.id, request.params.id);
     if (variables) response.json(variables);

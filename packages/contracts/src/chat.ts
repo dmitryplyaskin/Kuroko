@@ -1,4 +1,5 @@
 import type { JsonObject, JsonValue } from './llm';
+import type { PersonaSelectionResult } from './personas';
 import type { RealmSummary } from './realms';
 import type { Variable } from './variables';
 
@@ -99,3 +100,4 @@ export type SavedChat = ChatSummary & Omit<ChatSnapshot, 'gmMode' | 'activity' |
   replyVariants?: Record<number, ChatReplyVariants>;
   variableOverrides?: ChatVariableOverride[];
 };
+export type ChatNavigationResult = SavedChat & { personaSelection: PersonaSelectionResult };

@@ -3,12 +3,12 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import type { Server, ServerResponse } from 'node:http';
 import type { AgentDraft, SavedAgent } from '@kuroko/contracts/agents';
-import type { ChatActivityTurn, ChatListItem, ChatMessage, ChatSnapshot, ChatToolCall, ChatVariable, SavedChat } from '@kuroko/contracts/chat';
+import type { ChatActivityTurn, ChatListItem, ChatMessage, ChatNavigationResult, ChatSnapshot, ChatToolCall, ChatVariable, SavedChat } from '@kuroko/contracts/chat';
 import { defaultChatSettings } from '@kuroko/contracts/chatSettings';
 import { defaultConnectionSettings, type ConnectionState, type ProviderKey } from '@kuroko/contracts/connectionSettings';
 import { instructionTextLimit, type InstructionSettings } from '@kuroko/contracts/instructions';
 import type { LlmRequest } from '@kuroko/contracts/llm';
-import { personaPageSize, type CreatePersona, type PersonaList, type SavedPersona } from '@kuroko/contracts/personas';
+import { personaPageSize, type CreatePersona, type PersonaBindingChange, type PersonaList, type SavedPersona } from '@kuroko/contracts/personas';
 import type { Realm, RealmList, SavedRealm } from '@kuroko/contracts/realms';
 import type { WorldSearchSettingsState } from '@kuroko/contracts/worldSearchSettings';
 import type { DelegateTaskResult, ToolsResponse } from '@kuroko/contracts/tools';
@@ -227,6 +227,95 @@ test('persists an account’s selected persona and renders it only where prompts
   expect(await (await select(persona.id)).json()).toEqual(identity);
   expect(await (await select(null)).json()).toEqual({ id: null });
   expect(await (await preview('{{ "empty" if persona is none else persona.name }}')).json()).toEqual({ text: 'empty' });
+});
+
+test('applies persona pins at the matching chat entry and allows manual changes', async () => {
+  await register('pins-owner');
+  await register('pins-other');
+  const cookie = sessionCookie(await login('pins-owner')).token;
+  const other = sessionCookie(await login('pins-other')).token;
+  const defaultId = 'a'.repeat(32);
+  const worldPersonaId = 'b'.repeat(32);
+  const chatPersonaId = 'c'.repeat(32);
+  for (const [id, name] of [[defaultId, 'Лина'], [worldPersonaId, 'Рей'], [chatPersonaId, 'Мира']]) {
+    const response = await request('/personas', { method: 'POST', cookie, body: { id, name, description: '', variables: [] } });
+    expect(response.status).toBe(201);
+  }
+  const createWorld = async (id: string, avatar?: string) => {
+    const response = await request('/realms', { method: 'POST', cookie, body: {
+      specVersion: '0.1.0', id, title: id, base: 'Город.', avatar,
+      starts: [{ id: 'start', title: 'Старт', greeting: 'Привет, {{ user }}!', scenario: 'Утро.' }],
+    } });
+    expect(response.status).toBe(201);
+    return (await response.json() as SavedRealm).id;
+  };
+  const avatar = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mMAAQAABQABoIJXOAAAAABJRU5ErkJggg==';
+  const realmId = await createWorld('pinned-world', avatar);
+  const pinnedWorld = { id: realmId, title: 'pinned-world', hasAvatar: true };
+  const otherRealmId = await createWorld('other-world');
+  const createChat = (world?: string, id?: string) => request('/chats', { method: 'POST', cookie, body: world ? { realmId: world, id } : undefined });
+  const plain = await (await createChat()).json() as ChatNavigationResult;
+  const context = `/personas/bindings?realmId=${realmId}&chatId=${plain.id}`;
+  const pin = (scope: PersonaBindingChange['scope'], id: string, pinned = true, owner = cookie) =>
+    request(context, { method: 'PUT', cookie: owner, body: { scope, id, pinned } satisfies PersonaBindingChange });
+  const select = (id: string | null) => request('/personas/active', { method: 'PUT', cookie, body: { id } });
+  const selection = async () => (await request('/personas/active', { cookie })).json();
+  const enter = (id: string, owner = cookie) => request(`/chats/${id}/open`, { method: 'POST', cookie: owner });
+  const bindingsPath = (id: string) => `/personas/${id}/bindings`;
+  const changeBinding = (id: string, scope: 'chat' | 'world', targetId: string, pinned: boolean) =>
+    request(bindingsPath(id), { method: 'PUT', cookie, body: { scope, targetId, pinned } });
+
+  expect(plain.personaSelection).toEqual({ id: null });
+  expect(await (await pin('default', worldPersonaId)).json()).toEqual({ default: worldPersonaId, world: null, chat: null });
+  expect(await (await pin('default', defaultId)).json()).toEqual({ default: defaultId, world: null, chat: null });
+  expect(await (await pin('default', worldPersonaId, false)).json()).toMatchObject({ default: defaultId });
+  expect((await pin('world', worldPersonaId)).status).toBe(200);
+  expect(await (await pin('chat', chatPersonaId)).json()).toEqual({ default: defaultId, world: worldPersonaId, chat: chatPersonaId });
+  expect(await selection()).toEqual({ id: null });
+  expect(await (await request(context, { cookie: other })).json()).toEqual({ default: null, world: null, chat: null });
+  expect((await pin('chat', chatPersonaId, true, other)).status).toBe(404);
+  expect((await enter(plain.id, other)).status).toBe(404);
+  expect((await request(bindingsPath(worldPersonaId), { cookie: other })).status).toBe(404);
+  expect(await (await changeBinding(worldPersonaId, 'world', otherRealmId, true)).json()).toMatchObject({
+    worlds: [{ id: otherRealmId }, { id: realmId }],
+  });
+  expect(await (await changeBinding(worldPersonaId, 'world', otherRealmId, false)).json()).toEqual({
+    current: { default: defaultId, world: null, chat: null }, worlds: [pinnedWorld], chats: [],
+  });
+  expect((await request(`/chats/${plain.id}/title`, { method: 'PUT', cookie, body: { title: 'Начало пути' } })).status).toBe(200);
+  expect(await (await request(bindingsPath(chatPersonaId), { cookie })).json()).toEqual({
+    current: { default: defaultId, world: null, chat: null }, worlds: [],
+    chats: [{ id: plain.id, title: 'Начало пути', createdAt: plain.createdAt }],
+  });
+
+  const withDefault = await (await createChat(otherRealmId)).json() as ChatNavigationResult;
+  expect(withDefault).toMatchObject({ personaSelection: { id: defaultId }, messages: [{ text: 'Привет, Лина!' }] });
+  const replayId = 'e'.repeat(32);
+  const withWorld = await (await createChat(realmId, replayId)).json() as ChatNavigationResult;
+  expect(withWorld).toMatchObject({ personaSelection: { id: worldPersonaId }, messages: [{ text: 'Привет, Рей!' }] });
+  expect(await selection()).toMatchObject({ id: worldPersonaId });
+  expect(await (await createChat()).json()).toMatchObject({ personaSelection: { id: defaultId } });
+
+  expect((await select(null)).status).toBe(200);
+  expect(await (await createChat(realmId, replayId)).json()).toMatchObject({ id: withWorld.id, personaSelection: { id: null } });
+  expect((await request(`/chats/${plain.id}`, { cookie })).status).toBe(200);
+  expect(await selection()).toEqual({ id: null });
+  expect(await (await enter(plain.id)).json()).toMatchObject({ personaSelection: { id: chatPersonaId } });
+  expect((await select(defaultId)).status).toBe(200);
+  expect(await (await enter(withWorld.id)).json()).toMatchObject({ personaSelection: { id: defaultId } });
+  expect(await (await changeBinding(worldPersonaId, 'chat', withWorld.id, true)).json()).toMatchObject({
+    chats: [{ id: withWorld.id, realm: pinnedWorld }],
+  });
+  expect(await (await enter(plain.id)).json()).toMatchObject({ personaSelection: { id: chatPersonaId } });
+  expect(await (await changeBinding(chatPersonaId, 'chat', plain.id, false)).json()).toMatchObject({ chats: [] });
+  expect(await selection()).toMatchObject({ id: chatPersonaId });
+  expect((await select(defaultId)).status).toBe(200);
+  expect(await (await enter(plain.id)).json()).toMatchObject({ personaSelection: { id: defaultId } });
+  expect((await request(`/chats/${plain.id}`, { method: 'DELETE', cookie })).status).toBe(204);
+  expect(await (await changeBinding(chatPersonaId, 'chat', plain.id, false)).json()).toMatchObject({ chats: [] });
+  expect((await request(`/personas/${worldPersonaId}`, { method: 'DELETE', cookie, body: { revision: 0 } })).status).toBe(204);
+  expect(await (await request(context, { cookie })).json()).toEqual({ default: defaultId, world: null, chat: null });
+  expect(await (await createChat(realmId)).json()).toMatchObject({ personaSelection: { id: defaultId } });
 });
 
 test('applies a start’s role to its player persona in realm context and chat instructions', async () => {
@@ -641,7 +730,8 @@ test('stores chats by account and rejects stale writes without losing the saved 
   const create = await request('/chats', { method: 'POST', cookie });
   expect(create.status).toBe(201);
   const first = await create.json() as SavedChat;
-  const second = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const { personaSelection, ...second } = await (await request('/chats', { method: 'POST', cookie })).json() as ChatNavigationResult;
+  expect(personaSelection).toEqual({ id: null });
   const snapshot: ChatSnapshot = { revision: 0, messages: [
     { id: 1, role: 'user', text: 'Первая строка\nвторая строка', time: 1 },
     { id: 2, role: 'assistant', text: 'Ответ', reasoning: 'Сопоставляю варианты.', time: 2 },

@@ -1,6 +1,6 @@
 import {
   chatReplyPrompt, type ChatActivityEntry, type ChatCopyRequest, type ChatCreateRequest, type ChatListItem, type ChatMessage, type ChatRealm, type ChatReplyVariantSelection,
-  type ChatSnapshot, type ChatSummary, type ChatToolCall, type ChatVariableChange, type ChatVariableOverride, type SavedChat,
+  type ChatNavigationResult, type ChatSnapshot, type ChatSummary, type ChatToolCall, type ChatVariableChange, type ChatVariableOverride, type SavedChat,
 } from '@kuroko/contracts/chat';
 import { hasTemplateSyntax } from '@kuroko/contracts/instructions';
 import type { LlmAssistantMessage } from '@kuroko/contracts/llm';
@@ -10,6 +10,8 @@ import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import type { createChatTemplate } from '../instructions/chatPrompt';
 import { PromptTemplateError, type createPromptRenderer } from '../instructions/promptTemplate';
+import type { createPersonaBindingsStore } from '../personas/personaBindingsStore';
+import type { createPersonaStore } from '../personas/personaStore';
 import { defaultChatTitle, lastMessagePreview } from './chatSummary';
 
 type SummaryRow = Omit<ChatSummary, 'realmId'> & { realmId: string | null };
@@ -26,6 +28,8 @@ type ReplyVersion = { message: ChatMessage; activity?: ChatActivityEntry[]; priv
 export function createChatStore(
   db: Database, findRealm: (userId: number, id: string) => SavedRealm | null, renderPrompt: ReturnType<typeof createPromptRenderer>,
   chatTemplate: ReturnType<typeof createChatTemplate>,
+  personas: Pick<ReturnType<typeof createPersonaStore>, 'find' | 'select' | 'selection'>,
+  bindings: Pick<ReturnType<typeof createPersonaBindingsStore>, 'forNewChat' | 'forSavedChat'>,
 ) {
   const list = db.query<ListRow, [number]>(`
     SELECT chats.id, coalesce(chats.custom_title, chats.title) AS title, chats.created_at AS createdAt,
@@ -144,19 +148,39 @@ export function createChatStore(
     upsertVariants.run(id, replyId, variants.index, JSON.stringify(archived));
   }
 
+  function withSelection(userId: number, chat: SavedChat): ChatNavigationResult {
+    return { ...chat, personaSelection: personas.selection(userId) };
+  }
+
+  function open(userId: number, id: string) {
+    const row = find.get(userId, id);
+    if (row) return withActivity(withVariants(readChat(row)));
+  }
+
+  const enter = db.transaction((userId: number, id: string) => {
+    const chat = open(userId, id);
+    if (!chat) return;
+    const persona = bindings.forSavedChat(userId, id);
+    if (persona) personas.select(userId, persona);
+    return withSelection(userId, chat);
+  });
+
   const create = db.transaction((userId: number, request?: ChatCreateRequest) => {
     const id = request?.id ?? randomUUID();
     if (request?.id) {
       const existing = find.get(userId, id);
-      if (existing) return existing.realmId === request.realmId ? withActivity(withVariants(readChat(existing))) : 'conflict';
+      if (existing) return existing.realmId === request.realmId
+        ? withSelection(userId, withActivity(withVariants(readChat(existing)))) : 'conflict';
     }
     const savedRealm = request && findRealm(userId, request.realmId);
     if (request && !savedRealm) return 'missing';
     const realmId = savedRealm?.id;
+    const personaId = bindings.forNewChat(userId, realmId);
+    const persona = personaId ? personas.find(userId, personaId) : undefined;
     const updatedAt = Date.now();
     const title = defaultChatTitle(savedRealm?.realm.title, updatedAt);
     const starts = orderedRealmRecords(savedRealm?.realm.starts ?? []).map(({ record }): ChatMessage => {
-      const render = renderPrompt(userId, { chat: { title, gm_mode: false } }, realmId, record.id);
+      const render = renderPrompt(userId, { chat: { title, gm_mode: false } }, realmId, record.id, undefined, { persona });
       const source = [record.greeting, record.scenario].find((text) => text?.trim()) ?? record.title;
       let text = source;
       try {
@@ -172,8 +196,9 @@ export function createChatStore(
     const messages = opening ? [opening] : [];
     if (!insert.run(id, userId, title, updatedAt, updatedAt, JSON.stringify(messages), realmId ?? null, lastMessagePreview(opening)).changes) return 'conflict';
     if (alternatives.length) upsertVariants.run(id, 1, 0, JSON.stringify(alternatives.map((message) => ({ message }))));
-    return withVariants({ id, title, createdAt: updatedAt, updatedAt, revision: 0, messages, gmMode: false,
-      ...(savedRealm && realmMetadata(savedRealm.id, savedRealm.realm.title, Boolean(savedRealm.realm.avatar))) });
+    if (personaId) personas.select(userId, personaId);
+    return withSelection(userId, withVariants({ id, title, createdAt: updatedAt, updatedAt, revision: 0, messages, gmMode: false,
+      ...(savedRealm && realmMetadata(savedRealm.id, savedRealm.realm.title, Boolean(savedRealm.realm.avatar))) }));
   });
 
   const save = db.transaction((userId: number, id: string, { revision, messages, gmMode, activity, replaceId }: ChatSnapshot) => {
@@ -343,10 +368,8 @@ export function createChatStore(
       const row = find.get(userId, id);
       return row && readChat(row);
     },
-    open: db.transaction((userId: number, id: string) => {
-      const row = find.get(userId, id);
-      if (row) return withActivity(withVariants(readChat(row)));
-    }),
+    open: db.transaction(open),
+    enter: enter.immediate,
     rename(userId: number, id: string, title: string) {
       const row = rename.get(title, userId, id);
       return row && readSummary(row);
