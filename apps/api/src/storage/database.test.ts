@@ -7,6 +7,53 @@ import { join } from 'node:path';
 import { openDatabase } from './database';
 import { createProviderKeyStore } from '../connection/providerKeyStore';
 import { createPersonaStore } from '../personas/personaStore';
+import { createWorldSearchSettingsStore } from '../realms/semantic/settingsStore';
+
+test('moves the saved embedding configuration into an active preset and retains the world index', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'kuroko-embedding-presets-'));
+  const path = join(directory, 'test.sqlite');
+  const vaultKey = randomBytes(32);
+  try {
+    const old = openDatabase(path, vaultKey);
+    let keyId: string;
+    try {
+      old.run("INSERT INTO users (username, username_key, password_hash) VALUES ('world-owner', 'world-owner', 'hash')");
+      keyId = createProviderKeyStore(old, vaultKey).create(1, 'openrouter', 'Embeddings', 'fixture-secret')!.id;
+      old.exec(`
+        DROP TABLE world_search_presets;
+        CREATE TABLE world_search_settings (
+          user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+          enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+          provider TEXT NOT NULL CHECK (provider IN ('ollama', 'openrouter')),
+          model TEXT NOT NULL,
+          key_id TEXT REFERENCES provider_keys(id) ON DELETE SET NULL,
+          min_score REAL,
+          dimensions INTEGER,
+          revision INTEGER NOT NULL
+        ) STRICT;
+        INSERT INTO world_search_index (profile, realm_id, user_id, revision) VALUES ('zvec:world_existing', 'old-world', 1, 3);
+        PRAGMA user_version = 28;
+      `);
+      old.run(`INSERT INTO world_search_settings (user_id, enabled, provider, model, key_id, min_score, dimensions, revision)
+        VALUES (1, 1, 'openrouter', 'openai/text-embedding-3-small', ?, 0.45, 1536, 7)`, [keyId]);
+    } finally {
+      old.close();
+    }
+    const migrated = openDatabase(path, vaultKey);
+    try {
+      const store = createWorldSearchSettingsStore(migrated, createProviderKeyStore(migrated, vaultKey));
+      const preset = store.get(1);
+      expect(preset).toEqual({ id: expect.any(String), name: 'openai/text-embedding-3-small', enabled: true, provider: 'openrouter',
+        model: 'openai/text-embedding-3-small', keyId, minScore: 0.45, dimensions: 1536, revision: 7 });
+      expect(store.read(1)).toEqual({ activePresetId: preset!.id, presets: [preset!] });
+      expect(migrated.query('SELECT profile, revision FROM world_search_index').all()).toEqual([{ profile: 'zvec:world_existing', revision: 3 }]);
+    } finally {
+      migrated.close();
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25])('upgrades a version %i SQLite database without losing user data', (version) => {
   const directory = mkdtempSync(join(tmpdir(), 'kuroko-sqlite-test-'));
@@ -23,6 +70,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
   try {
     const old = openDatabase(path, vaultKey);
     try {
+      old.exec('DROP TABLE world_search_presets');
       old.exec('ALTER TABLE chats DROP COLUMN created_at; ALTER TABLE chats DROP COLUMN last_message; ALTER TABLE chats DROP COLUMN copied_from');
       if (version < 25) old.exec('DROP INDEX chats_realm; ALTER TABLE chats DROP COLUMN realm_id');
       if (version < 24) old.exec('DROP TABLE active_personas');
@@ -92,7 +140,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
 
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 28 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 30 });
       const personas = createPersonaStore(migrated);
       expect(personas.selection(1)).toEqual({ id: null });
       const library = personas.list(1, { ...defaultPersonaQuery, variables: 'with', favorites: true });
@@ -165,6 +213,7 @@ test('imports a previously shared encrypted key into separate provider managers 
       if (!shared) throw new Error('Missing legacy key');
       store.create(1, 'openai', 'Unlinked key', 'test-unlinked-value');
       old.exec(`
+        DROP TABLE world_search_presets;
         DROP TABLE active_personas;
         DROP TABLE personas;
         DROP TABLE instruction_presets;

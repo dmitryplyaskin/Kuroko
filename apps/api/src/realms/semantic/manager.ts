@@ -1,24 +1,39 @@
 import { isApiKey } from '@kuroko/contracts/connectionSettings';
 import type { SavedRealm } from '@kuroko/contracts/realms';
-import type { WorldSearchSettings, SavedWorldSearchSettings } from '@kuroko/contracts/worldSearchSettings';
+import type { WorldIndexAction, WorldIndexModel, WorldIndexStatus, WorldSearchPreset, WorldSearchSettings } from '@kuroko/contracts/worldSearchSettings';
 import type { Database } from 'bun:sqlite';
 import type { ProviderKeyStore } from '../../connection/providerKeyStore';
 import type { createRealmStore } from '../realmStore';
-import { embeddingConnection, worldSearchConfig, type WorldEmbeddingConnection, type WorldSearchServices } from './config';
+import { worldRecords } from '../worldRecords';
+import { embeddingConnection, worldSearchConfig, type WorldEmbeddingConnection, type WorldSearchConfig, type WorldSearchServices } from './config';
 import { createWorldEmbeddings } from './embeddings';
+import { createWorldIndexProfiles, type IndexedModel } from './indexProfiles';
 import { WorldSearchHttpError } from './serviceHttp';
 import type { createWorldSearchSettingsStore } from './settingsStore';
 import { createWorldVectorIndex } from './vectorIndex';
-import { createSemanticWorldSearch } from './worldSearch';
+import { createSemanticWorldSearch, worldPassageCount, worldScope } from './worldSearch';
 
-const pollDelay = 2000;
+type Candidate = { settings: IndexedModel; config: WorldSearchConfig };
+type Job = NonNullable<WorldIndexStatus['job']> & { controller: AbortController };
+
+function modelOf({ config: { profile, provider, model } }: Candidate): WorldIndexModel {
+  return { profile, provider, model };
+}
+
+function hasRecords(saved: SavedRealm) {
+  for (const { entry } of worldRecords(saved.realm)) if (entry.content.length) return true;
+  return false;
+}
 
 export function createWorldSearchManager(db: Database, findRealm: ReturnType<typeof createRealmStore>['find'],
   settingsStore: ReturnType<typeof createWorldSearchSettingsStore>, keys: ProviderKeyStore, services: WorldSearchServices,
 ) {
-  type Worker = { revision: number; profile: string; retryAt: number; controller: AbortController; search: ReturnType<typeof createSemanticWorldSearch> };
-  const workers = new Map<number, Worker>();
   const vectors = createWorldVectorIndex(services.indexDirectory);
+  const profiles = createWorldIndexProfiles(db);
+  const jobs = new Map<string, Job>();
+  const shutdown = new AbortController();
+  let queue = Promise.resolve();
+  let closing: Promise<void> | undefined;
   const index = db.query<{ ready: number; total: number }, [string, number]>(`
     SELECT count(i.revision) AS ready, count(r.id) AS total
     FROM realms r LEFT JOIN world_search_index i ON i.profile = ? AND i.realm_id = r.id AND i.revision = r.revision AND i.user_id = r.user_id
@@ -31,82 +46,156 @@ export function createWorldSearchManager(db: Database, findRealm: ReturnType<typ
     if (isApiKey(key)) return embeddingConnection(settings, services, key);
   }
 
-  function invalidate(userId: number) {
-    workers.get(userId)?.controller.abort();
-    workers.delete(userId);
-  }
-
-  function activeConfiguration(userId: number, settings: SavedWorldSearchSettings) {
-    const current = settingsStore.get(userId);
-    return current.enabled && current.revision === settings.revision && current.keyId === settings.keyId;
-  }
-
-  function workerFor(userId: number, settings: SavedWorldSearchSettings) {
-    const current = workers.get(userId);
-    if (!settings.enabled || settings.dimensions === null || (settings.provider === 'openrouter' && !settings.keyId)) {
-      invalidate(userId);
-      return;
-    }
-    if (current && current.revision === settings.revision) return current;
-    invalidate(userId);
+  function candidate(userId: number, settings: WorldSearchPreset | IndexedModel | null): Candidate | undefined {
+    if (!settings || settings.dimensions === null) return;
     const client = connection(userId, settings);
     if (!client) return;
     const config = worldSearchConfig(client, settings.dimensions, settings.minScore);
-    const worker: Worker = { revision: settings.revision, profile: config.profile, retryAt: 0, controller: new AbortController(),
-      search: createSemanticWorldSearch(db, findRealm, config, vectors, userId, () => activeConfiguration(userId, settings)) };
-    workers.set(userId, worker);
-    return worker;
+    if ('profile' in settings && settings.profile !== config.profile) return;
+    return { config, settings: { enabled: true, provider: settings.provider, model: settings.model, keyId: settings.keyId,
+      minScore: settings.minScore, profile: config.profile, dimensions: settings.dimensions } };
   }
 
-  function start(signal: AbortSignal) {
-    signal.addEventListener('abort', () => {
-      for (const userId of workers.keys()) invalidate(userId);
-      void vectors.close().catch((error) => console.warn('world_search_index_close_failed', error));
-    }, { once: true });
-    async function tick() {
-      if (signal.aborted) return;
-      const enabled = settingsStore.enabled();
-      const active = new Set(enabled.map(({ userId }) => userId));
-      for (const userId of workers.keys()) if (!active.has(userId)) invalidate(userId);
-      let didWork = false;
-      for (const { userId } of enabled) {
-        const settings = settingsStore.get(userId);
-        const worker = workerFor(userId, settings);
-        if (signal.aborted) break;
-        if (!worker || worker.retryAt > Date.now()) continue;
-        const taskSignal = AbortSignal.any([signal, worker.controller.signal]);
-        try {
-          if (await worker.search.reconcileNext(taskSignal)) didWork = true;
-        } catch (error) {
-          if (taskSignal.aborted || !activeConfiguration(userId, settings)) continue;
-          worker.retryAt = Date.now() + 5000;
-          const failure = error instanceof WorldSearchHttpError ? error.message : error;
-          console.warn('world_search_index_retry', failure);
-        }
-      }
-      if (!signal.aborted) setTimeout(() => void tick(), didWork ? 0 : pollDelay).unref();
+  function candidates(userId: number, active: WorldSearchPreset) {
+    const known = new Map<string, Candidate>();
+    for (const settings of [active, ...profiles.list(userId), ...settingsStore.read(userId).presets]) {
+      const value = candidate(userId, settings);
+      if (value && !known.has(value.config.profile)) known.set(value.config.profile, value);
     }
-    void tick();
+    return known;
+  }
+
+  function configuration(userId: number, id: string) {
+    const active = settingsStore.get(userId);
+    if (!active?.enabled) return;
+    const target = candidate(userId, active);
+    const selection = profiles.selected(userId, id);
+    return selection && target?.config.profile !== selection ? candidates(userId, active).get(selection) : target;
+  }
+
+  function describe(userId: number, saved: SavedRealm) {
+    const active = settingsStore.get(userId);
+    if (!active?.enabled || !hasRecords(saved)) return;
+    const known = candidates(userId, active);
+    const target = candidate(userId, active);
+    const selectedId = profiles.selected(userId, saved.id);
+    const selected = selectedId ? known.get(selectedId) : undefined;
+    const chosen = selectedId ? selected : target;
+    const revisions = new Map(profiles.revisions(userId, saved.id).map(({ profile, revision }) => [profile, revision]));
+    const available = [...known.values()].filter(({ config }) =>
+      revisions.get(config.profile) === saved.revision && vectors.exists(config.collection));
+    const stored = selectedId ? profiles.list(userId).find(({ profile }) => profile === selectedId) : undefined;
+    const model = chosen ? modelOf(chosen) : { profile: stored?.profile ?? '', provider: stored?.provider ?? active.provider, model: stored?.model ?? active.model };
+    const ready = available.some(({ config }) => config.profile === model.profile);
+    const previous = chosen && revisions.get(model.profile) != null && vectors.exists(chosen.config.collection);
+    const state = ready ? 'ready' : previous ? 'stale' : available.length ? 'different' : 'missing';
+    const running = jobs.get(saved.id);
+    const status: WorldIndexStatus = { state, revision: saved.revision, model, target: target ? modelOf(target) : null, available: available.map(modelOf) };
+    if (running) {
+      const { status: jobStatus, model, done, total } = running;
+      status.job = { status: jobStatus, model, done, total };
+    }
+    return { status, chosen, target, available };
+  }
+
+  function enqueue(run: () => Promise<void>) {
+    queue = queue.then(run).catch((error) => console.warn('world_search_index_job_failed', error));
+  }
+
+  function cancel(id: string) {
+    jobs.get(id)?.controller.abort();
+    jobs.delete(id);
+  }
+
+  function close() {
+    if (!closing) {
+      shutdown.abort();
+      for (const id of jobs.keys()) cancel(id);
+      closing = queue.then(() => vectors.close());
+    }
+    return closing;
+  }
+
+  function apply(userId: number, saved: SavedRealm, action: WorldIndexAction) {
+    if (action.action === 'cancel') {
+      cancel(saved.id);
+      return true;
+    }
+    if (shutdown.signal.aborted || saved.revision !== action.revision) return false;
+    const info = describe(userId, saved);
+    if (!info || (info.status.job && info.status.job.status !== 'failed')) return false;
+    const existing = info.available.find(({ config }) => config.profile === action.profile);
+    if (existing) {
+      profiles.apply(userId, saved.id, existing.settings);
+      cancel(saved.id);
+      return true;
+    }
+    if (action.action === 'use') return false;
+    const match = [info.target, info.chosen].find((item) => item?.config.profile === action.profile);
+    if (!match) return false;
+    const job: Job = { status: 'queued', model: modelOf(match), done: 0, total: worldPassageCount(saved.realm), controller: new AbortController() };
+    jobs.set(saved.id, job);
+    enqueue(async () => {
+      const signal = AbortSignal.any([shutdown.signal, job.controller.signal]);
+      if (signal.aborted) return;
+      job.status = 'indexing';
+      const isActive = () => Boolean(settingsStore.get(userId)?.enabled &&
+        (match.settings.provider === 'ollama' || (match.settings.keyId && keys.has(userId, 'openrouter', match.settings.keyId))));
+      const search = createSemanticWorldSearch(db, findRealm, match.config, vectors, userId, isActive);
+      try {
+        if (!isActive() || !await search.indexWorld(saved.id, saved.revision, signal, (done) => { job.done = done; })) {
+          job.status = 'failed';
+          return;
+        }
+        if (signal.aborted || jobs.get(saved.id) !== job) return;
+        if (findRealm(userId, saved.id)?.revision !== saved.revision || !isActive()) {
+          job.status = 'failed';
+          return;
+        }
+        if (profiles.selected(userId, saved.id)) profiles.apply(userId, saved.id, match.settings);
+        else profiles.remember(userId, match.settings);
+        jobs.delete(saved.id);
+      } catch (error) {
+        if (signal.aborted) return;
+        job.status = 'failed';
+        console.warn('world_search_index_failed', error instanceof WorldSearchHttpError ? error.message : error);
+      }
+    });
+    return true;
   }
 
   return {
-    connection, invalidate, start,
-    progress(userId: number, settings: SavedWorldSearchSettings) {
-      return index.get(workerFor(userId, settings)?.profile ?? '', userId)!;
+    connection, apply, close,
+    status: (userId: number, saved: SavedRealm) => describe(userId, saved)?.status ?? null,
+    start(signal: AbortSignal) {
+      const stop = () => { void close().catch((error) => console.warn('world_search_index_close_failed', error)); };
+      if (signal.aborted) stop();
+      else signal.addEventListener('abort', stop, { once: true });
+    },
+    removeWorld(userId: number, id: string) {
+      cancel(id);
+      enqueue(async () => {
+        for (const { profile } of profiles.revisions(userId, id)) {
+          const name = /^zvec:(world_[a-f0-9]{20})$/.exec(profile)?.[1];
+          if (name) await vectors.removeWorld(name, worldScope(userId, id), shutdown.signal);
+          profiles.remove(userId, id, profile);
+        }
+      });
+    },
+    progress(userId: number, settings: WorldSearchPreset | null) {
+      const current = settings?.enabled ? candidate(userId, settings) : undefined;
+      const profile = current && vectors.exists(current.config.collection) ? current.config.profile : '';
+      return index.get(profile, userId)!;
     },
     async search(userId: number, saved: SavedRealm, query: readonly string[], signal: AbortSignal) {
-      const settings = settingsStore.get(userId);
-      if (!settings.enabled) return;
-      const worker = workerFor(userId, settings);
-      if (!worker || !query.length) return {};
-      try {
-        const hits = await worker.search.search(saved, query, AbortSignal.any([signal, worker.controller.signal]));
-        return workers.get(userId) === worker && activeConfiguration(userId, settings) ? { hits } : {};
-      } catch (error) {
-        signal.throwIfAborted();
-        if (!worker.controller.signal.aborted) throw error;
-        return {};
-      }
+      if (!settingsStore.get(userId)?.enabled) return;
+      const active = configuration(userId, saved.id);
+      if (!active || !query.length) return {};
+      const search = createSemanticWorldSearch(db, findRealm, active.config, vectors, userId);
+      const hits = await search.search(saved, query, AbortSignal.any([signal, shutdown.signal]));
+      const current = configuration(userId, saved.id);
+      return current?.config.profile === active.config.profile && current.settings.keyId === active.settings.keyId &&
+        current.settings.minScore === active.settings.minScore ? { hits } : {};
     },
   };
 }

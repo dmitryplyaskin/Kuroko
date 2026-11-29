@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { realmFilterKey, realmTagKeys } from '../realms/realmFilterKeys';
 import { defaultChatTitle, lastMessagePreview } from '../chat/chatSummary';
 
-const latestVersion = 28;
+const latestVersion = 30;
 
 function migrateChatSummaries(db: Database) {
   db.exec(`
@@ -406,6 +406,54 @@ export function migrateDatabase(db: Database, vaultKey: Buffer) {
         min_score REAL,
         dimensions INTEGER,
         revision INTEGER NOT NULL
+      ) STRICT;
+    `);
+
+    if (version < 29) db.exec(`
+      CREATE TABLE world_search_presets (
+        id TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+        provider TEXT NOT NULL CHECK (provider IN ('ollama', 'openrouter')),
+        model TEXT NOT NULL,
+        key_id TEXT REFERENCES provider_keys(id) ON DELETE SET NULL,
+        min_score REAL,
+        dimensions INTEGER,
+        revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
+        active INTEGER NOT NULL CHECK (active IN (0, 1)),
+        UNIQUE (user_id, name)
+      ) STRICT;
+      CREATE UNIQUE INDEX active_world_search_preset ON world_search_presets (user_id) WHERE active = 1;
+      CREATE INDEX world_search_preset_key ON world_search_presets (key_id) WHERE key_id IS NOT NULL;
+      CREATE TRIGGER world_search_preset_key_revision AFTER UPDATE OF key_id ON world_search_presets
+      WHEN OLD.key_id IS NOT NEW.key_id AND NEW.revision = OLD.revision
+      BEGIN
+        UPDATE world_search_presets SET revision = revision + 1 WHERE id = NEW.id;
+      END;
+
+      INSERT INTO world_search_presets (id, user_id, name, enabled, provider, model, key_id, min_score, dimensions, revision, active)
+      SELECT lower(hex(randomblob(16))), user_id, substr(model, 1, 120), enabled, provider, model,
+        key_id, min_score, dimensions, revision, 1 FROM world_search_settings;
+      DROP TABLE world_search_settings;
+    `);
+
+    if (version < 30) db.exec(`
+      CREATE TABLE IF NOT EXISTS world_search_profiles (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        profile TEXT NOT NULL,
+        provider TEXT NOT NULL CHECK (provider IN ('ollama', 'openrouter')),
+        model TEXT NOT NULL,
+        key_id TEXT REFERENCES provider_keys(id) ON DELETE SET NULL,
+        min_score REAL,
+        dimensions INTEGER NOT NULL,
+        PRIMARY KEY (user_id, profile)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS world_search_selection (
+        realm_id TEXT PRIMARY KEY REFERENCES realms(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL,
+        profile TEXT NOT NULL,
+        FOREIGN KEY (user_id, profile) REFERENCES world_search_profiles(user_id, profile) ON DELETE CASCADE
       ) STRICT;
     `);
 

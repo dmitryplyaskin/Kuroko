@@ -33,6 +33,16 @@ export function createWorldVectorIndex(directory: string) {
   }
 
   return {
+    exists: (name: string) => existsSync(join(directory, name)),
+    async removeWorld(name: string, scope: string, signal: AbortSignal) {
+      const path = join(directory, name);
+      if (!existsSync(path)) return;
+      const { ZVecOpen } = await import('@zvec/zvec');
+      signal.throwIfAborted();
+      if (closed) return;
+      if (!collections.has(name)) collections.set(name, ZVecOpen(path));
+      requireSuccess(await track(getCollection(name, signal).deleteByFilter(`scope = '${scope}'`)));
+    },
     collection({ collection: name, dimensions, minScore }: WorldSearchConfig) {
       return {
         async prepare(signal: AbortSignal, onMissing: () => void) {

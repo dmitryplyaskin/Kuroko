@@ -1,36 +1,84 @@
-import { defaultWorldSearchSettings, type SavedWorldSearchSettings, type UpdateWorldSearchSettings } from '@kuroko/contracts/worldSearchSettings';
+import type { WorldSearchSettings, WorldSearchPreset } from '@kuroko/contracts/worldSearchSettings';
 import type { Database } from 'bun:sqlite';
+import { randomUUID } from 'node:crypto';
 import type { ProviderKeyStore } from '../../connection/providerKeyStore';
+import type { PresetWriteResult } from '../../http/presetRouter';
 
-type Row = Omit<SavedWorldSearchSettings, 'enabled'> & { enabled: 0 | 1 };
-const fields = 'enabled, provider, model, key_id AS keyId, min_score AS minScore, dimensions, revision';
+type Row = Omit<WorldSearchPreset, 'enabled'> & { enabled: 0 | 1 };
+type PresetWrite = WorldSearchSettings & ({ name: string } | { id: string; revision: number });
+const fields = 'id, name, enabled, provider, model, key_id AS keyId, min_score AS minScore, dimensions, revision';
 
-function read(row: Row): SavedWorldSearchSettings {
-  return { ...row, enabled: Boolean(row.enabled) };
+function read({ id, name, enabled, provider, model, keyId, minScore, dimensions, revision }: Row): WorldSearchPreset {
+  return { id, name, enabled: Boolean(enabled), provider, model, keyId, minScore, dimensions, revision };
 }
 
 export function createWorldSearchSettingsStore(db: Database, keys: Pick<ProviderKeyStore, 'has'>) {
-  const find = db.query<Row, [number]>(`SELECT ${fields} FROM world_search_settings WHERE user_id = ?`);
-  const enabled = db.query<Row & { userId: number }, []>(`
-    SELECT user_id AS userId, ${fields} FROM world_search_settings
-    WHERE enabled = 1 AND dimensions IS NOT NULL AND (provider = 'ollama' OR key_id IS NOT NULL)
-    ORDER BY user_id
+  const list = db.query<Row & { active: number }, [number]>(`
+    SELECT ${fields}, active FROM world_search_presets WHERE user_id = ? ORDER BY name, id
   `);
-  const write = db.query(`
-    INSERT INTO world_search_settings (user_id, enabled, provider, model, key_id, min_score, dimensions, revision)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (user_id) DO UPDATE SET enabled = excluded.enabled, provider = excluded.provider, model = excluded.model,
-      key_id = excluded.key_id, min_score = excluded.min_score, dimensions = excluded.dimensions, revision = excluded.revision
+  const find = db.query<Row, [number, string]>(`SELECT ${fields} FROM world_search_presets WHERE user_id = ? AND id = ?`);
+  const active = db.query<Row, [number]>(`SELECT ${fields} FROM world_search_presets WHERE user_id = ? AND active = 1`);
+  const findByName = db.query('SELECT 1 FROM world_search_presets WHERE user_id = ? AND name = ?');
+  const deactivate = db.query('UPDATE world_search_presets SET active = 0 WHERE user_id = ? AND active = 1');
+  const activate = db.query('UPDATE world_search_presets SET active = 1 WHERE user_id = ? AND id = ?');
+  const insert = db.query(`
+    INSERT INTO world_search_presets (id, user_id, name, enabled, provider, model, key_id, min_score, dimensions, active)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  const get = (userId: number) => {
-    const row = find.get(userId);
-    return row ? read(row) : defaultWorldSearchSettings;
-  };
-  const save = db.transaction((userId: number, settings: UpdateWorldSearchSettings, dimensions: number | null) => {
-    if (get(userId).revision !== settings.revision) return 'conflict';
-    if (settings.keyId !== null && !keys.has(userId, 'openrouter', settings.keyId)) return 'key';
-    write.run(userId, Number(settings.enabled), settings.provider, settings.model, settings.keyId, settings.minScore, dimensions, settings.revision + 1);
+  const update = db.query(`
+    UPDATE world_search_presets SET enabled = ?, provider = ?, model = ?, key_id = ?, min_score = ?, dimensions = ?,
+      active = 1, revision = revision + 1 WHERE user_id = ? AND id = ?
+  `);
+  const rename = db.query('UPDATE OR IGNORE world_search_presets SET name = ? WHERE user_id = ? AND id = ?');
+  const remove = db.query('DELETE FROM world_search_presets WHERE user_id = ? AND id = ?');
+  const nameTaken = (userId: number, name: string) => Boolean(findByName.get(userId, name));
+
+  const save = db.transaction((userId: number, input: PresetWrite, dimensions: number | null): PresetWriteResult | 'missing-key' => {
+    if ('id' in input) {
+      const current = find.get(userId, input.id);
+      if (!current) return 'missing-preset';
+      if (current.revision !== input.revision) return 'conflict';
+    } else if (nameTaken(userId, input.name)) return 'duplicate';
+
+    const { enabled, provider, model, keyId, minScore } = input;
+    if (keyId !== null && !keys.has(userId, 'openrouter', keyId)) return 'missing-key';
+    deactivate.run(userId);
+    if ('id' in input) update.run(Number(enabled), provider, model, keyId, minScore, dimensions, userId, input.id);
+    else insert.run(randomUUID(), userId, input.name, Number(enabled), provider, model, keyId, minScore, dimensions, 1);
     return 'saved';
   });
-  return { get, enabled: () => enabled.all().map(({ userId, ...row }) => ({ userId, settings: read(row) })), save: save.immediate };
+  const applyPreset = db.transaction((userId: number, id: string) => {
+    if (!find.get(userId, id)) return false;
+    deactivate.run(userId);
+    activate.run(userId, id);
+    return true;
+  });
+  const renamePreset = db.transaction((userId: number, id: string, name: string): PresetWriteResult => {
+    if (!find.get(userId, id)) return 'missing-preset';
+    return rename.run(name, userId, id).changes ? 'saved' : 'duplicate';
+  });
+  const copyPreset = db.transaction((userId: number, id: string, name: string): PresetWriteResult => {
+    const source = find.get(userId, id);
+    if (!source) return 'missing-preset';
+    if (nameTaken(userId, name)) return 'duplicate';
+    insert.run(randomUUID(), userId, name, source.enabled, source.provider, source.model, source.keyId, source.minScore, source.dimensions, 0);
+    return 'saved';
+  });
+
+  return {
+    read(userId: number) {
+      const rows = list.all(userId);
+      return { activePresetId: rows.find(({ active }) => active)?.id ?? null, presets: rows.map(read) };
+    },
+    get(userId: number, id?: string) {
+      const row = id === undefined ? active.get(userId) : find.get(userId, id);
+      return row ? read(row) : null;
+    },
+    nameTaken,
+    save: save.immediate,
+    applyPreset: applyPreset.immediate,
+    renamePreset: renamePreset.immediate,
+    copyPreset: copyPreset.immediate,
+    removePreset: (userId: number, id: string) => remove.run(userId, id).changes !== 0,
+  };
 }

@@ -63,7 +63,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   router.use('/llm', requireUser, json({ limit: '4mb' }), createLlmRouter(llm, delegateTask, describeTools, chats.find));
   router.use('/chats', requireUser, json({ limit: '8mb' }), createChatRouter(chats,
     createGmReply(chats, llm, tools.list, delegateTask, describeTools, preparePrompt, worldLookup)));
-  router.use('/realms', requireUser, json({ limit: realmRequestByteLimit }), createRealmRouter(realms, personas.find));
+  router.use('/realms', requireUser, json({ limit: realmRequestByteLimit }), createRealmRouter(realms, personas.find, semantic));
   router.use('/personas', requireUser, json({ limit: personaRequestByteLimit }), createPersonaRouter(personas));
   router.use(json({ limit: '128kb' }));
   router.get('/health', (_request, response) => {

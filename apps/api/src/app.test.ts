@@ -10,6 +10,7 @@ import { instructionTextLimit, type InstructionSettings } from '@kuroko/contract
 import type { LlmRequest } from '@kuroko/contracts/llm';
 import { personaPageSize, type CreatePersona, type PersonaList, type SavedPersona } from '@kuroko/contracts/personas';
 import type { Realm, RealmList, SavedRealm } from '@kuroko/contracts/realms';
+import type { WorldSearchSettingsState } from '@kuroko/contracts/worldSearchSettings';
 import type { DelegateTaskResult, ToolsResponse } from '@kuroko/contracts/tools';
 import { createSubagentBatch, runToolCall, toolDeclarations } from '@kuroko/tool-runtime';
 import { createApp } from './app';
@@ -1797,16 +1798,17 @@ test('opens chats from owned realms and keeps the selected start with the conver
   expect(empty.replyVariants).toBeUndefined();
 });
 
-test('keeps embedding profiles per account and uses only owned OpenRouter keys', async () => {
+test('manages embedding presets per account and uses only owned OpenRouter keys', async () => {
   await register('embedding-settings-owner');
   await register('embedding-settings-other');
   const cookie = sessionCookie(await login('embedding-settings-owner')).token;
   const other = sessionCookie(await login('embedding-settings-other')).token;
   const path = '/settings/embeddings';
+  const presets = `${path}/presets`;
   const key = await (await addKey(cookie, 'openrouter', 'Embeddings', 'fixture-router-key')).json() as ProviderKey;
-  const settings = { enabled: true, provider: 'openrouter', model: 'openai/text-embedding-3-small', keyId: key.id, minScore: 0.55, revision: 0 };
-  const put = (actor = cookie, body = settings) => request(path, { method: 'PUT', cookie: actor, body });
-  const unauthorized = await put(other);
+  const settings = { enabled: true, provider: 'openrouter' as const, model: 'openai/text-embedding-3-small', keyId: key.id, minScore: 0.55 };
+  const create = (actor = cookie, body: object = { ...settings, name: 'Remote' }) => request(presets, { method: 'POST', cookie: actor, body });
+  const unauthorized = await create(other);
   expect(unauthorized.status).toBe(400);
   expect(await unauthorized.json()).toEqual({ code: 'provider_key_not_found' });
   let probed = 0;
@@ -1820,15 +1822,41 @@ test('keeps embedding profiles per account and uses only owned OpenRouter keys',
   try {
     const check = await request(`${path}/check`, { method: 'POST', cookie, body: settings });
     expect(await check.json()).toEqual({ dimensions: 3 });
-    const result = await put();
-    expect(result.status).toBe(200);
-    const state = await result.json();
-    expect(state).toEqual({ settings: { ...settings, revision: 1, dimensions: 3 },
+    const result = await create();
+    expect(result.status).toBe(201);
+    const state = await result.json() as WorldSearchSettingsState;
+    const id = state.activePresetId;
+    if (id === null) throw new Error('Expected the preset to be active.');
+    expect(state).toEqual({ activePresetId: id, presets: [{ ...settings, id, name: 'Remote', revision: 0, dimensions: 3 }],
       keys: [{ id: key.id, name: key.name }], index: { ready: 0, total: 0 } });
     expect(await (await request(path, { cookie })).json()).toEqual(state);
+    expect((await create()).status).toBe(409);
+    expect(await (await request(path, { cookie: other })).json()).toMatchObject({ activePresetId: null, presets: [], keys: [] });
+    expect((await request(`${presets}/${id}/apply`, { method: 'PUT', cookie: other })).status).toBe(404);
+
+    const put = () => request(`${presets}/${id}`, { method: 'PUT', cookie, body: { ...settings, minScore: 0.7, revision: 0 } });
+    expect(await (await put()).json()).toMatchObject({ activePresetId: id, presets: [{ id, dimensions: 3, minScore: 0.7, revision: 1 }] });
     expect((await put()).status).toBe(409);
-    expect(await (await request(path, { cookie: other })).json()).toMatchObject({ settings: { enabled: false, revision: 0 }, keys: [] });
-    expect((await put(cookie, { ...settings, revision: 1, enabled: false })).status).toBe(200);
+    const copy = await request(`${presets}/${id}/copy`, { method: 'POST', cookie, body: { name: 'Remote copy' } });
+    expect(copy.status).toBe(201);
+    const copied = await copy.json() as WorldSearchSettingsState;
+    const replica = copied.presets.find(({ id: candidate }) => candidate !== id)!;
+    expect(copied.activePresetId).toBe(id);
+    expect(replica).toMatchObject({ ...settings, name: 'Remote copy', revision: 0, dimensions: 3, minScore: 0.7 });
+    expect(await (await request(`${presets}/${replica.id}/rename`, { method: 'PUT', cookie, body: { name: 'Backup' } })).json())
+      .toMatchObject({ presets: [{ id: replica.id, name: 'Backup' }, { id, name: 'Remote' }] });
+    const local = await create(cookie, { enabled: false, provider: 'ollama', model: 'offline-model', keyId: null, minScore: null, name: 'Local' });
+    const offline = await local.json() as WorldSearchSettingsState;
+    const offlineId = offline.activePresetId;
+    if (offlineId === null) throw new Error('Expected the local preset to be active.');
+    expect(offlineId).not.toBe(id);
+    expect(offline.presets).toContainEqual({ id: offlineId, name: 'Local', enabled: false, provider: 'ollama', model: 'offline-model',
+      keyId: null, minScore: null, dimensions: null, revision: 0 });
+    expect(await (await request(`${presets}/${id}/apply`, { method: 'PUT', cookie })).json()).toMatchObject({ activePresetId: id });
+    expect(await (await request(`${presets}/${id}`, { method: 'DELETE', cookie })).json())
+      .toMatchObject({ activePresetId: null, presets: [{ id: replica.id }, { id: offlineId }] });
+    expect((await request(`/settings/connection/keys/openrouter/${key.id}`, { method: 'DELETE', cookie })).status).toBe(200);
+    expect(await (await request(path, { cookie })).json()).toMatchObject({ presets: [{ id: replica.id, keyId: null, revision: 1 }, { id: offlineId }] });
     expect(probed).toBe(2);
   } finally {
     mock.mockRestore();

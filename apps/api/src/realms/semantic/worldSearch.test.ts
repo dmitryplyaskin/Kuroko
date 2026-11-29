@@ -13,7 +13,7 @@ import { worldRecordKey } from '../worldRecords';
 import { embeddingConnection, readWorldSearchServices, worldSearchConfig } from './config';
 import { createWorldEmbeddings } from './embeddings';
 import { createWorldVectorIndex } from './vectorIndex';
-import { createSemanticWorldSearch } from './worldSearch';
+import { createSemanticWorldSearch, worldScope } from './worldSearch';
 
 test('builds a hybrid index for saved worlds and updates and removes their projections', async () => {
   const db = openDatabase(':memory:', randomBytes(32));
@@ -49,8 +49,8 @@ test('builds a hybrid index for saved worlds and updates and removes their proje
     const question = 'Куда обращаться за помощью?';
     const search = (query = [question]) => lookup(1, first.saved.id)!.search(query, signal);
     expect(await search()).toEqual({ mode: 'lexical', matches: [] });
-    while (await semantic.reconcileNext(signal)) continue;
-    while (await other.reconcileNext(signal)) continue;
+    expect(await semantic.indexWorld(first.saved.id, first.saved.revision, signal)).toBe(true);
+    expect(await other.indexWorld(second.saved.id, second.saved.revision, signal)).toBe(true);
     expect(await search()).toEqual({ mode: 'hybrid', matches: [{ ref: { entryId: 'clinic' },
       title: 'Лазурный приют', snippet: 'Братья лечат раненых моряков.' }] });
     const clinic = [[{ key: worldRecordKey({ entryId: 'clinic' }), offset: 0 }]];
@@ -70,18 +70,17 @@ test('builds a hybrid index for saved worlds and updates and removes their proje
       ? { ...entry, content: 'Братья лечат раненых рыбаков.' } : entry) };
     expect(store.save(1, first.saved.id, { realm: updated, revision: 0 })).toMatchObject({ revision: 1 });
     expect(await search()).toEqual({ mode: 'lexical', matches: [] });
-    expect(await semantic.reconcileNext(signal)).toBe(true);
+    expect(await semantic.indexWorld(first.saved.id, 1, signal)).toBe(true);
     expect(embeddingInputs).toEqual([['Лазурный приют\nБратья лечат раненых рыбаков.']]);
     expect((await search()).matches[0]?.snippet).toBe('Братья лечат раненых рыбаков.');
 
     await index.close();
     index = createWorldVectorIndex(services.indexDirectory);
     semantic = createSearch(1);
-    expect(await semantic.reconcileNext(signal)).toBe(false);
     expect((await search()).matches[0]?.snippet).toBe('Братья лечат раненых рыбаков.');
 
     expect(store.delete(1, first.saved.id, 1)).toBe('deleted');
-    expect(await semantic.reconcileNext(signal)).toBe(true);
+    await index.removeWorld(config.collection, worldScope(1, first.saved.id), signal);
     expect(lookup(1, first.saved.id)).toBeUndefined();
     await index.close();
     const collection = ZVecOpen(collectionPath);
@@ -94,7 +93,8 @@ test('builds a hybrid index for saved worlds and updates and removes their proje
     renameSync(collectionPath, `${collectionPath}-backup`);
     index = createWorldVectorIndex(services.indexDirectory);
     const rebuilt = createSearch(2);
-    expect(await rebuilt.reconcileNext(signal)).toBe(true);
+    expect(await rebuilt.search(second.saved, [question], signal)).toBeUndefined();
+    expect(await rebuilt.indexWorld(second.saved.id, second.saved.revision, signal)).toBe(true);
     expect(await rebuilt.search(second.saved, [question], signal)).toEqual(clinic);
   } finally {
     await index.close();

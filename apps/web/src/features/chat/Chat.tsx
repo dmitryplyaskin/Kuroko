@@ -174,7 +174,7 @@ export default function Chat() {
           )}
         </Tabs.List>
         {chat && !agent && <ChatActions chat={chat} locked={locked} surface="chat" onOpenLog={() => openLog(chat.id)}
-          realm={realm ? { title: realm.title, disabled: realms.disabled(realm.id), onOpen: () => realms.open(realm.id) } : undefined} />}
+          realm={realm ? { id: realm.id, title: realm.title, disabled: realms.disabled(realm.id), onOpen: () => realms.open(realm.id) } : undefined} />}
       </header>
       {(missing || loadError || saveError) && (
         <div className={chatClasses['chat-status']}>

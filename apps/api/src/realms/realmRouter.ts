@@ -3,10 +3,14 @@ import { isPersonaId, type SavedPersona } from '@kuroko/contracts/personas';
 import { resolveRealmContext } from '@kuroko/contracts/realmContext';
 import { readRealm, readRealmAvatar, realmPageSize, realmSearchMaxLength, realmSorts, realmStartsFilters,
   type RealmListQuery } from '@kuroko/contracts/realms';
+import { readWorldIndexAction } from '@kuroko/contracts/worldSearchSettings';
 import { Router } from 'express';
 import type { createRealmStore } from './realmStore';
+import type { createWorldSearchManager } from './semantic/manager';
 
-export function createRealmRouter(store: ReturnType<typeof createRealmStore>, findPersona: (userId: number, id: string) => SavedPersona | undefined) {
+export function createRealmRouter(store: ReturnType<typeof createRealmStore>, findPersona: (userId: number, id: string) => SavedPersona | undefined,
+  embeddings: Pick<ReturnType<typeof createWorldSearchManager>, 'status' | 'apply' | 'removeWorld'>,
+) {
   const router = Router();
 
   router.get('/', (request, response) => {
@@ -71,6 +75,23 @@ export function createRealmRouter(store: ReturnType<typeof createRealmStore>, fi
     else response.status(404).json(errorBody('realm_not_found'));
   });
 
+  router.get('/:id/embedding-index', (request, response) => {
+    const userId: number = response.locals.user.id;
+    const realm = store.find(userId, request.params.id);
+    if (!realm) response.status(404).json(errorBody('realm_not_found'));
+    else response.json(embeddings.status(userId, realm));
+  });
+
+  router.post('/:id/embedding-index', (request, response) => {
+    const userId: number = response.locals.user.id;
+    const realm = store.find(userId, request.params.id);
+    const action = readWorldIndexAction(request.body);
+    if (!realm) response.status(404).json(errorBody('realm_not_found'));
+    else if (!action) response.status(400).json(errorBody('invalid_request'));
+    else if (!embeddings.apply(userId, realm, action)) response.status(409).json(errorBody('world_index_conflict'));
+    else response.json(embeddings.status(userId, realm));
+  });
+
   router.put('/:id', (request, response) => {
     const { revision, realm } = request.body ?? {};
     if (!isRevision(revision)) {
@@ -107,10 +128,14 @@ export function createRealmRouter(store: ReturnType<typeof createRealmStore>, fi
       response.status(400).json(errorBody('invalid_request', 'revision'));
       return;
     }
-    const result = store.delete(response.locals.user.id, request.params.id, revision);
+    const userId: number = response.locals.user.id;
+    const result = store.delete(userId, request.params.id, revision);
     if (result === 'missing') response.status(404).json(errorBody('realm_not_found'));
     else if (result === 'conflict') response.status(409).json(errorBody('realm_conflict'));
-    else response.status(204).end();
+    else {
+      embeddings.removeWorld(userId, request.params.id);
+      response.status(204).end();
+    }
   });
 
   return router;

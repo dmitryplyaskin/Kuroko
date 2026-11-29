@@ -4,11 +4,12 @@ import { useUnit } from 'effector-react';
 import { Copy, Download, Ellipsis, Globe, List, Pencil, Trash2 } from 'lucide-react';
 import { useI18n } from '../../shared/i18n/i18n';
 import { chatCopyRequested, chatExportRequested, chatManagementDialogOpened, type ChatManagementSurface } from './model';
+import { WorldIndexNotice } from './WorldIndexNotice';
 import classes from './Chat.module.css';
 
 export function ChatActions({ chat, locked, surface, fromList, realm, onOpenLog }: {
   chat: ChatSummary; locked: boolean; surface: ChatManagementSurface; fromList?: boolean; onOpenLog: () => void;
-  realm?: { title: string; disabled: boolean; onOpen: () => void };
+  realm?: { id: string; title: string; disabled: boolean; onOpen: () => void };
 }) {
   const { t } = useI18n();
   const { show, copy, download } = useUnit({ show: chatManagementDialogOpened, copy: chatCopyRequested, download: chatExportRequested });
@@ -16,6 +17,7 @@ export function ChatActions({ chat, locked, surface, fromList, realm, onOpenLog 
   const inChatHeader = surface === 'chat' && !fromList;
   const remove = () => show({ kind: 'delete', chat, surface, fromList });
   return <div className={classes['chat-actions']}>
+    {inChatHeader && realm && <WorldIndexNotice key={realm.id} realmId={realm.id} />}
     {!inChatHeader && <ActionIcon type="button" size={40} variant="subtle" color="red" disabled={locked} aria-haspopup="dialog"
       aria-label={t('chat.deleteNamed', { name })} title={t('common.delete')} onClick={remove}>
       <Trash2 size={16} aria-hidden="true" />

@@ -20,7 +20,7 @@ export const apiErrorCodes = [
   'model_catalog_selection_invalid', 'model_catalog_key_invalid', 'model_catalog_rejected',
   'model_catalog_rate_limit', 'model_catalog_unavailable',
   'custom_api_url_invalid', 'openrouter_endpoints_unavailable',
-  'world_search_settings_invalid', 'world_search_settings_conflict', 'world_embeddings_unavailable',
+  'world_search_settings_invalid', 'world_embeddings_unavailable', 'world_index_conflict',
 ] as const;
 
 export type LlmErrorCode = (typeof llmErrorCodes)[number];
