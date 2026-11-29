@@ -1,4 +1,4 @@
-import { Accordion, ActionIcon, Button, Checkbox, Modal, NativeSelect, Pagination, TagsInput, Textarea, TextInput } from '@mantine/core';
+import { Accordion, ActionIcon, Button, Checkbox, Menu, Modal, NativeSelect, Pagination, TagsInput, Textarea, TextInput } from '@mantine/core';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
 import { personaDescriptionLimit, personaNameLimit } from '@kuroko/contracts/personas';
 import { resolveRealmContext } from '@kuroko/contracts/realmContext';
@@ -6,10 +6,10 @@ import {
   isRealmOrder, orderedRealmRecords, realmMaxOrder, realmPlayerRoleModes, realmSearchKey, type Realm, type RealmEntry,
   type RealmPlayerRole, type RealmSectionEntryRef, type RealmStart,
 } from '@kuroko/contracts/realms';
-import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, Copy, Ellipsis, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../shared/i18n/i18n';
-import { newRealmId } from './model';
+import { copyRealmRecord, newRealmId } from './model';
 import { AvatarEditor } from './RealmAvatar';
 import { RecordLabel, RecordSearch, recordMatches, type EditableRealmEntry, type RealmRecord } from './RealmRecords';
 import classes from './Realms.module.css';
@@ -22,12 +22,13 @@ function recordPageOffset(index: number, pageSize: number) {
   return Math.floor(Math.max(0, index) / pageSize) * pageSize;
 }
 
-export function RecordEditor<T extends RealmRecord>({ items, addLabel, emptyLabel, invalidIndex, portrait = false, paginationLabel, makeItem, onChange, fields }: {
+export function RecordEditor<T extends RealmRecord>({ items, addLabel, emptyLabel, invalidIndex, portrait = false, canCopy = false, paginationLabel, makeItem, onChange, fields }: {
   items: T[];
   addLabel: string;
   emptyLabel: string;
   invalidIndex?: number;
   portrait?: boolean;
+  canCopy?: boolean;
   paginationLabel?: string;
   makeItem: () => T;
   onChange: ChangeRecords<T>;
@@ -35,6 +36,7 @@ export function RecordEditor<T extends RealmRecord>({ items, addLabel, emptyLabe
 }) {
   const { t, number } = useI18n();
   const focusNew = useRef<string | null>(null);
+  const focusMove = useRef<{ id: string; step: -1 | 1 } | null>(null);
   const focusPageStart = useRef(false);
   const firstRecord = useRef<HTMLButtonElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
@@ -76,11 +78,23 @@ export function RecordEditor<T extends RealmRecord>({ items, addLabel, emptyLabe
     firstRecord.current?.scrollIntoView({ block: 'center' });
   }, [offset]);
 
+  useLayoutEffect(() => {
+    const move = focusMove.current;
+    if (!move) return;
+    focusMove.current = null;
+    const fields = document.getElementById(`${group}-${move.id}`);
+    const button = fields?.querySelector<HTMLButtonElement>(`[data-move-step="${move.step}"]`);
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: 'nearest' });
+  }, [group, items]);
+
   useEffect(() => {
     const id = focusNew.current;
     if (id && open.includes(id)) {
       focusNew.current = null;
-      document.getElementById(`${group}-${id}`)?.querySelector<HTMLInputElement>('input:not([type]), input[type=text]')?.focus();
+      const title = document.getElementById(`${group}-${id}`)?.querySelector<HTMLInputElement>('input:not([type]), input[type=text]');
+      title?.focus();
+      title?.select();
     }
   }, [group, open]);
 
@@ -110,13 +124,24 @@ export function RecordEditor<T extends RealmRecord>({ items, addLabel, emptyLabe
       offset: paginationLabel ? recordPageOffset(items.length, pageSize) : 0 }));
   }
 
-  function move(index: number, step: -1 | 1) {
+  function duplicate(id: string, title: string, position: number) {
+    const result = copyRealmRecord(items, id, t('realms.copyRecordTitle', { title }));
+    if (!result) return;
+
+    focusNew.current = result.copy.id;
+    onChange(result.records);
+    setSelection((current) => ({ ...current, open: [...current.open, result.copy.id],
+      offset: paginationLabel ? recordPageOffset(offset + position + 1, pageSize) : 0 }));
+  }
+
+  function move(index: number, step: -1 | 1, keepFocus = false) {
     const source = ordered[index];
     const target = ordered[index + step];
     if (search || !source || !target) return;
     const next = ordered.map(({ record, order }) => record.order === order ? record : { ...record, order });
     next[index] = { ...target.record, order: source.order };
     next[index + step] = { ...source.record, order: target.order };
+    if (keepFocus) focusMove.current = { id: source.record.id, step };
     onChange(next);
     if (paginationLabel && recordPageOffset(index + step, pageSize) !== offset) {
       setSelection((current) => ({ ...current, offset: recordPageOffset(index + step, pageSize) }));
@@ -140,53 +165,83 @@ export function RecordEditor<T extends RealmRecord>({ items, addLabel, emptyLabe
       </div>
       {search && visible.length > 0 && items.length > 1 && <p className={classes['realms-muted']}>{t('realms.clearSearchToMove')}</p>}
       {visible.length === 0 ? <p className={classes['realms-muted']}>{items.length ? t('realms.noSectionResults') : emptyLabel}</p> : (
-        <Accordion multiple className={classes['realms-records']} value={open} onChange={setOpen} transitionDuration={0}>
+        <Accordion multiple value={open} onChange={setOpen} transitionDuration={0}
+          chevron={<ChevronDown size={16} aria-hidden="true" />} classNames={{
+            item: classes['realms-record-item'], control: classes['realms-record-control'], label: classes['realms-record-control-label'],
+            chevron: classes['realms-record-chevron'], content: classes['realms-record-content'],
+          }}>
           {visible.map(({ record: item, order, index }, position) => {
             const expanded = openIds.has(item.id);
             const title = item.title.trim() || t('realms.untitled');
             const orderLabel = t('content' in item ? 'realms.contextOrder' : 'realms.listOrder');
+            const canMoveUp = !search && index > 0;
+            const canMoveDown = !search && index < ordered.length - 1;
             const change = (patch: Partial<T>) => onChange(items.map((record) => record.id === item.id ? { ...record, ...patch } : record));
             return (
-            <Accordion.Item key={item.id} value={item.id}>
-              <div className={classes['realms-record-summary']} data-open={expanded || undefined}>
-                <Accordion.Control ref={position === 0 ? firstRecord : undefined}>
-                  <span className={classes['realms-ordered-label']}>
-                    <span className={classes['realms-order-number']} title={orderLabel} aria-hidden="true">{number.format(order)}</span>
-                    <RecordLabel record={item} portrait={portrait} />
-                  </span>
-                </Accordion.Control>
-                {items.length > 1 && <div className={classes['realms-move-actions']}>
-                  <ActionIcon type="button" variant="default" size={36} disabled={Boolean(search) || index === 0}
-                    aria-label={t('realms.moveUp', { title })} onClick={() => move(index, -1)}>
-                    <ArrowUp size={16} aria-hidden="true" />
-                  </ActionIcon>
-                  <ActionIcon type="button" variant="default" size={36} disabled={Boolean(search) || index === ordered.length - 1}
-                    aria-label={t('realms.moveDown', { title })} onClick={() => move(index, 1)}>
-                    <ArrowDown size={16} aria-hidden="true" />
-                  </ActionIcon>
-                </div>}
-              </div>
-              <Accordion.Panel>
-                {expanded && <div className={classes['realms-record-fields']} id={`${group}-${item.id}`}>
-                  <TextInput key={order} className={classes['realms-order-field']} type="number" min={1} max={realmMaxOrder} step={1}
-                    label={orderLabel} description={t('realms.orderHelp')} defaultValue={order}
-                    onBlur={({ currentTarget }) => {
-                      const next = currentTarget.valueAsNumber;
-                      if (!isRealmOrder(next)) currentTarget.value = String(order);
-                      else if (next !== order) change({ order: next } as Partial<T>);
-                    }} onKeyDown={(event) => {
-                      if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
-                    }} />
-                  {fields(item, change)}
-                  <Button type="button" variant="subtle" color="red" className={classes['realms-remove-record']}
-                    leftSection={<Trash2 size={16} aria-hidden="true" />}
-                    onClick={(event) => {
-                      deleteButton.current = event.currentTarget;
-                      setDeleteId(item.id);
-                    }}>{t('common.delete')}</Button>
-                </div>}
-              </Accordion.Panel>
-            </Accordion.Item>
+              <Accordion.Item key={item.id} value={item.id}>
+                <div className={classes['realms-record-summary']} data-open={expanded || undefined}>
+                  <Accordion.Control ref={position === 0 ? firstRecord : undefined}>
+                    <span className={classes['realms-ordered-label']}>
+                      <span className={classes['realms-order-number']} title={orderLabel} aria-hidden="true">{number.format(order)}</span>
+                      <RecordLabel record={item} portrait={portrait} />
+                    </span>
+                  </Accordion.Control>
+                  {(canCopy || items.length > 1) && <Menu position="bottom-end" shadow="sm">
+                    <Menu.Target>
+                      <button type="button" className={['icon-button', classes['realms-record-menu']].join(' ')}
+                        aria-label={t('realms.recordActions', { title })} title={t('realms.recordActions', { title })}>
+                        <Ellipsis size={18} aria-hidden="true" />
+                      </button>
+                    </Menu.Target>
+                    <Menu.Dropdown aria-label={t('realms.recordActions', { title })}>
+                      {canCopy && <Menu.Item leftSection={<Copy size={16} aria-hidden="true" />} onClick={() => duplicate(item.id, title, position)}>
+                        {t('realms.copyRecord')}
+                      </Menu.Item>}
+                      {items.length > 1 && <>
+                        {canCopy && <Menu.Divider />}
+                        <Menu.Item leftSection={<ArrowUp size={16} aria-hidden="true" />} disabled={!canMoveUp}
+                          onClick={() => move(index, -1)}>{t('realms.moveUp')}</Menu.Item>
+                        <Menu.Item leftSection={<ArrowDown size={16} aria-hidden="true" />} disabled={!canMoveDown}
+                          onClick={() => move(index, 1)}>{t('realms.moveDown')}</Menu.Item>
+                      </>}
+                    </Menu.Dropdown>
+                  </Menu>}
+                </div>
+                <Accordion.Panel>
+                  {expanded && <div className={classes['realms-record-fields']} id={`${group}-${item.id}`}>
+                    <div className={classes['realms-order-controls']}>
+                      <TextInput key={order} className={classes['realms-order-field']} type="number" min={1} max={realmMaxOrder} step={1}
+                        label={orderLabel} description={t('realms.orderHelp')} defaultValue={order}
+                        onBlur={({ currentTarget }) => {
+                          const next = currentTarget.valueAsNumber;
+                          if (!isRealmOrder(next)) currentTarget.value = String(order);
+                          else if (next !== order) change({ order: next } as Partial<T>);
+                        }} onKeyDown={(event) => {
+                          if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
+                        }} />
+                      <ActionIcon.Group aria-label={orderLabel}>
+                        <ActionIcon type="button" variant="default" size={44} data-move-step={-1}
+                          aria-disabled={!canMoveUp} data-disabled={!canMoveUp} tabIndex={canMoveUp ? undefined : -1}
+                          aria-label={t('realms.moveUp')} title={t('realms.moveUp')} onClick={() => move(index, -1, true)}>
+                          <ArrowUp size={16} aria-hidden="true" />
+                        </ActionIcon>
+                        <ActionIcon type="button" variant="default" size={44} data-move-step={1}
+                          aria-disabled={!canMoveDown} data-disabled={!canMoveDown} tabIndex={canMoveDown ? undefined : -1}
+                          aria-label={t('realms.moveDown')} title={t('realms.moveDown')} onClick={() => move(index, 1, true)}>
+                          <ArrowDown size={16} aria-hidden="true" />
+                        </ActionIcon>
+                      </ActionIcon.Group>
+                    </div>
+                    {fields(item, change)}
+                    <Button type="button" variant="subtle" color="red" className={classes['realms-remove-record']}
+                      leftSection={<Trash2 size={16} aria-hidden="true" />}
+                      onClick={(event) => {
+                        deleteButton.current = event.currentTarget;
+                        setDeleteId(item.id);
+                      }}>{t('common.delete')}</Button>
+                  </div>}
+                </Accordion.Panel>
+              </Accordion.Item>
             );
           })}
         </Accordion>
@@ -240,7 +295,8 @@ export function EntriesEditor({ entries, kind, invalidIndex, paginationLabel, on
 }) {
   const { t } = useI18n();
   return (
-    <RecordEditor<EditableRealmEntry> items={entries} portrait={kind === 'character'} addLabel={t(`realms.add.${kind}`)} emptyLabel={t('realms.empty.entries')}
+    <RecordEditor<EditableRealmEntry> items={entries} portrait={kind === 'character'} canCopy={kind === 'entry'}
+      addLabel={t(`realms.add.${kind}`)} emptyLabel={t('realms.empty.entries')}
       makeItem={() => ({ id: newRealmId(), title: '', content: '' })} invalidIndex={invalidIndex} paginationLabel={paginationLabel} onChange={onChange}
       fields={(entry, change) => (
         <>

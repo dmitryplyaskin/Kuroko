@@ -144,7 +144,7 @@ export function RealmEditor({ editor }: { editor: RealmEditorState }) {
             makeItem={() => ({ id: newRealmId(), title: '', descriptionMode: 'append' })}
             onChange={(playerRoles, removed) => patch({ playerRoles }, removed)}
             fields={(role, change) => <PlayerRoleFields role={role} onChange={change} />} />}
-          {part === 'starts' && <RecordEditor<RealmStart> items={draft.starts ?? []} invalidIndex={invalidIndex}
+          {part === 'starts' && <RecordEditor<RealmStart> items={draft.starts ?? []} invalidIndex={invalidIndex} canCopy
             addLabel={t('realms.add.start')} emptyLabel={t('realms.empty.starts')} makeItem={() => ({ id: newRealmId(), title: '' })}
             onChange={(starts) => patch({ starts })} fields={(start, change) => <StartFields realm={draft} start={start} onChange={change} />} />}
           {part === 'variables' && <RealmVariables variables={variables} issue={issue?.field} disabled={busy} />}

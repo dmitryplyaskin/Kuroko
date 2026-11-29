@@ -23,6 +23,18 @@ type QueryState<Params, Data> = { params: Params } & (
 
 export const newRealmId = newLocalId;
 
+export function copyRealmRecord<T extends { id: string; title: string; order?: number }>(records: T[], sourceId: string, title: string) {
+  const index = records.findIndex(({ id }) => id === sourceId);
+  const source = records[index];
+  if (!source) return;
+
+  const copy = { ...structuredClone(source), id: newRealmId(), title, order: source.order ?? index + 1 };
+  // Keep the priorities of records whose order was based on their position before insertion.
+  const trailing = records.slice(index + 1).map((record, offset) => record.order === undefined
+    ? { ...record, order: index + offset + 2 } : record);
+  return { copy, records: [...records.slice(0, index + 1), copy, ...trailing] };
+}
+
 function realmEffect<P extends { session: ActiveSession }, Data>(request: (params: P) => Promise<Data>) {
   const effect = createEffect(request);
   sample({
