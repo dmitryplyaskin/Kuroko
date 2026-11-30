@@ -82,7 +82,21 @@ export function readChatTitle(value: unknown): string | undefined {
   if (title && title.isWellFormed() && !/\p{Cc}/u.test(title) && Array.from(title).length <= chatTitleLimit) return title;
 }
 
-export const chatActivityKinds = ['reply', 'instruction', 'model', 'tool', 'agent'] as const;
+export type StandardChatSceneState = {
+  location: string | null;
+  participants: string[];
+  situation: string;
+  openThreads: string[];
+  tracked?: JsonObject;
+};
+export type ChatSceneState = StandardChatSceneState | { fields: JsonObject };
+export type ChatSceneContext = { throughMessageId: number; state: ChatSceneState };
+
+export function sceneSnapshotData(state: ChatSceneState): JsonObject {
+  return 'fields' in state ? state.fields : state;
+}
+
+export const chatActivityKinds = ['reply', 'instruction', 'scene', 'model', 'tool', 'agent'] as const;
 export const chatActivityStatuses = ['running', 'completed', 'failed', 'stopped'] as const;
 export type ChatInstructionDetails = { instruction: string; systemOnly?: true };
 export type ChatActivityEntry = {
@@ -98,6 +112,7 @@ export type ChatActivityEntry = {
 export type ChatActivityTurn = { promptId: number; entries: ChatActivityEntry[] };
 export type ChatReplyVariants = { index: number; total: number };
 export type ChatReplyVariantSelection = { replyId: number; index: number };
+export type ChatReplyRequest = { revision: number; replaceId?: number };
 export type ChatVariableOverride = { name: string; owner: string; value: JsonValue };
 export type ChatVariableChange = { name: string; owner: string; value?: JsonValue };
 export type ChatVariable = {

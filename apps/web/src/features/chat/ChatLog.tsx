@@ -17,12 +17,13 @@ import chatClasses from './Chat.module.css';
 
 const rowLabels = {
   user: 'chat.logUser', assistant: 'chat.logAssistant', instruction: 'chat.logInstruction',
-  model: 'common.model', tool: 'chat.eventTool', reply: 'chat.eventReply',
+  model: 'common.model', scene: 'chat.logSceneState', tool: 'chat.eventTool', reply: 'chat.eventReply',
 } as const;
-const rowIcons = { user: UserRound, assistant: MessageSquare, instruction: NotebookText, model: Cpu, tool: Wrench, reply: CircleAlert };
+const rowIcons = { user: UserRound, assistant: MessageSquare, instruction: NotebookText, model: Cpu, scene: Layers, tool: Wrench, reply: CircleAlert };
 const detailLabels = {
   request: 'chat.eventRequest', response: 'chat.eventResponse', arguments: 'chat.toolArguments', result: 'chat.toolResult',
   modelResult: 'chat.eventModelResult', error: 'chat.eventError', instruction: 'instructions.text',
+  throughMessageId: 'chat.logSceneThroughMessage',
 } as const;
 const detailTabs = {
   request: ['request'],
@@ -98,7 +99,7 @@ function LogInspector({ row, turn, source, heading, id, onClose, onSource, onOpe
       {Object.entries(details).filter(([key]) => !tabs.some(([, keys]) => keys.some((item) => item === key)))
         .map(([key, value]) => (
           <section className={logClasses['chat-log-inspector-section']} key={key}>
-            <h3>{Object.hasOwn(detailLabels, key) ? t(detailLabels[key as keyof typeof detailLabels]) : key}</h3>
+            {!(row.kind === 'scene' && key === 'state') && <h3>{Object.hasOwn(detailLabels, key) ? t(detailLabels[key as keyof typeof detailLabels]) : key}</h3>}
             <RawDetail value={value} />
           </section>
         ))}

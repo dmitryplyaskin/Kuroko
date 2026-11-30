@@ -3,14 +3,15 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import type { Server, ServerResponse } from 'node:http';
 import type { AgentDraft, SavedAgent } from '@kuroko/contracts/agents';
-import type { ChatActivityTurn, ChatListItem, ChatMessage, ChatNavigationResult, ChatSnapshot, ChatStatus, ChatToolCall, ChatVariable, SavedChat } from '@kuroko/contracts/chat';
+import { sceneSnapshotData, type ChatActivityTurn, type ChatListItem, type ChatMessage, type ChatNavigationResult, type ChatSceneState, type ChatSnapshot, type ChatStatus, type ChatToolCall, type ChatVariable, type SavedChat } from '@kuroko/contracts/chat';
 import { defaultChatSettings } from '@kuroko/contracts/chatSettings';
 import { defaultConnectionSettings, type ConnectionState, type ProviderKey } from '@kuroko/contracts/connectionSettings';
 import { instructionTextLimit, type ActiveChatInstruction, type InstructionSettings } from '@kuroko/contracts/instructions';
-import type { LlmCompletion, LlmRequest } from '@kuroko/contracts/llm';
+import type { JsonObject, LlmCompletion, LlmRequest } from '@kuroko/contracts/llm';
 import { personaPageSize, type CreatePersona, type PersonaBindingChange, type PersonaList, type SavedPersona } from '@kuroko/contracts/personas';
 import type { Realm, RealmList, SavedRealm } from '@kuroko/contracts/realms';
 import type { WorldSearchSettingsState } from '@kuroko/contracts/worldSearchSettings';
+import { defaultSceneWorkerTriggers, sceneWorkerBeforeWaitSeconds, sceneWorkerInstructionLimit, type ChatWorkersStatus, type SceneWorkerUpdate, type WorkersState } from '@kuroko/contracts/workers';
 import type { DelegateTaskResult, ToolsResponse } from '@kuroko/contracts/tools';
 import { createSubagentBatch, runToolCall, toolDeclarations } from '@kuroko/tool-runtime';
 import { createApp } from './app';
@@ -19,20 +20,35 @@ import { openDatabase } from './storage/database';
 let db: ReturnType<typeof openDatabase>;
 let server: Server;
 let baseUrl: string;
+let vaultKey: Buffer;
+let sceneWorker: AbortController | undefined;
 
 beforeEach(async () => {
-  const vaultKey = randomBytes(32);
+  vaultKey = randomBytes(32);
   db = openDatabase(':memory:', vaultKey);
-  server = createApp({ db, vaultKey, secureCookie: true }).listen(0, '127.0.0.1');
+  await startTestServer();
+});
+
+async function startTestServer() {
+  server = createApp({ db, vaultKey, secureCookie: true, sceneWorkerSignal: sceneWorker?.signal }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
   if (!address || typeof address === 'string') {
     throw new Error('Test server failed to bind to a TCP port');
   }
   baseUrl = `http://127.0.0.1:${address.port}/api`;
-});
+}
+
+async function restartWithSceneWorker() {
+  sceneWorker?.abort();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  sceneWorker = new AbortController();
+  await startTestServer();
+}
 
 afterEach(async () => {
+  sceneWorker?.abort();
+  sceneWorker = undefined;
   await new Promise<void>((resolve) => server.close(() => resolve()));
   db.close();
 });
@@ -1283,6 +1299,418 @@ function mockGeneration(respond: (url: URL, init?: RequestInit) => Response | Pr
     { preconnect: genuineFetch.preconnect },
   ));
 }
+
+const harborScene = { location: 'Гавань', participants: ['Ира'], situation: 'Ира ждёт у причала.', openThreads: ['Найти ключ'] } satisfies ChatSceneState;
+const workersPath = '/settings/workers';
+
+async function updateSceneWorker(cookie: string, body: SceneWorkerUpdate) {
+  const response = await request(`${workersPath}/scene`, { method: 'PUT', cookie, body });
+  expect(response.status).toBe(200);
+  return response.json() as Promise<WorkersState>;
+}
+
+async function readWorkers(cookie: string) {
+  const response = await request(workersPath, { cookie });
+  expect(response.status).toBe(200);
+  return response.json() as Promise<WorkersState>;
+}
+
+function sceneCompletion(state: JsonObject = harborScene) {
+  return Response.json({ choices: [{ message: { content: JSON.stringify(state) }, finish_reason: 'stop' }] });
+}
+
+async function waitForScene(read: () => Promise<ActiveChatInstruction>, expected: string | ((state: ChatSceneState) => boolean)) {
+  const matches = typeof expected === 'string' ? (state: ChatSceneState) => sceneSnapshotData(state).location === expected : expected;
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const { scene } = await read();
+    if (scene && matches(scene.state)) return scene;
+    await Bun.sleep(50);
+  }
+  throw new Error('Expected a matching scene snapshot');
+}
+
+test('runs the scene worker after saved replies and rejects a snapshot from an inactive reply variant', async () => {
+  await restartWithSceneWorker();
+  await register('scene-owner');
+  const cookie = sessionCookie(await login('scene-owner')).token;
+  await saveGenerationPreset(cookie, 'openai', 'scene-test-key');
+  await updateSceneWorker(cookie, { enabled: true });
+  const created = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const path = `/chats/${created.id}`;
+  const save = async (snapshot: ChatSnapshot) => {
+    const response = await request(path, { method: 'PUT', cookie, body: snapshot });
+    expect(response.status).toBe(200);
+    return await response.json() as SavedChat;
+  };
+  const prompt = async (replace = '') => (await request(`/settings/instructions/active?chat=${created.id}${replace}`, { cookie })).json() as Promise<ActiveChatInstruction>;
+  const player = { id: 1, role: 'user', text: 'Ищу Иру.', time: 1 } as const;
+  const harbor = { id: 2, role: 'assistant', text: 'Ира ждёт у причала.', time: 2 } as const;
+  const other = { ...harbor, text: 'Ира ждёт на башне.', time: 3 };
+  const inFlight = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let workerCalls = 0;
+  const mock = mockGeneration(async (_url, init) => {
+    workerCalls++;
+    const { messages, stream, tools } = JSON.parse(String(init?.body)) as { messages: { content: string }[]; stream: boolean; tools?: unknown[] };
+    expect(stream).toBe(false);
+    expect(tools).toBeUndefined();
+    const source = JSON.parse(messages[1]!.content) as { previous: ChatSceneState | null; dialogue: { text: string }[] };
+    expect(source.previous).toBeNull();
+    if (source.dialogue.at(-1)?.text === harbor.text) {
+      if (workerCalls === 1) {
+        inFlight.resolve();
+        await new Promise<never>((_resolve, reject) => {
+          const signal = init?.signal;
+          signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      }
+      await release.promise;
+      return sceneCompletion();
+    }
+    expect(source.dialogue.at(-1)?.text).toBe(other.text);
+    return sceneCompletion({ ...harborScene, location: 'Башня', situation: other.text });
+  });
+  try {
+    const saved = await save({ revision: created.revision, messages: [player, harbor] });
+    await Promise.race([inFlight.promise, Bun.sleep(2000).then(() => { throw new Error('Worker did not start'); })]);
+    expect((await prompt()).scene).toBeUndefined();
+    await restartWithSceneWorker();
+    release.resolve();
+    expect(await waitForScene(prompt, 'Гавань')).toEqual({ throughMessageId: 2, state: harborScene });
+    expect((await prompt('&replace=2')).scene).toBeUndefined();
+
+    const regenerated = await save({ revision: saved.revision, messages: [player, other], replaceId: 2 });
+    const selectedScene = (await prompt()).scene;
+    expect(selectedScene && sceneSnapshotData(selectedScene.state).location).not.toBe('Гавань');
+    await waitForScene(prompt, 'Башня');
+    expect((await readWorkers(cookie)).recentSceneResults).toEqual([{
+      chatId: created.id, chatTitle: created.title, createdAt: expect.any(Number),
+      state: { ...harborScene, location: 'Башня', situation: other.text },
+    }]);
+    const restored = await request(`${path}/reply-variant`, { method: 'PUT', cookie, body: { revision: regenerated.revision, replyId: 2, index: 0 } });
+    expect(restored.status).toBe(200);
+    const { revision, messages } = await restored.json() as SavedChat;
+    const currentWorker = await request(`${path}/workers?details=1`, { cookie });
+    expect(await currentWorker.json()).toMatchObject({ workers: [{ snapshot: { throughMessageId: 2, state: harborScene } }] });
+    const followUp = { id: 3, role: 'user', text: 'Спрашиваю Иру про ключ.', time: 4 } as const;
+    const next = await save({ revision, messages: [...messages, followUp] });
+    const scene = (await prompt()).scene;
+    expect(scene && sceneSnapshotData(scene.state).location).toBe('Гавань');
+    expect(workerCalls).toBe(3);
+    expect((await request(path, { method: 'DELETE', cookie, body: { revision: next.revision } })).status).toBe(204);
+    expect(db.query('SELECT * FROM chat_scene_states').all()).toEqual([]);
+  } finally {
+    release.resolve();
+    mock.mockRestore();
+  }
+});
+
+test('includes a public scene snapshot in the next GM request and persists the exact state in its log', async () => {
+  await restartWithSceneWorker();
+  await register('scene-gm');
+  const cookie = sessionCookie(await login('scene-gm')).token;
+  await saveGenerationPreset(cookie, 'openai', 'scene-gm-key');
+  await updateSceneWorker(cookie, { enabled: true });
+  const created = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const path = `/chats/${created.id}`;
+  const player = { id: 1, role: 'user', text: 'Я иду к причалу.', time: 1 } as const;
+  const saved = await (await request(path, { method: 'PUT', cookie, body: { revision: created.revision, messages: [player], gmMode: true } })).json() as SavedChat;
+  const secret = 'Ира тайно охраняет тоннель.';
+  let gmCalls = 0;
+  const mock = mockGeneration((_url, init) => {
+    const { messages, stream } = JSON.parse(String(init?.body)) as { messages: { content: string }[]; stream: boolean };
+    if (!stream) {
+      expect(JSON.stringify(messages)).not.toContain(secret);
+      return sceneCompletion();
+    }
+    if (++gmCalls === 2) expect(messages.some(({ content }) => content.includes(JSON.stringify(harborScene)))).toBe(true);
+    return gmProviderStream('', [{ name: 'publishScene', arguments: { text: harborScene.situation, notes: secret } }]);
+  });
+  try {
+    const first = await request(`${path}/gm-reply`, { method: 'POST', cookie, body: { revision: saved.revision } });
+    expect(first.status).toBe(200);
+    const { messages, revision } = await first.json() as SavedChat;
+    const prompt = async () => (await request(`/settings/instructions/active?chat=${created.id}`, { cookie })).json() as Promise<ActiveChatInstruction>;
+    await waitForScene(prompt, 'Гавань');
+    const followUp = { id: 3, role: 'user', text: 'Подхожу к Ире.', time: 3 };
+    const next = await (await request(path, { method: 'PUT', cookie, body: { revision, messages: [...messages, followUp] } })).json() as SavedChat;
+    const second = await request(`${path}/gm-reply`, { method: 'POST', cookie, body: { revision: next.revision } });
+    expect(second.status).toBe(200);
+    const published = await second.json() as SavedChat;
+    const applied = published.activity?.find(({ promptId }) => promptId === 3)?.entries.find(({ kind }) => kind === 'scene');
+    expect(applied?.details).toEqual({ throughMessageId: 2, state: harborScene });
+  } finally {
+    mock.mockRestore();
+  }
+});
+
+test('manages scene workers per account, retries with the selected preset, and cancels running work when disabled', async () => {
+  await restartWithSceneWorker();
+  await register('workers-owner');
+  await register('workers-other');
+  const owner = sessionCookie(await login('workers-owner')).token;
+  const other = sessionCookie(await login('workers-other')).token;
+  expect((await request(workersPath)).status).toBe(401);
+  expect((await readWorkers(owner)).scene).toEqual({ enabled: false, presetId: null, mode: 'standard', instruction: '', triggers: defaultSceneWorkerTriggers,
+    queued: 0, running: 0, failed: 0, lastError: null, lastCompletedAt: null });
+  await updateSceneWorker(owner, { enabled: true });
+  const created = await (await request('/chats', { method: 'POST', cookie: owner })).json() as SavedChat;
+  const path = `/chats/${created.id}`;
+  const chatWorkers = async (details = false) => {
+    const response = await request(`${path}/workers${details ? '?details=1' : ''}`, { cookie: owner });
+    expect(response.status).toBe(200);
+    return response.json() as Promise<ChatWorkersStatus>;
+  };
+  expect((await request(`${path}/workers?details=1`, { cookie: other })).status).toBe(404);
+  expect(await chatWorkers()).toEqual({ workers: [{ id: 'scene', phase: 'idle', error: null }] });
+  expect((await chatWorkers(true)).workers[0]?.snapshot).toBeNull();
+  const save = async (revision: number, messages: ChatMessage[]) => {
+    const response = await request(path, { method: 'PUT', cookie: owner, body: { revision, messages } });
+    expect(response.status).toBe(200);
+    return response.json() as Promise<SavedChat>;
+  };
+  const prompt = async () => (await request(`/settings/instructions/active?chat=${created.id}`, { cookie: owner })).json() as Promise<ActiveChatInstruction>;
+  const saved = await save(created.revision, [
+    { id: 1, role: 'user', text: 'Ищу Иру.', time: 1 }, { id: 2, role: 'assistant', text: harborScene.situation, time: 2 },
+  ]);
+  for (let attempt = 0; attempt < 40 && !(await readWorkers(owner)).scene.failed; attempt++) await Bun.sleep(50);
+  expect((await readWorkers(owner)).scene).toMatchObject({ failed: 1, lastError: 'missing_preset' });
+  expect((await chatWorkers(true)).workers[0]).toEqual({ id: 'scene', phase: 'failed', error: 'missing_preset', snapshot: null });
+  expect((await readWorkers(other)).scene).toMatchObject({ enabled: false, failed: 0, lastError: null });
+  const presetId = await saveGenerationPreset(owner, 'openai', 'fixture-worker-key', 'scene-model');
+  const activePresetId = await saveGenerationPreset(owner, 'openrouter', 'fixture-chat-key', 'chat-model');
+  expect((await request(`${workersPath}/scene`, { method: 'PUT', cookie: other, body: { presetId } })).status).toBe(404);
+  expect(await updateSceneWorker(owner, { presetId })).toMatchObject({ scene: { enabled: true, presetId }, activePresetId });
+
+  let calls = 0;
+  const started = Promise.withResolvers<void>();
+  const canceled = Promise.withResolvers<void>();
+  const mock = mockGeneration(async (_url, init) => {
+    expect(JSON.parse(String(init?.body)).model).toBe('scene-model');
+    if (++calls > 1) {
+      started.resolve();
+      const signal = init?.signal;
+      await new Promise<never>((_resolve, reject) => signal?.addEventListener('abort', () => {
+        canceled.resolve();
+        reject(signal.reason);
+      }, { once: true }));
+    }
+    return sceneCompletion();
+  });
+  try {
+    const retried = await request(`${workersPath}/scene/retry`, { method: 'POST', cookie: owner });
+    expect(retried.status).toBe(200);
+    expect((await retried.json() as WorkersState).scene).toMatchObject({ queued: 1, failed: 0 });
+    await waitForScene(prompt, 'Гавань');
+    expect((await readWorkers(owner)).scene.lastCompletedAt).toBeNumber();
+    expect((await readWorkers(owner)).recentSceneResults).toMatchObject([{ chatId: created.id, state: harborScene }]);
+    expect((await chatWorkers(true)).workers[0]).toEqual({ id: 'scene', phase: 'idle', error: null,
+      snapshot: { createdAt: expect.any(Number), throughMessageId: 2, state: harborScene } });
+    expect((await readWorkers(other)).recentSceneResults).toEqual([]);
+    await save(saved.revision, [...saved.messages, { id: 3, role: 'user', text: 'Спрашиваю про ключ.', time: 3 },
+      { id: 4, role: 'assistant', text: 'Ира показывает на лодку.', time: 4 }]);
+    await Promise.race([started.promise, Bun.sleep(2000).then(() => { throw new Error('The new job did not start'); })]);
+    expect((await readWorkers(owner)).scene.running).toBe(1);
+    expect((await chatWorkers()).workers[0]?.phase).toBe('running');
+    expect((await updateSceneWorker(owner, { enabled: false })).scene).toMatchObject({ enabled: false, queued: 0, running: 0, failed: 0 });
+    expect(await chatWorkers(true)).toEqual({ workers: [] });
+    await Promise.race([canceled.promise, Bun.sleep(2000).then(() => { throw new Error('The running job was not canceled'); })]);
+    expect((await prompt()).scene).toBeUndefined();
+    await restartWithSceneWorker();
+    expect((await readWorkers(owner)).scene).toMatchObject({ enabled: false, presetId, lastCompletedAt: expect.any(Number) });
+    await updateSceneWorker(owner, { enabled: true });
+    expect((await prompt()).scene).toEqual({ state: harborScene, throughMessageId: 2 });
+  } finally {
+    mock.mockRestore();
+  }
+}, 10_000);
+
+test('tracks only custom fields in custom mode and keeps the instruction when switching to standard mode', async () => {
+  await restartWithSceneWorker();
+  await register('scene-instruction-owner');
+  const cookie = sessionCookie(await login('scene-instruction-owner')).token;
+  await saveGenerationPreset(cookie, 'openai', 'scene-instruction-key');
+  await updateSceneWorker(cookie, { enabled: true });
+  const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const path = `/chats/${chat.id}`;
+  const prompt = async () => (await request(`/settings/instructions/active?chat=${chat.id}`, { cookie })).json() as Promise<ActiveChatInstruction>;
+  const messages: ChatMessage[] = [
+    { id: 1, role: 'user', text: 'Кто нашёл ключ?', time: 1 }, { id: 2, role: 'assistant', text: 'Ира ждёт у причала с ключом.', time: 2 },
+  ];
+  const instruction = 'Отслеживай key_holder и promise_fulfilled.';
+  const tracked = { key_holder: 'Ира', promise_fulfilled: null };
+  let workerCalls = 0;
+  const mock = mockGeneration((_url, init) => {
+    const { messages } = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+    if (++workerCalls === 1) {
+      expect(messages[0]?.content).not.toContain(instruction);
+      return sceneCompletion();
+    }
+    expect(messages[0]?.content).toContain(instruction);
+    expect(messages[0]?.content).not.toContain('openThreads');
+    expect(JSON.parse(messages[1]!.content)).toMatchObject({ previous: null,
+      dialogue: [{ role: 'user' }, { role: 'assistant' }, { role: 'user' }, { role: 'assistant' }] });
+    return sceneCompletion(tracked);
+  });
+  try {
+    const first = await request(path, { method: 'PUT', cookie, body: { revision: chat.revision, messages } });
+    expect(first.status).toBe(200);
+    const saved = await first.json() as SavedChat;
+    expect((await waitForScene(prompt, 'Гавань')).state).toEqual(harborScene);
+    expect((await request(`${workersPath}/scene`, { method: 'PUT', cookie, body: { instruction: 'a'.repeat(sceneWorkerInstructionLimit + 1) } })).status).toBe(400);
+    expect((await request(`${workersPath}/scene`, { method: 'PUT', cookie, body: { mode: 'custom' } })).status).toBe(400);
+    expect((await updateSceneWorker(cookie, { mode: 'custom', instruction: `  ${instruction}\n` })).scene)
+      .toMatchObject({ mode: 'custom', instruction, lastCompletedAt: null });
+    expect((await prompt()).scene).toBeUndefined();
+    const next = await request(path, { method: 'PUT', cookie, body: { revision: saved.revision, messages: [
+      ...saved.messages, { id: 3, role: 'user', text: 'Я подхожу к Ире.', time: 3 },
+      { id: 4, role: 'assistant', text: 'Ира показывает ключ.', time: 4 },
+    ] } });
+    expect(next.status).toBe(200);
+    expect(await waitForScene(prompt, (state) => 'fields' in state)).toEqual({ throughMessageId: 4, state: { fields: tracked } });
+    expect((await readWorkers(cookie)).recentSceneResults[0]?.state).toEqual({ fields: tracked });
+    await restartWithSceneWorker();
+    expect((await readWorkers(cookie)).scene).toMatchObject({ mode: 'custom', instruction });
+    expect((await updateSceneWorker(cookie, { mode: 'standard' })).scene).toMatchObject({ mode: 'standard', instruction });
+    expect((await prompt()).scene).toEqual({ throughMessageId: 2, state: harborScene });
+    await updateSceneWorker(cookie, { mode: 'custom' });
+    expect((await prompt()).scene).toEqual({ throughMessageId: 4, state: { fields: tracked } });
+  } finally {
+    mock.mockRestore();
+  }
+}, 10_000);
+
+test.each([false, true])('uses a before-reply scene snapshot when GM mode is %s without running the preview', async (gmMode) => {
+  await restartWithSceneWorker();
+  await register('scene-before-owner');
+  const cookie = sessionCookie(await login('scene-before-owner')).token;
+  await saveGenerationPreset(cookie, 'openai', 'scene-before-key');
+  expect((await updateSceneWorker(cookie, { enabled: true, triggers: { beforeReply: true, afterReply: false } })).scene.triggers)
+    .toEqual({ ...defaultSceneWorkerTriggers, beforeReply: true, afterReply: false });
+  const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const path = `/chats/${chat.id}`;
+  const player = { id: 1, role: 'user', text: 'Я попробую забрать ключ.', time: 1 } as const;
+  const saved = await (await request(path, { method: 'PUT', cookie, body: { revision: chat.revision, messages: [player], gmMode } })).json() as SavedChat;
+  const jobRuns: string[] = [];
+  const mock = mockGeneration((_url, init) => {
+    const { messages, stream } = JSON.parse(String(init?.body)) as { messages: { content: string }[]; stream: boolean };
+    if (stream) {
+      jobRuns.push('gm');
+      expect(messages.some(({ content }) => content.includes(JSON.stringify(harborScene)))).toBe(true);
+      return gmProviderStream('', [{ name: 'publishScene', arguments: { text: 'Ира ждёт.' } }]);
+    }
+    jobRuns.push('scene');
+    expect(messages[0]?.content).toContain('Treat intentions and proposed actions as pending.');
+    expect(JSON.parse(messages[1]!.content).dialogue).toEqual([{ role: 'user', text: player.text }]);
+    return sceneCompletion();
+  });
+  try {
+    const preview = await request(`/settings/instructions/active?chat=${chat.id}`, { cookie });
+    expect((await preview.json() as ActiveChatInstruction).scene).toBeUndefined();
+    expect((await readWorkers(cookie)).scene).toMatchObject({ queued: 0, running: 0 });
+    const response = await request(`${path}/${gmMode ? 'gm-reply' : 'reply-prompt'}`, { method: 'POST', cookie, body: { revision: saved.revision } });
+    expect(response.status).toBe(200);
+    if (gmMode) {
+      const result = await response.json() as SavedChat;
+      expect(result.activity?.[0]?.entries.find(({ kind }) => kind === 'scene')?.details).toEqual({ throughMessageId: 1, state: harborScene });
+    } else {
+      expect((await response.json() as ActiveChatInstruction).scene).toEqual({ throughMessageId: 1, state: harborScene });
+      expect((await request(path, { method: 'PUT', cookie, body: { revision: saved.revision, messages: [player,
+        { id: 2, role: 'assistant', text: 'Ира ждёт.', time: 2 },
+      ] } })).status).toBe(200);
+    }
+    expect((await readWorkers(cookie)).scene).toMatchObject({ queued: 0, running: 0 });
+    expect(jobRuns).toEqual(gmMode ? ['scene', 'gm'] : ['scene']);
+  } finally {
+    mock.mockRestore();
+  }
+});
+
+test('applies regeneration, variant selection, and history editing triggers independently', async () => {
+  await restartWithSceneWorker();
+  await register('scene-trigger-owner');
+  const cookie = sessionCookie(await login('scene-trigger-owner')).token;
+  await saveGenerationPreset(cookie, 'openai', 'scene-trigger-key');
+  await updateSceneWorker(cookie, { enabled: true, triggers: { regenerate: false, variantChanged: false, historyEdited: false } });
+  expect((await request(`${workersPath}/scene`, { method: 'PUT', cookie, body: { triggers: { regenerate: 'invalid' } } })).status).toBe(400);
+  const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const path = `/chats/${chat.id}`;
+  const player = { id: 1, role: 'user', text: 'Где Ира?', time: 1 } as const;
+  const original = { id: 2, role: 'assistant', text: 'У причала.', time: 2 } as const;
+  const variant = { ...original, text: 'На башне.', time: 3 };
+  const save = async (revision: number, reply: ChatMessage, replaceId?: number) => {
+    const response = await request(path, { method: 'PUT', cookie, body: { revision, messages: [player, reply], replaceId } });
+    expect(response.status).toBe(200);
+    return response.json() as Promise<SavedChat>;
+  };
+  const select = async (revision: number, index: number) => {
+    const response = await request(`${path}/reply-variant`, { method: 'PUT', cookie, body: { revision, replyId: 2, index } });
+    expect(response.status).toBe(200);
+    return response.json() as Promise<SavedChat>;
+  };
+  const prompt = async () => (await request(`/settings/instructions/active?chat=${chat.id}`, { cookie })).json() as Promise<ActiveChatInstruction>;
+  const calls: string[] = [];
+  const mock = mockGeneration((_url, init) => {
+    const { messages } = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+    const location = JSON.parse(messages[1]!.content).dialogue.at(-1).text as string;
+    calls.push(location);
+    return sceneCompletion({ ...harborScene, location });
+  });
+  try {
+    const first = await save(chat.revision, original);
+    await waitForScene(prompt, original.text);
+    const regenerated = await save(first.revision, variant, 2);
+    expect((await readWorkers(cookie)).scene).toMatchObject({ queued: 0, running: 0 });
+    expect((await prompt()).scene).toBeUndefined();
+    const restored = await select(regenerated.revision, 0);
+    await updateSceneWorker(cookie, { triggers: { variantChanged: true } });
+    const switched = await select(restored.revision, 1);
+    await waitForScene(prompt, variant.text);
+    const edited = await save(switched.revision, { ...variant, text: 'В саду.', edited: true });
+    expect((await prompt()).scene).toBeUndefined();
+    expect((await readWorkers(cookie)).scene).toMatchObject({ queued: 0, running: 0 });
+    await updateSceneWorker(cookie, { triggers: { historyEdited: true } });
+    await save(edited.revision, { ...variant, text: 'В архиве.', edited: true });
+    await waitForScene(prompt, 'В архиве.');
+    expect(calls).toEqual([original.text, variant.text, 'В архиве.']);
+  } finally {
+    mock.mockRestore();
+  }
+}, 10_000);
+
+test('continues the reply when the before-worker wait expires and lets the queued snapshot finish', async () => {
+  await restartWithSceneWorker();
+  await register('scene-wait-owner');
+  const cookie = sessionCookie(await login('scene-wait-owner')).token;
+  await saveGenerationPreset(cookie, 'openai', 'scene-wait-key');
+  await updateSceneWorker(cookie, { enabled: true, triggers: { beforeReply: true } });
+  const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const path = `/chats/${chat.id}`;
+  const saved = await (await request(path, { method: 'PUT', cookie, body: { revision: chat.revision, messages: [
+    { id: 1, role: 'user', text: 'Ищу Иру.', time: 1 },
+  ] } })).json() as SavedChat;
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const mock = mockGeneration(async () => { started.resolve(); await release.promise; return sceneCompletion(); });
+  const budget = new AbortController();
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  const clock = spyOn(AbortSignal, 'timeout').mockImplementation((ms) => ms === sceneWorkerBeforeWaitSeconds * 1000 ? budget.signal : timeout(ms));
+  try {
+    const pending = request(`${path}/reply-prompt`, { method: 'POST', cookie, body: { revision: saved.revision } });
+    await Promise.race([started.promise, Bun.sleep(2000).then(() => { throw new Error('The before-reply task did not start'); })]);
+    budget.abort();
+    const response = await pending;
+    expect(response.status).toBe(200);
+    expect((await response.json() as ActiveChatInstruction).scene).toBeUndefined();
+    release.resolve();
+    const prompt = async () => (await request(`/settings/instructions/active?chat=${chat.id}`, { cookie })).json() as Promise<ActiveChatInstruction>;
+    expect(await waitForScene(prompt, 'Гавань')).toEqual({ throughMessageId: 1, state: harborScene });
+  } finally {
+    release.resolve();
+    clock.mockRestore();
+    mock.mockRestore();
+  }
+});
 
 test('counts the rendered chat draft with OpenRouter and falls back for a custom model alias', async () => {
   await register('token-count-owner');

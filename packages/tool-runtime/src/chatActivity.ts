@@ -1,9 +1,13 @@
-import type { ChatActivityEntry, ChatInstructionDetails } from '@kuroko/contracts/chat';
+import { sceneSnapshotData, type ChatActivityEntry, type ChatInstructionDetails, type ChatSceneContext } from '@kuroko/contracts/chat';
 import type { JsonObject, LlmCompletion, LlmRequest } from '@kuroko/contracts/llm';
 
 export function chatInstructionActivity(instruction: string): ChatActivityEntry {
   const details = { instruction, systemOnly: true } satisfies ChatInstructionDetails;
   return { id: '0', kind: 'instruction', status: 'completed', time: Date.now(), details };
+}
+
+export function chatSceneActivity({ state, throughMessageId }: ChatSceneContext): ChatActivityEntry {
+  return { id: '0/1', kind: 'scene', status: 'completed', time: Date.now(), details: { state: sceneSnapshotData(state), throughMessageId } };
 }
 
 export function createChatActivity<T>(report: (entry: ChatActivityEntry) => T) {

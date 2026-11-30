@@ -5,9 +5,61 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase } from './database';
+import { migrateDatabase } from './migrations';
 import { createProviderKeyStore } from '../connection/providerKeyStore';
 import { createPersonaStore } from '../personas/personaStore';
 import { createWorldSearchSettingsStore } from '../realms/semantic/settingsStore';
+
+test.each(['trigger', 'job_trigger'])('keeps scene jobs when migrating the version 40 column %s', (column) => {
+  const directory = mkdtempSync(join(tmpdir(), 'kuroko-scene-migration-'));
+  const path = join(directory, 'test.sqlite');
+  const vaultKey = randomBytes(32);
+  try {
+    const old = openDatabase(path, vaultKey);
+    try {
+      old.exec(`
+        INSERT INTO users (id, username, username_key, password_hash) VALUES (1, 'owner', 'owner', 'test-hash');
+        INSERT INTO chats (id, user_id, title, updated_at, revision, messages_json) VALUES ('chat', 1, 'Scene', 1, 0, '[]');
+        INSERT INTO chat_scene_jobs (chat_id, source_key, message_count, run_at, job_trigger) VALUES ('chat', 'source', 1, 123, 'beforeReply');
+        ALTER TABLE scene_worker_settings DROP COLUMN tracking_mode;
+        PRAGMA user_version = 40;
+      `);
+      if (column === 'trigger') old.exec('ALTER TABLE chat_scene_jobs RENAME COLUMN job_trigger TO "trigger"');
+    } finally {
+      old.close();
+    }
+    const migrated = openDatabase(path, vaultKey);
+    try {
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 42 });
+      expect(migrated.query('SELECT chat_id, source_key, message_count, run_at, job_trigger FROM chat_scene_jobs').all())
+        .toEqual([{ chat_id: 'chat', source_key: 'source', message_count: 1, run_at: 123, job_trigger: 'beforeReply' }]);
+    } finally {
+      migrated.close();
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('keeps saved instructions and chooses their tracking mode when upgrading version 41', () => {
+  const vaultKey = randomBytes(32);
+  const db = openDatabase(':memory:', vaultKey);
+  try {
+    db.exec(`
+      ALTER TABLE scene_worker_settings DROP COLUMN tracking_mode;
+      INSERT INTO users (id, username, username_key, password_hash) VALUES
+        (1, 'standard', 'standard', 'hash'), (2, 'custom', 'custom', 'hash');
+      INSERT INTO scene_worker_settings (user_id, enabled, instruction) VALUES (1, 1, ''), (2, 1, 'Track key_holder.');
+      PRAGMA user_version = 41;
+    `);
+    migrateDatabase(db, vaultKey);
+    expect(db.query('SELECT tracking_mode, instruction FROM scene_worker_settings ORDER BY user_id').all()).toEqual([
+      { tracking_mode: 'standard', instruction: '' }, { tracking_mode: 'custom', instruction: 'Track key_holder.' },
+    ]);
+  } finally {
+    db.close();
+  }
+});
 
 test('moves the saved embedding configuration into an active preset and retains the world index', () => {
   const directory = mkdtempSync(join(tmpdir(), 'kuroko-embedding-presets-'));
@@ -20,6 +72,7 @@ test('moves the saved embedding configuration into an active preset and retains 
       old.run("INSERT INTO users (username, username_key, password_hash) VALUES ('world-owner', 'world-owner', 'hash')");
       keyId = createProviderKeyStore(old, vaultKey).create(1, 'openrouter', 'Embeddings', 'fixture-secret')!.id;
       old.exec(`
+        DROP TABLE scene_worker_settings; DROP TABLE chat_scene_jobs; DROP TABLE chat_scene_states;
         ALTER TABLE agents DROP COLUMN enabled;
         DROP TABLE frontend_plugins; DROP TRIGGER world_index_cleanup_realm; DROP TABLE world_index_cleanup; ALTER TABLE tool_presets DROP COLUMN revision;
         DROP TABLE world_search_presets;
@@ -78,6 +131,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
   try {
     const old = openDatabase(path, vaultKey);
     try {
+      old.exec('DROP TABLE scene_worker_settings; DROP TABLE chat_scene_jobs; DROP TABLE chat_scene_states');
       old.exec('ALTER TABLE agents DROP COLUMN enabled');
       old.exec('DROP TABLE frontend_plugins; DROP TRIGGER world_index_cleanup_realm; DROP TABLE world_index_cleanup; ALTER TABLE tool_presets DROP COLUMN revision');
       old.exec('DROP TABLE default_personas; DROP TABLE world_personas; DROP TABLE chat_personas; DROP TABLE chat_author_avatars');
@@ -151,7 +205,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
 
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 36 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 42 });
       expect(migrated.query('SELECT * FROM chat_author_avatars').all()).toEqual([]);
       const personas = createPersonaStore(migrated);
       expect(personas.selection(1)).toEqual({ id: null });
@@ -226,6 +280,9 @@ test('imports a previously shared encrypted key into separate provider managers 
       store.create(1, 'openai', 'Unlinked key', 'test-unlinked-value');
       old.exec(`
         DROP TRIGGER world_index_cleanup_realm;
+        DROP TABLE scene_worker_settings;
+        DROP TABLE chat_scene_jobs;
+        DROP TABLE chat_scene_states;
         DROP TABLE frontend_plugins;
         DROP TABLE world_index_cleanup;
         DROP TABLE world_search_presets;

@@ -36,6 +36,7 @@ const shutdown = new AbortController();
 
 createApp({ db, vaultKey, secureCookie, pluginPolicy, trustProxy: process.env.TRUST_PROXY, webDir,
   tokenizerCacheDir: join(dataDir, 'tokenizers'),
+  sceneWorkerSignal: shutdown.signal,
   worldSearch: { services: readWorldSearchServices(process.env, dataDir), signal: shutdown.signal },
 }).listen(port, host, (error) => {
   if (error) {

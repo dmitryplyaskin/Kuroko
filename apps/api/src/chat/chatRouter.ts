@@ -1,7 +1,7 @@
 import { readAvatar } from '@kuroko/contracts/avatar';
 import {
   chatActivityKinds, chatActivityStatuses, chatReplyPrompt, readChatTitle,
-  type ChatActivityEntry, type ChatActivityTurn, type ChatMessage, type ChatReasoningBlock, type ChatReplyContext, type ChatSnapshot, type ChatToolCall,
+  type ChatActivityEntry, type ChatActivityTurn, type ChatMessage, type ChatReasoningBlock, type ChatReplyContext, type ChatReplyRequest, type ChatSnapshot, type ChatToolCall,
   type ChatLogTokenBreakdowns, type ChatTokenCount, type SavedChat,
 } from '@kuroko/contracts/chat';
 import { isModelId, isProvider } from '@kuroko/contracts/connectionSettings';
@@ -10,6 +10,7 @@ import { isWorldBinding } from '@kuroko/contracts/instructions';
 import { isPersonaId } from '@kuroko/contracts/personas';
 import { isVariableName, isVariableValue } from '@kuroko/contracts/variables';
 import { Router } from 'express';
+import type { createChatPrompt } from '../instructions/chatPrompt';
 import { PromptTemplateError } from '../instructions/promptTemplate';
 import { jsonObject, jsonValue, record } from '../llm/json';
 import { LlmError } from '../llm/llmErrors';
@@ -17,11 +18,15 @@ import { isToolCallId, isToolName } from '../llm/readLlmRequest';
 import type { createChatStore } from './chatStore';
 import type { createChatStatus } from './chatStatus';
 import { GmReplyError, type createGmReply } from './gmReply';
+import type { createSceneWorker } from './sceneWorker';
 
 export function createChatRouter(
   store: ReturnType<typeof createChatStore>, gmReply: ReturnType<typeof createGmReply>, status: ReturnType<typeof createChatStatus>,
   countTokens: (userId: number, chat: SavedChat, draft: string, signal: AbortSignal) => Promise<ChatTokenCount>,
   archivedTokens: (userId: number, chat: SavedChat, signal: AbortSignal) => Promise<ChatLogTokenBreakdowns>,
+  preparePrompt: ReturnType<typeof createChatPrompt>,
+  beforeReply: ReturnType<typeof createSceneWorker>['beforeReply'],
+  workerStatus: ReturnType<typeof createSceneWorker>['statusForChat'],
 ) {
   const router = Router();
   const activeGmTurns = new Set<string>();
@@ -58,6 +63,11 @@ export function createChatRouter(
     const userId: number = response.locals.user.id;
     const chat = store.find(userId, request.params.id);
     if (chat) response.json(status(userId, chat));
+    else response.status(404).json(errorBody('chat_not_found'));
+  });
+  router.get('/:id/workers', (request, response) => {
+    const result = workerStatus(response.locals.user.id, request.params.id, request.query.details === '1');
+    if (result) response.json(result);
     else response.status(404).json(errorBody('chat_not_found'));
   });
   router.post('/:id/token-count', async (request, response) => {
@@ -185,14 +195,43 @@ export function createChatRouter(
     else if (result === 'conflict') response.status(409).json(errorBody('chat_conflict'));
     else response.json(result);
   });
+  router.post('/:id/reply-prompt', async (request, response) => {
+    const { id } = request.params;
+    const userId: number = response.locals.user.id;
+    const input = readReplyRequest(request.body);
+    if (!input) { response.status(400).json(errorBody('invalid_request')); return; }
+    const { revision, replaceId } = input;
+    const chat = store.find(userId, id);
+    if (!chat) { response.status(404).json(errorBody('chat_not_found')); return; }
+    if (chat.gmMode || chat.revision !== revision || !chatReplyPrompt(chat.messages, replaceId)) {
+      response.status(409).json(errorBody('chat_conflict'));
+      return;
+    }
+    const history = replaceId === undefined ? chat.messages : chat.messages.slice(0, -1);
+    const controller = new AbortController();
+    const disconnect = () => controller.abort();
+    response.once('close', disconnect);
+    try {
+      await beforeReply(userId, id, history, replaceId !== undefined, controller.signal);
+      if (controller.signal.aborted || response.destroyed) return;
+      if (store.find(userId, id)?.revision !== revision) { response.status(409).json(errorBody('chat_conflict')); return; }
+      response.json(preparePrompt(userId, chat, history));
+    } catch (error) {
+      if (!(error instanceof PromptTemplateError)) throw error;
+      response.status(422).json(error.body);
+    } finally {
+      response.off('close', disconnect);
+    }
+  });
   router.post('/:id/gm-reply', async (request, response) => {
     const { id } = request.params;
     const userId: number = response.locals.user.id;
-    const { revision, replaceId } = record(request.body) ?? {};
-    if (!nonNegativeInteger(revision) || (replaceId !== undefined && !nonNegativeInteger(replaceId))) {
+    const input = readReplyRequest(request.body);
+    if (!input) {
       response.status(400).json(errorBody('invalid_request'));
       return;
     }
+    const { revision, replaceId } = input;
     const chat = store.find(userId, id);
     if (!chat) {
       response.status(404).json(errorBody('chat_not_found'));
@@ -206,10 +245,15 @@ export function createChatRouter(
     const controller = new AbortController();
     const disconnect = () => controller.abort();
     const timeout = AbortSignal.timeout(300_000);
+    const signal = AbortSignal.any([controller.signal, timeout]);
     response.once('close', disconnect);
     activeGmTurns.add(id);
     try {
-      const result = await gmReply.generate(userId, chat, AbortSignal.any([controller.signal, timeout]), replaceId);
+      const history = replaceId === undefined ? chat.messages : chat.messages.slice(0, -1);
+      await beforeReply(userId, id, history, replaceId !== undefined, signal);
+      if (controller.signal.aborted || response.destroyed) return;
+      if (store.find(userId, id)?.revision !== revision) { response.status(409).json(errorBody('chat_conflict')); return; }
+      const result = await gmReply.generate(userId, chat, signal, replaceId);
       if (controller.signal.aborted || response.destroyed) return;
       if (result === 'missing') response.status(404).json(errorBody('chat_not_found'));
       else if (result === 'conflict') response.status(409).json(errorBody('chat_conflict'));
@@ -228,6 +272,11 @@ export function createChatRouter(
     }
   });
   return router;
+}
+
+function readReplyRequest(value: unknown): ChatReplyRequest | undefined {
+  const { revision, replaceId } = record(value) ?? {};
+  if (nonNegativeInteger(revision) && (replaceId === undefined || nonNegativeInteger(replaceId))) return { revision, replaceId };
 }
 
 function readSnapshot(value: unknown): ChatSnapshot | undefined {

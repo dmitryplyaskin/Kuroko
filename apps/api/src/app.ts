@@ -25,10 +25,11 @@ const handleError: ErrorRequestHandler = (error: unknown, _request, response, ne
 };
 
 type AppOptions = { db: Database; vaultKey: Buffer; secureCookie: boolean; trustProxy?: string; webDir?: string;
-  tokenizerCacheDir?: string; pluginPolicy?: PluginPolicy;
+  tokenizerCacheDir?: string; pluginPolicy?: PluginPolicy; sceneWorkerSignal?: AbortSignal;
   worldSearch?: { services: WorldSearchServices; signal: AbortSignal } };
 
-export function createApp({ db, vaultKey, secureCookie, trustProxy, webDir, worldSearch, tokenizerCacheDir, pluginPolicy = { mode: 'disabled', allowlist: [] } }: AppOptions) {
+export function createApp({ db, vaultKey, secureCookie, trustProxy, webDir, worldSearch, tokenizerCacheDir, sceneWorkerSignal,
+  pluginPolicy = { mode: 'disabled', allowlist: [] } }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   if (trustProxy) {
@@ -45,7 +46,7 @@ export function createApp({ db, vaultKey, secureCookie, trustProxy, webDir, worl
       return;
     }
     next();
-  }, createApiRouter(db, vaultKey, secureCookie, worldSearch, tokenizerCacheDir, pluginPolicy), (_request, response) => {
+  }, createApiRouter(db, vaultKey, secureCookie, worldSearch, tokenizerCacheDir, pluginPolicy, sceneWorkerSignal), (_request, response) => {
     response.status(404).json(errorBody('api_route_not_found'));
   });
 

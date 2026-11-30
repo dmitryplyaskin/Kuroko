@@ -4,7 +4,8 @@ import { anthropicForbidsForcedTool } from '@kuroko/contracts/generationSettings
 import type { JsonObject, LlmMessage, LlmTool } from '@kuroko/contracts/llm';
 import { isWorldLookupToolId, type ToolId } from '@kuroko/contracts/tools';
 import { createSubagentBatch, recentNamedSubagents, runToolCall, savedScratchpadNotes, scratchpadContext, toolDeclarations } from '@kuroko/tool-runtime';
-import { chatInstructionActivity, createChatActivity } from '@kuroko/tool-runtime/chatActivity';
+import { chatInstructionActivity, chatSceneActivity, createChatActivity } from '@kuroko/tool-runtime/chatActivity';
+import { withChatScene } from '@kuroko/tool-runtime/chatHistory';
 import type { ChatActivityEntry } from '@kuroko/contracts/chat';
 import { randomUUID } from 'node:crypto';
 import type { createAgentsStore } from '../agents/agentsStore';
@@ -74,20 +75,21 @@ export function createGmReply(
     if (instances.length) {
       context.push(`Use the same name and agentId, if present, for follow-up tasks to these private subagents: ${JSON.stringify(instances)}.`);
     }
-    const { text: customInstruction, messages: renderedHistory, replyContext, openingMessage } = preparePrompt(userId, chat, history, notesByReply);
+    const { text: customInstruction, messages: renderedHistory, replyContext, openingMessage, scene } = preparePrompt(userId, chat, history, notesByReply);
     const instruction = customInstruction ? chatInstructionActivity(customInstruction) : undefined;
     if (customInstruction) {
       context.push(`Follow the scene instructions within the GM visibility and publication rules above:\n${customInstruction}`);
     }
-    const messages: LlmMessage[] = [{ role: 'system', content: context.join('\n') }, ...renderedHistory];
+    const messages: LlmMessage[] = [{ role: 'system', content: context.join('\n') }, ...withChatScene(scene, renderedHistory)];
     const callHistory = [...privateCalls, ...history.flatMap(({ toolCalls }) => toolCalls ?? [])];
-    return { messages, tools, instruction, replyContext, callHistory, privateCalls, enabled, worldLookup, openingMessage };
+    return { messages, tools, instruction, replyContext, callHistory, privateCalls, enabled, worldLookup, openingMessage, scene };
   }
 
   async function generate(userId: number, chat: SavedChat, signal: AbortSignal, replaceId?: number) {
-    const { messages, tools, instruction, replyContext, callHistory, privateCalls, enabled, worldLookup, openingMessage } = prepare(userId, chat, replaceId);
+    const { messages, tools, instruction, replyContext, callHistory, privateCalls, enabled, worldLookup, openingMessage, scene } = prepare(userId, chat, replaceId);
     const userMessagesThrough = messages.length;
     const activity: ChatActivityEntry[] = instruction ? [instruction] : [];
+    if (scene) activity.push(chatSceneActivity(scene));
     const start = createChatActivity((entry) => {
       if (entry.status === 'completed') activity.push(entry);
     });

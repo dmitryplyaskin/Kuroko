@@ -22,6 +22,7 @@
     "./realms": "./src/realms.ts",
     "./tools": "./src/tools.ts",
     "./variables": "./src/variables.ts",
+    "./workers": "./src/workers.ts",
     "./worldSearchSettings": "./src/worldSearchSettings.ts"
   }
 }

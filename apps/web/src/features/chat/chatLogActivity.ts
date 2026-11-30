@@ -120,7 +120,9 @@ export function chatLogTurns(entries: ActivityEntry[], messages: ChatMessage[], 
     if (instruction && text) {
       if (text !== previousInstruction) {
         const row = eventRow({ ...instruction, details: { instruction: text } });
-        if (firstModel?.details.request && typeof counts?.instructionTokens === 'number') row.tokenCount = counts.instructionTokens;
+        if (firstModel?.details.request && typeof counts?.instructionTokens === 'number' && !activity.some(({ kind }) => kind === 'scene')) {
+          row.tokenCount = counts.instructionTokens;
+        }
         if (index === 0) opening.unshift(row);
         else rows.push(row);
       }
@@ -187,6 +189,10 @@ export function logRowPreview({ kind, text, event }: LogRow) {
   if (text) return text;
   if (!event) return '';
   if (kind === 'instruction') return preview(event.details.instruction, 200);
+  if (kind === 'scene') {
+    const state = activityObject(event.details.state);
+    return preview(state?.situation ?? state, 200);
+  }
   if (kind === 'tool') {
     if (event.name === scratchpadToolId) return '';
     const args = preview(event.details.arguments, 140);

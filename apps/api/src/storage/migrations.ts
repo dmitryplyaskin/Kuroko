@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { realmFilterKey, realmTagKeys } from '../realms/realmFilterKeys';
 import { defaultChatTitle, lastMessagePreview } from '../chat/chatSummary';
 
-const latestVersion = 36;
+const latestVersion = 42;
 
 function migrateChatSummaries(db: Database) {
   db.exec(`
@@ -515,6 +515,58 @@ export function migrateDatabase(db: Database, vaultKey: Buffer) {
     `);
 
     if (version < 36) db.exec('ALTER TABLE agents ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))');
+
+    if (version < 37) db.exec(`
+      CREATE TABLE chat_scene_jobs (
+        chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+        source_key TEXT NOT NULL,
+        message_count INTEGER NOT NULL,
+        run_at INTEGER NOT NULL,
+        lease TEXT,
+        failures INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
+      CREATE INDEX chat_scene_jobs_due ON chat_scene_jobs (run_at);
+      CREATE TABLE chat_scene_states (
+        chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+        source_key TEXT NOT NULL,
+        message_count INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        state_json TEXT NOT NULL,
+        PRIMARY KEY (chat_id, source_key)
+      ) STRICT;
+    `);
+
+    if (version < 38) db.exec(`
+      CREATE TABLE scene_worker_settings (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+        preset_id TEXT REFERENCES connection_presets(id) ON DELETE SET NULL,
+        generation INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
+      CREATE INDEX scene_worker_preset ON scene_worker_settings (preset_id);
+      ALTER TABLE chat_scene_jobs ADD COLUMN failure_code TEXT;
+      DELETE FROM chat_scene_jobs;
+    `);
+
+    if (version < 39) db.exec(`
+      ALTER TABLE scene_worker_settings ADD COLUMN instruction TEXT NOT NULL DEFAULT '';
+      ALTER TABLE chat_scene_states ADD COLUMN instruction_key TEXT NOT NULL DEFAULT '';
+    `);
+
+    if (version < 40) db.exec(`
+      ALTER TABLE scene_worker_settings ADD COLUMN triggers_json TEXT NOT NULL DEFAULT '{}';
+      ALTER TABLE chat_scene_jobs ADD COLUMN job_trigger TEXT NOT NULL DEFAULT 'afterReply';
+    `);
+
+    // A running dev server could apply the first version of migration 40 before the column was renamed.
+    if (version === 40 && db.query(`SELECT 1 FROM pragma_table_info('chat_scene_jobs') WHERE name = 'trigger'`).get()) {
+      db.exec('ALTER TABLE chat_scene_jobs RENAME COLUMN "trigger" TO job_trigger');
+    }
+
+    if (version < 42) db.exec(`
+      ALTER TABLE scene_worker_settings ADD COLUMN tracking_mode TEXT NOT NULL DEFAULT 'standard' CHECK (tracking_mode IN ('standard', 'custom'));
+      UPDATE scene_worker_settings SET tracking_mode = 'custom' WHERE instruction <> '';
+    `);
 
     if (version < latestVersion) db.exec(`PRAGMA user_version = ${latestVersion}`);
   }).immediate();

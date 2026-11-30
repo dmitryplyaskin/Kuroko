@@ -1,12 +1,13 @@
 import { isLlmErrorCode } from '@kuroko/contracts/errors';
-import type { ChatActivityEntry, ChatCopyRequest, ChatCreateRequest, ChatListItem, ChatLogTokenBreakdowns, ChatNavigationResult, ChatReasoningBlock, ChatReplyContext, ChatReplyVariantSelection, ChatSnapshot, ChatStatus, ChatSummary, ChatTokenCount, ChatTokenCountRequest, ChatToolCall, SavedChat } from '@kuroko/contracts/chat';
+import type { ChatActivityEntry, ChatCopyRequest, ChatCreateRequest, ChatListItem, ChatLogTokenBreakdowns, ChatNavigationResult, ChatReasoningBlock, ChatReplyContext, ChatReplyRequest, ChatReplyVariantSelection, ChatSnapshot, ChatStatus, ChatSummary, ChatTokenCount, ChatTokenCountRequest, ChatToolCall, SavedChat } from '@kuroko/contracts/chat';
 import type { ChatVariable, ChatVariableChange } from '@kuroko/contracts/chat';
 import type { ActiveChatInstruction } from '@kuroko/contracts/instructions';
 import type { LlmAssistantPart, LlmCompletion, LlmEvent, LlmMessage, LlmRequest, LlmTextDelta, LlmToolCall } from '@kuroko/contracts/llm';
 import { readSubagentResultName, type DelegateTaskApiRequest, type DelegateTaskEvent, type DelegateTaskResult, type ToolId } from '@kuroko/contracts/tools';
+import type { ChatWorkersStatus } from '@kuroko/contracts/workers';
 import { createSubagentBatch, runToolCall, toolDeclarations } from '@kuroko/tool-runtime';
-import { chatInstructionActivity, createChatActivity, recordModelRequest } from '@kuroko/tool-runtime/chatActivity';
-import { toLlmMessages, withChatInstruction } from '@kuroko/tool-runtime/chatHistory';
+import { chatInstructionActivity, chatSceneActivity, createChatActivity, recordModelRequest } from '@kuroko/tool-runtime/chatActivity';
+import { toLlmMessages, withChatInstruction, withChatScene } from '@kuroko/tool-runtime/chatHistory';
 import type { ActiveSession } from '../../platform/session/model';
 import { sessionRequest, sessionResponse } from '../../platform/session/request';
 import { ApiError, errorCode } from '../../shared/http/api';
@@ -20,6 +21,8 @@ export const chatApi = {
   open: (session: ActiveSession, id: string) => sessionRequest<SavedChat>(session, `/chats/${encodeURIComponent(id)}`),
   status: (session: ActiveSession, id: string, signal: AbortSignal) =>
     sessionRequest<ChatStatus>(session, `/chats/${encodeURIComponent(id)}/status`, { signal }),
+  workerStatus: (session: ActiveSession, id: string, details: boolean, signal: AbortSignal) =>
+    sessionRequest<ChatWorkersStatus>(session, `/chats/${encodeURIComponent(id)}/workers${details ? '?details=1' : ''}`, { signal }),
   countTokens: (session: ActiveSession, id: string, body: ChatTokenCountRequest, signal: AbortSignal) =>
     sessionRequest<ChatTokenCount>(session, `/chats/${encodeURIComponent(id)}/token-count`, {
       method: 'POST', body, signal, timeoutMs: 45_000,
@@ -42,20 +45,21 @@ export const chatApi = {
     sessionRequest<ChatVariable[]>(session, `/chats/${encodeURIComponent(id)}/variables`),
   setVariable: (session: ActiveSession, id: string, body: ChatVariableChange & { revision: number }) =>
     sessionRequest<SavedChat>(session, `/chats/${encodeURIComponent(id)}/variables`, { method: 'PUT', body }),
+  replyPrompt: (session: ActiveSession, id: string, body: ChatReplyRequest, signal: AbortSignal) =>
+    sessionRequest<ActiveChatInstruction>(session, `/chats/${encodeURIComponent(id)}/reply-prompt`, { method: 'POST', body, signal }),
   gmReply: (session: ActiveSession, { id, revision }: SavedChat, signal: AbortSignal, replaceId?: number) =>
     sessionRequest<SavedChat>(session, `/chats/${encodeURIComponent(id)}/gm-reply`, {
       method: 'POST', body: { revision, replaceId }, signal, timeoutMs: 310_000,
     }),
 };
 
-export function readChatPrompt(session: ActiveSession, chatId: string, signal: AbortSignal, replaceId?: number) {
+export function readChatPrompt(session: ActiveSession, chatId: string, signal: AbortSignal) {
   const query = new URLSearchParams({ chat: chatId });
-  if (replaceId !== undefined) query.set('replace', String(replaceId));
   return sessionRequest<ActiveChatInstruction>(session, `/settings/instructions/active?${query}`, { signal });
 }
 
-export function chatPromptMessages({ text, messages }: ActiveChatInstruction, fallback: ChatSnapshot['messages']): LlmMessage[] {
-  return withChatInstruction(text, messages ?? toLlmMessages(fallback));
+export function chatPromptMessages({ text, messages, scene }: ActiveChatInstruction, fallback: ChatSnapshot['messages']): LlmMessage[] {
+  return withChatInstruction(text, withChatScene(scene, messages ?? toLlmMessages(fallback)));
 }
 
 const maxToolRounds = 16;
@@ -75,15 +79,18 @@ function readEvent(frame: string): LlmEvent | DelegateTaskEvent | undefined {
 }
 
 export async function streamChatReply(
-  session: ActiveSession, chatId: string, messages: ChatSnapshot['messages'], enabledTools: readonly ToolId[], signal: AbortSignal,
+  session: ActiveSession, chat: SavedChat, enabledTools: readonly ToolId[], signal: AbortSignal,
   onDelta: (delta: ChatReplyDelta) => void, onContent: (text: string, calls: ChatToolCall[], reasoning: ChatReasoningBlock[]) => void,
   onSubagentActivity: (active: readonly ActiveSubagent[]) => void, start: ReturnType<typeof createChatActivity>,
   onActivity: (entry: ChatActivityEntry) => void, uniqueToolIds: boolean, replaceId?: number,
 ): Promise<{ text: string; replyContext?: ChatReplyContext }> {
+  const { id: chatId, revision } = chat;
+  const messages = replaceId === undefined ? chat.messages : chat.messages.slice(0, -1);
   const tools = enabledTools.length ? toolDeclarations(enabledTools) : undefined;
-  const prompt = await readChatPrompt(session, chatId, signal, replaceId);
+  const prompt = await chatApi.replyPrompt(session, chatId, { revision, replaceId }, signal);
   const history = chatPromptMessages(prompt, messages);
   if (prompt.text) onActivity(chatInstructionActivity(prompt.text));
+  if (prompt.scene) onActivity(chatSceneActivity(prompt.scene));
   const savedCalls = messages.flatMap(({ toolCalls }) => toolCalls ?? []);
   const toolCalls: ChatToolCall[] = [];
   const recordedIds = new Set(savedCalls.map(({ id }) => id));

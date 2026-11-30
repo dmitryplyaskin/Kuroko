@@ -13,6 +13,7 @@ import { PromptTemplateError, type createPromptRenderer } from '../instructions/
 import type { createPersonaBindingsStore } from '../personas/personaBindingsStore';
 import type { createPersonaStore } from '../personas/personaStore';
 import { defaultChatTitle, lastMessagePreview } from './chatSummary';
+import type { createSceneWorker } from './sceneWorker';
 
 type SummaryRow = Omit<ChatSummary, 'realmId'> & { realmId: string | null };
 type ListRow = SummaryRow & { realmTitle: string | null; realmHasAvatar: 0 | 1; lastMessage: string };
@@ -30,6 +31,7 @@ export function createChatStore(
   chatTemplate: ReturnType<typeof createChatTemplate>,
   personas: Pick<ReturnType<typeof createPersonaStore>, 'avatar' | 'find' | 'select' | 'selection'>,
   bindings: Pick<ReturnType<typeof createPersonaBindingsStore>, 'forNewChat' | 'forSavedChat'>,
+  scheduleScene: ReturnType<typeof createSceneWorker>['schedule'],
 ) {
   const list = db.query<ListRow, [number]>(`
     SELECT chats.id, coalesce(chats.custom_title, chats.title) AS title, chats.created_at AS createdAt,
@@ -304,6 +306,7 @@ export function createChatStore(
     if (newAuthor?.avatar) insertAuthorAvatar.run(id, newAuthor.author.avatarId!, newAuthor.avatar);
     update.run(updatedAt, messagesJson, Number(mode), lastMessagePreview(messages.at(-1)), userId, id);
     if (activity && entriesJson) insertActivity.run(id, activity.promptId, entriesJson);
+    if (row.messagesJson !== messagesJson) scheduleScene(userId, id, messages, { previous: chat.messages, replaceId });
     return withVariants({ ...chat, updatedAt, revision: revision + 1, messages, gmMode: mode });
   });
 
@@ -326,6 +329,7 @@ export function createChatStore(
     if (activity.length) insertActivity.run(id, prompt.id, JSON.stringify(activity));
     else deleteActivity.run(id, prompt.id);
     insertPrivate.run(id, reply.id, prompt.id, JSON.stringify(turn));
+    scheduleScene(userId, id, chat.messages, replaceId === undefined ? 'afterReply' : 'afterRegenerate');
     return withActivity(withVariants({ ...chat, revision: revision + 1, updatedAt: reply.time }));
   });
 
@@ -356,6 +360,7 @@ export function createChatStore(
     upsertVariants.run(id, replyId, index, JSON.stringify(archived));
     const updatedAt = Date.now();
     update.run(updatedAt, JSON.stringify(chat.messages), row.gmMode, lastMessagePreview(chat.messages.at(-1)), userId, id);
+    scheduleScene(userId, id, chat.messages, 'variantChanged');
     return withActivity(withVariants({ ...chat, revision: revision + 1, updatedAt }));
   });
 

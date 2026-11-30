@@ -377,12 +377,21 @@ function withSavedChats(
     }
     if (typeof input === 'string' && input.startsWith('/api/chats/')) {
       const gmReply = input.endsWith('/gm-reply');
+      const replyPrompt = input.endsWith('/reply-prompt');
       const selectVariant = input.endsWith('/reply-variant');
       const enter = input.endsWith('/open');
-      const path = gmReply || selectVariant || enter ? input.slice(0, input.lastIndexOf('/')) : input;
+      const path = gmReply || replyPrompt || selectVariant || enter ? input.slice(0, input.lastIndexOf('/')) : input;
       const index = chats.findIndex((chat) => `/api/chats/${chat.id}` === path);
       assert.ok(index >= 0);
       const chat = chats[index]!;
+      if (replyPrompt) {
+        assert.equal(init?.method, 'POST');
+        assert.equal(new Headers(init?.headers).get('X-Kuroko-Account'), String(user.id));
+        const { revision, replaceId } = JSON.parse(String(init?.body));
+        assert.equal(revision, chat.revision);
+        if (replaceId !== undefined) assert.equal(replaceId, chat.messages.at(-1)?.id);
+        return Response.json({ text: activeInstruction() });
+      }
       if (enter) {
         assert.equal(init?.method, 'POST');
         return Response.json({ ...chat, personaSelection: { id: null } });

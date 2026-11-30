@@ -50,7 +50,7 @@ test('a module outside the core bundle adds a lazy screen and a selectable setti
   const scope = fork();
 
   assert.deepEqual(registry.screens.map(({ route }) => route),
-    ['#home', '#chat', '#history', '#realms', '#personas', '#notes', '#instructions', '#tools', '#agents', '#settings', '#plugins']);
+    ['#home', '#chat', '#history', '#realms', '#personas', '#notes', '#instructions', '#tools', '#agents', '#workers', '#settings', '#plugins']);
   assert.deepEqual(registry.settingsTabs.map(({ key }) => key), ['appearance', 'chat', 'notes', 'connection', 'embeddings']);
 
   await allSettled(workspace.workspaceHashChanged, { scope, params: '#notes' });
@@ -87,6 +87,11 @@ test('unknown addresses fall back and legacy aliases retain their existing setti
   await allSettled(workspace.workspaceHashChanged, { scope, params: '#settings/connection' });
   assert.equal(scope.getState(workspace.$screen).route, '#settings');
   assert.equal(scope.getState(workspace.$settingsTab), 'connection');
+  for (const route of ['#workers', '#settings/workers']) {
+    await allSettled(workspace.workspaceHashChanged, { scope, params: route });
+    assert.equal(scope.getState(workspace.$screen).route, '#workers');
+    assert.equal(scope.getState(workspace.$settingsTab), 'connection');
+  }
   await allSettled(workspace.workspaceHashChanged, { scope, params: '#instructions' });
   assert.equal(scope.getState(workspace.$screen).id, 'kuroko.instructions.index');
   await allSettled(workspace.workspaceHashChanged, { scope, params: '#chat' });

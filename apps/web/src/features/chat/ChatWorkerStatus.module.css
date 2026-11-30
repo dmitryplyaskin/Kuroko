@@ -1,0 +1,9 @@
+.worker { display: grid; gap: 8px; min-inline-size: 0; padding: 12px; }
+.worker + .worker { border-block-start: 1px solid var(--kr-border); }
+.workerHeading, .snapshotHeading { display: grid; gap: 4px; }
+.phase, .snapshotHeading time { color: var(--kr-muted); }
+.phase[data-failed], .worker .error { color: var(--kr-danger); }
+.snapshot { display: grid; gap: 12px; padding-block-start: 8px; border-block-start: 1px solid var(--kr-border); }
+.snapshotHeading span { font-weight: 600; }
+.footer { padding: 10px 12px; border-block-start: 1px solid var(--kr-border); }
+.footer a { color: var(--kr-accent); }
