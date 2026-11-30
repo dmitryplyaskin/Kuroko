@@ -1771,7 +1771,7 @@ test('discovers account-owned agents and runs saved instructions with only the s
   const created = await create(draft);
   expect(created.status).toBe(201);
   const agent = await created.json() as SavedAgent;
-  expect(agent).toEqual({ ...draft, id: expect.any(String), revision: 0 });
+  expect(agent).toEqual({ ...draft, id: expect.any(String), revision: 0, enabled: true });
   const defense = await create({ ...draft, description: 'Бросает кубики защиты.', instructions: 'Отвечай результатом защиты.' });
   expect(defense.status).toBe(201);
   const secondAgent = await defense.json() as SavedAgent;
@@ -1859,13 +1859,37 @@ test('discovers account-owned agents and runs saved instructions with only the s
     ]);
     const secondSession = sessionCookie(await login('saved-agent-owner')).token;
     expect((await rename(secondSession)).status).toBe(200);
+    const setEnabled = (enabled: boolean, revision: number, actor = cookie) =>
+      request(`${path}/enabled`, { method: 'PUT', cookie: actor, body: { enabled, revision } });
+    expect((await setEnabled(false, latest.revision, other)).status).toBe(404);
+    const disabled = { ...latest, enabled: false, revision: latest.revision + 1 };
+    expect(await (await setEnabled(false, latest.revision)).json()).toEqual(disabled);
+    expect(await (await setEnabled(false, latest.revision)).json()).toEqual(disabled);
+    expect((await setEnabled(true, latest.revision, secondSession)).status).toBe(409);
+    expect(await (await request(path, { cookie })).json()).toEqual(disabled);
+    const beforeDisabledCall = upstream.length;
+    expect(await (await delegate({ task, agentId: agent.id })).json()).toEqual({
+      isError: true, result: 'Saved agent is disabled. Choose an available agent.',
+    });
+    expect(upstream).toHaveLength(beforeDisabledCall);
+    const generateWithCatalog = () => request(generatePath, {
+      method: 'POST', cookie, body: { messages: greeting, tools: toolDeclarations(['subagent']) },
+    });
+    expect((await generateWithCatalog()).status).toBe(200);
+    expect(upstream.at(-1)!.tools[0]!.function.description).not.toContain(agent.id);
+    expect(upstream.at(-1)!.tools[0]!.function.description).toContain(secondAgent.id);
+    const enabled = { ...disabled, enabled: true, revision: disabled.revision + 1 };
+    expect(await (await setEnabled(true, disabled.revision)).json()).toEqual(enabled);
+    expect((await generateWithCatalog()).status).toBe(200);
+    expect(upstream.at(-1)!.tools[0]!.function.description).toContain(agent.id);
+    expect(await (await delegate({ task, agentId: agent.id })).json()).toEqual({ result: { answer: 'Выпало 3.', name: enabled.name } });
     const remove = (revision: number) => request(path, { method: 'DELETE', cookie, body: { revision } });
     expect((await request(path, { method: 'DELETE', cookie })).status).toBe(400);
     const staleDelete = await remove(agent.revision);
     expect(staleDelete.status).toBe(409);
     expect(await staleDelete.json()).toEqual({ code: 'agent_conflict' });
-    expect(await (await request(path, { cookie })).json()).toMatchObject({ name: 'Летописец', revision: agent.revision + 1 });
-    expect((await remove(agent.revision + 1)).status).toBe(204);
+    expect(await (await request(path, { cookie })).json()).toEqual(enabled);
+    expect((await remove(enabled.revision)).status).toBe(204);
     expect(await (await request('/agents', { cookie })).json()).toEqual([secondAgent]);
     expect(await (await delegate({ task, agentId: agent.id })).json()).toMatchObject({ isError: true });
   } finally {

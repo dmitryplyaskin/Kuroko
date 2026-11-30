@@ -55,6 +55,7 @@ export function createDelegateTask(
 
     const agent = agentId ? agents.find(userId, agentId) : undefined;
     if (agentId && !agent) return { result: 'Saved agent not found. Use an agentId from the available agents.', isError: true };
+    if (agent && !agent.enabled) return { result: 'Saved agent is disabled. Choose an available agent.', isError: true };
     const name = instanceName ?? agent?.name;
 
     const presetId = tools.subagentPresetId(userId);

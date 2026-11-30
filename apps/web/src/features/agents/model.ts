@@ -1,5 +1,5 @@
 import type { MessageKey } from '../../shared/i18n/i18n';
-import { readAgent, type AgentDraft, type AgentField, type DeleteAgent, type SavedAgent } from '@kuroko/contracts/agents';
+import { readAgent, type AgentDraft, type AgentField, type DeleteAgent, type SavedAgent, type UpdateAgentAvailability } from '@kuroko/contracts/agents';
 import { createEffect, createEvent, createStore, sample } from 'effector';
 import { inActiveSession, $activeSession, protectedRequestFailed, sessionEnded, type ActiveSession } from '../../platform/session/model';
 import { sessionRequest } from '../../platform/session/request';
@@ -11,6 +11,10 @@ type Library = { status: 'idle' | 'loading' | 'ready' | 'error'; agents: SavedAg
 const path = '/agents';
 const initial: Library = { status: 'idle', agents: [] };
 export const agentsOpened = createEvent();
+export const agentSearchChanged = createEvent<string>();
+export const $agentSearch = createStore('').on(agentSearchChanged, (_, query) => query).reset(sessionEnded);
+type AvailabilityChange = { id: string; enabled: boolean };
+export const agentAvailabilityChanged = createEvent<AvailabilityChange>();
 
 const requestAgents = (session: ActiveSession) => sessionRequest<SavedAgent[]>(session, path);
 const loadFx = createEffect(requestAgents);
@@ -23,6 +27,8 @@ const saveFx = createEffect(({ session, agent, draft }: { session: ActiveSession
 const compareFx = createEffect(({ session, id }: { session: ActiveSession; id: string }) => requestAgent(session, id));
 const removeFx = createEffect(({ session, id, revision }: { session: ActiveSession; id: string } & DeleteAgent) =>
   sessionRequest<void>(session, agentPath(id), { method: 'DELETE', body: { revision } }));
+const setAvailabilityFx = createEffect(({ session, id, enabled, revision }: { session: ActiveSession; id: string } & UpdateAgentAvailability) =>
+  sessionRequest<SavedAgent>(session, `${agentPath(id)}/enabled`, { method: 'PUT', body: { enabled, revision } }));
 const loaded = inActiveSession(loadFx.done, (session) => session);
 const failed = inActiveSession(loadFx.fail, (session) => session);
 const saved = inActiveSession(saveFx.done, ({ session }) => session);
@@ -31,6 +37,9 @@ const compared = inActiveSession(compareFx.done, ({ session }) => session);
 const saveFailed = inActiveSession(saveFx.fail, ({ session }) => session);
 const removeFailed = inActiveSession(removeFx.fail, ({ session }) => session);
 const compareFailed = inActiveSession(compareFx.fail, ({ session }) => session);
+const availabilitySaved = inActiveSession(setAvailabilityFx.done, ({ session }) => session);
+const availabilityFailed = inActiveSession(setAvailabilityFx.fail, ({ session }) => session);
+const availabilitySettled = inActiveSession(setAvailabilityFx.finally, ({ session }) => session);
 
 export const agentTransfer = createFileTransfer({
   async importFile(session, file) {
@@ -58,14 +67,39 @@ export const $agentLibrary = createStore(initial)
   .on(loadFx, (current) => ({ ...current, status: 'loading', error: undefined }))
   .on(loaded, (_, { result }) => ({ status: 'ready', agents: result }))
   .on(failed, (current, { error }) => ({ ...current, status: 'error', error: errorCode(error) }))
-  .on([saved, compared], (current, { result }) => ({ ...current, agents: [...current.agents.filter(({ id }) => id !== result.id), result] }))
+  .on([saved, compared, availabilitySaved], (current, { result }) =>
+    ({ ...current, agents: [...current.agents.filter(({ id }) => id !== result.id), result] }))
   .on(agentTransfer.imported, (current, { data }) => ({ ...current, agents: [...current.agents, ...data] }))
   .reset(sessionEnded);
 
+export const $agentAvailability = createStore<{ pending: ReadonlySet<string>; error?: ErrorCode }>({ pending: new Set() })
+  .on(setAvailabilityFx, ({ pending }, { id }) => ({ pending: new Set([...pending, id]) }))
+  .on(availabilitySettled, ({ pending, error }, result) => {
+    const remaining = new Set(pending);
+    remaining.delete(result.params.id);
+    return { pending: remaining, error: result.status === 'fail' ? errorCode(result.error) : error };
+  })
+  .on(loadFx, (current) => ({ ...current, error: undefined }))
+  .reset(sessionEnded);
+
+sample({
+  clock: sample({
+    clock: agentAvailabilityChanged,
+    source: { session: $activeSession, library: $agentLibrary, availability: $agentAvailability },
+    fn: (state, change) => ({ ...state, change }),
+  }).filterMap(({ session, library, availability, change: { id, enabled } }) => {
+    if (!session || library.status !== 'ready' || availability.pending.has(id)) return;
+    const agent = library.agents.find((item) => item.id === id);
+    if (agent && agent.enabled !== enabled) return { session, id, enabled, revision: agent.revision };
+  }),
+  target: setAvailabilityFx,
+});
+
 sample({
   clock: agentsOpened,
-  source: { session: $activeSession, library: $agentLibrary, transfer: agentTransfer.$state },
-  filter: ({ session, library, transfer }) => session !== null && library.status !== 'loading' && !transfer.pending,
+  source: { session: $activeSession, library: $agentLibrary, transfer: agentTransfer.$state, availability: $agentAvailability },
+  filter: ({ session, library, transfer, availability }) =>
+    session !== null && library.status !== 'loading' && !transfer.pending && !availability.pending.size,
   fn: ({ session }) => session!,
   target: loadFx,
 });
@@ -75,6 +109,7 @@ sample({
     saveFailed.map(({ params: { session }, error }) => ({ session, error })),
     removeFailed.map(({ params: { session }, error }) => ({ session, error })),
     compareFailed.map(({ params: { session }, error }) => ({ session, error })),
+    availabilityFailed.map(({ params: { session }, error }) => ({ session, error })),
   ],
   target: protectedRequestFailed,
 });
@@ -177,8 +212,9 @@ export const $agentEditor = createStore<AgentEditorState | null>(null)
 
 const editorOpened = sample({
   clock: agentEditorOpened,
-  source: { session: $activeSession, editor: $agentEditor },
-  filter: ({ session, editor }) => session !== null && editor === null,
+  source: { session: $activeSession, editor: $agentEditor, availability: $agentAvailability },
+  filter: ({ session, editor, availability }, agent) =>
+    session !== null && editor === null && (!agent || !availability.pending.has(agent.id)),
   fn: (_, agent) => ({ agent }),
 });
 const editorClosed = sample({ clock: agentEditorClosed, filter: $agentEditor.map((editor) => editor?.status === 'idle') });

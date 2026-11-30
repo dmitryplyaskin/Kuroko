@@ -69,7 +69,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   const worldLookup = createWorldLookup(realms.find, semantic);
   const delegateTask = createDelegateTask(llm, tools, agents, renderPrompt, worldLookup, chatTemplate);
   const describeTools = createSubagentToolDescriptions(agents, tools, renderPrompt);
-  const gmReply = createGmReply(chats, llm, tools.list, delegateTask, describeTools, preparePrompt, worldLookup);
+  const gmReply = createGmReply(chats, llm, tools.list, delegateTask, describeTools, preparePrompt, worldLookup, agents.catalog);
 
   function countChatTokens(userId: number, chat: SavedChat, draft: string, signal: AbortSignal) {
     const preview: SavedChat = draft ? { ...chat, messages: [...chat.messages, {

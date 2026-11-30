@@ -68,6 +68,20 @@ export function createAgentsRouter(
     else if (agent === 'conflict') response.status(409).json(errorBody('agent_conflict'));
     else response.json(withDescriptionStatus(userId, agent));
   });
+  router.put('/:id/enabled', (request, response) => {
+    const { id } = request.params;
+    if (!isAgentId(id)) { missing(response); return; }
+    const { enabled, revision } = request.body ?? {};
+    if (typeof enabled !== 'boolean' || !isAgentRevision(revision)) {
+      response.status(400).json(errorBody('agent_invalid', typeof enabled !== 'boolean' ? 'enabled' : 'revision'));
+      return;
+    }
+    const userId: number = response.locals.user.id;
+    const agent = store.setAvailability(userId, id, { enabled, revision });
+    if (agent === 'missing') missing(response);
+    else if (agent === 'conflict') response.status(409).json(errorBody('agent_conflict'));
+    else response.json(withDescriptionStatus(userId, agent));
+  });
   router.delete('/:id', (request, response) => {
     const { id } = request.params;
     if (!isAgentId(id)) { missing(response); return; }

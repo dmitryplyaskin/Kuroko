@@ -12,17 +12,8 @@
 .agents-status { display: block; color: var(--kr-muted); }
 .agents-status:not(:empty) { margin-block-end: 12px; }
 .agents-error { color: var(--kr-danger); }
+.agents-search input::-webkit-search-cancel-button { appearance: none; }
 
-.agents-list, .agents-empty {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border: 1px solid var(--kr-border);
-  border-radius: var(--kr-radius-panel);
-  background: var(--kr-surface);
-}
-
-.agents-empty { padding: 24px 16px; color: var(--kr-muted); }
 .agents-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -35,6 +26,7 @@
 .agents-copy { overflow-wrap: anywhere; }
 .agents-copy h2 { font-size: 1rem; font-weight: 600; }
 .agents-copy p { color: var(--kr-muted); white-space: pre-wrap; }
+.agents-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
 
 .agent-editor-bar {
   position: sticky;
@@ -84,7 +76,7 @@
 
 @media (max-width: 540px) {
   .agents-row { grid-template-columns: minmax(0, 1fr); }
-  .agents-row > button { justify-self: start; }
+  .agents-row-actions { justify-content: space-between; gap: 8px; }
   .agent-editor-actions { flex-direction: column-reverse; align-items: end; gap: 4px; }
   .agent-save-status { max-inline-size: 10ch; text-align: end; }
   .agent-editor textarea.agent-writing-input { padding-inline: 12px; }

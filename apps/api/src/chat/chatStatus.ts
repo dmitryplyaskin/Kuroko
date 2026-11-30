@@ -57,7 +57,7 @@ export function createChatStatus(
     const direct = chat.gmMode && enabled.includes('searchWorld');
     const delegated = !direct && enabled.includes('subagent') && tools.subagentPresetId(userId) !== null && (
       tools.temporaryAgentTools(userId, enabled).includes('searchWorld') ||
-      agents.list(userId).some(({ worldId, tools: allowed }) => (!worldId || worldId === realmId) && allowed.includes('searchWorld')));
+      agents.list(userId).some(({ enabled, worldId, tools: allowed }) => enabled && (!worldId || worldId === realmId) && allowed.includes('searchWorld')));
     return { warnings, usesWorldSearch: direct || delegated };
   };
 }

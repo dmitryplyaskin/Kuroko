@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { realmFilterKey, realmTagKeys } from '../realms/realmFilterKeys';
 import { defaultChatTitle, lastMessagePreview } from '../chat/chatSummary';
 
-const latestVersion = 35;
+const latestVersion = 36;
 
 function migrateChatSummaries(db: Database) {
   db.exec(`
@@ -513,6 +513,8 @@ export function migrateDatabase(db: Database, vaultKey: Buffer) {
         installed_at INTEGER NOT NULL
       ) STRICT;
     `);
+
+    if (version < 36) db.exec('ALTER TABLE agents ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))');
 
     if (version < latestVersion) db.exec(`PRAGMA user_version = ${latestVersion}`);
   }).immediate();

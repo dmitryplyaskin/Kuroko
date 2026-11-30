@@ -20,6 +20,7 @@ test('moves the saved embedding configuration into an active preset and retains 
       old.run("INSERT INTO users (username, username_key, password_hash) VALUES ('world-owner', 'world-owner', 'hash')");
       keyId = createProviderKeyStore(old, vaultKey).create(1, 'openrouter', 'Embeddings', 'fixture-secret')!.id;
       old.exec(`
+        ALTER TABLE agents DROP COLUMN enabled;
         DROP TABLE frontend_plugins; DROP TRIGGER world_index_cleanup_realm; DROP TABLE world_index_cleanup; ALTER TABLE tool_presets DROP COLUMN revision;
         DROP TABLE world_search_presets;
         DROP TABLE chat_author_avatars;
@@ -77,6 +78,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
   try {
     const old = openDatabase(path, vaultKey);
     try {
+      old.exec('ALTER TABLE agents DROP COLUMN enabled');
       old.exec('DROP TABLE frontend_plugins; DROP TRIGGER world_index_cleanup_realm; DROP TABLE world_index_cleanup; ALTER TABLE tool_presets DROP COLUMN revision');
       old.exec('DROP TABLE default_personas; DROP TABLE world_personas; DROP TABLE chat_personas; DROP TABLE chat_author_avatars');
       old.exec('DROP TABLE world_search_presets');
@@ -149,7 +151,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
 
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 35 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 36 });
       expect(migrated.query('SELECT * FROM chat_author_avatars').all()).toEqual([]);
       const personas = createPersonaStore(migrated);
       expect(personas.selection(1)).toEqual({ id: null });
@@ -167,7 +169,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
         { id: 'old-instruction', user_id: 1, name: 'Стиль', text: '{{ literal }}', active: 1, world_id: null, revision: 0 },
       ]);
       expect(migrated.query('SELECT * FROM agents').all()).toEqual(version < 15 ? [] : [
-        { ...legacyAgent, world_id: version >= 19 ? 'old-realm' : null, revision: version >= 20 ? 1 : 0 },
+        { ...legacyAgent, world_id: version >= 19 ? 'old-realm' : null, revision: version >= 20 ? 1 : 0, enabled: 1 },
       ]);
       expect(migrated.query('SELECT * FROM temporary_agent_tools').all()).toEqual([]);
       expect(migrated.query('SELECT * FROM chat_reply_variants').all()).toEqual([]);

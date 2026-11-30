@@ -7,6 +7,7 @@ import { createSubagentBatch, recentNamedSubagents, runToolCall, savedScratchpad
 import { chatInstructionActivity, createChatActivity } from '@kuroko/tool-runtime/chatActivity';
 import type { ChatActivityEntry } from '@kuroko/contracts/chat';
 import { randomUUID } from 'node:crypto';
+import type { createAgentsStore } from '../agents/agentsStore';
 import type { createLlmService } from '../llm/llmService';
 import type { createChatPrompt } from '../instructions/chatPrompt';
 import type { createWorldLookup } from '../realms/worldLookup';
@@ -48,6 +49,7 @@ export function createGmReply(
   describeTools: ReturnType<typeof createSubagentToolDescriptions>,
   preparePrompt: ReturnType<typeof createChatPrompt>,
   findWorld: ReturnType<typeof createWorldLookup>,
+  availableAgents: ReturnType<typeof createAgentsStore>['catalog'],
 ) {
   function prepare(userId: number, chat: SavedChat, replaceId?: number) {
     const enabled = enabledTools(userId);
@@ -63,7 +65,11 @@ export function createGmReply(
       return notes ? [[replyId, notes] as const] : [];
     }));
     const privateCalls = privateTurns.flatMap(({ turn }) => turn.rounds.flatMap(({ calls }) => calls));
-    const instances = enabled.includes('subagent') ? recentNamedSubagents(privateCalls) : [];
+    const recentAgents = enabled.includes('subagent') ? recentNamedSubagents(privateCalls) : [];
+    const availableIds = recentAgents.some(({ agentId }) => agentId)
+      ? new Set(availableAgents(userId).map(({ id }) => id))
+      : undefined;
+    const instances = recentAgents.filter(({ agentId }) => !agentId || availableIds?.has(agentId));
     const context = [instructions];
     if (instances.length) {
       context.push(`Use the same name and agentId, if present, for follow-up tasks to these private subagents: ${JSON.stringify(instances)}.`);

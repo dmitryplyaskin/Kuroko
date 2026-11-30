@@ -1304,7 +1304,7 @@ test('instructions keeps a dirty draft on re-entry and resets it when the accoun
 
 test('late saves in either editor leave a new session for the same account intact', async () => {
   const agent: SavedAgent = {
-    id: 'agent', name: 'Летописец', description: 'Сверяет записи.', instructions: 'Сверяй даты.', tools: [], revision: 0,
+    id: 'agent', name: 'Летописец', description: 'Сверяет записи.', instructions: 'Сверяй даты.', tools: [], revision: 0, enabled: true,
   };
   const realm: SavedRealm = {
     id: 'realm', createdAt: 1, updatedAt: 1, revision: 0,
