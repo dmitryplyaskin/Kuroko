@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       strictPort: true,
-      open: true,
+      open: process.env.KUROKO_OPEN_BROWSER === '1',
       proxy: {
         '/api': `http://${proxyHost}:${Number(PORT)}`,
       },
