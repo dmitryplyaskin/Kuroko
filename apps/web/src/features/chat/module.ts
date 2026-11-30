@@ -1,9 +1,10 @@
 import type { WebModule } from '../../modules/contracts';
-import { chatSettingsInitialized } from './settings/model';
+import { $chatSettingsDirty, chatSettingsInitialized } from './settings/model';
 
 export const chatModule = {
   id: 'kuroko.chat',
   initialize: chatSettingsInitialized,
+  hasUnsavedChanges: $chatSettingsDirty,
   contributions: [{
     kind: 'workspace.screen',
     id: 'kuroko.chat.index',

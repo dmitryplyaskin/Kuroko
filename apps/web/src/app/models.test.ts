@@ -17,13 +17,13 @@ import {
   chatSettingsInitialized, chatSettingsSaveRequested, loadChatSettingsFx, saveChatSettingsFx,
 } from '../features/chat/settings/model';
 import {
-  $connectionLoad, $connectionSelection, $presetPending, connectionActionRequested, connectionClosed, connectionDraftChanged,
+  $connectionDirty, $connectionLoad, $connectionSelection, $presetPending, connectionActionRequested, connectionClosed, connectionDraftChanged,
   connectionModelsRequested, connectionOpened, connectionPresetChangeFx, connectionProviderChanged, connectionTabClosed,
   loadConnectionFx, mutateConnectionFx,
 } from '../features/connection/model';
 import { $modelCatalog, loadModelCatalogFx } from '../features/connection/modelCatalog';
 import { $agentEditor, $agentLibrary, agentDraftChanged, agentEditorOpened, agentSaveRequested, agentsOpened } from '../features/agents/model';
-import { $instructions, changeInstructionFx, instructionDraftChanged, instructionsOpened } from '../features/instructions/model';
+import { $instructionDirty, $instructions, changeInstructionFx, instructionDraftChanged, instructionsOpened } from '../features/instructions/model';
 import { templatePreview } from '../features/instructions/templateQueries';
 import {
   $realmAvatarOperation, $realmEditor, processRealmAvatarFx, realmAvatarSelected,
@@ -197,6 +197,43 @@ test('copying a saved connection keeps the current draft and applying it loads i
   await allSettled(connectionPresetChangeFx, { scope, params: { kind: 'apply', id: copy.id } });
   assert.equal(scope.getState($connectionSelection).presetId, copy.id);
   assert.equal(scope.getState($connectionSelection).draft.model, 'demo-model');
+});
+
+test('connection draft survives leaving settings and is cleared on logout', async () => {
+  const scope = fork({ handlers: [[loadConnectionFx, () => connection]] });
+  await allSettled(sessionUserReceived, { scope, params: user });
+  await allSettled(connectionOpened, { scope });
+  await allSettled(connectionDraftChanged, { scope, params: { model: 'changed' } });
+  assert.equal(scope.getState($connectionDirty), true);
+  await allSettled(connectionDraftChanged, { scope, params: { model: 'demo-model' } });
+  assert.equal(scope.getState($connectionDirty), false);
+  await allSettled(connectionDraftChanged, { scope, params: { model: 'changed' } });
+  await allSettled(connectionClosed, { scope });
+  assert.equal(scope.getState($connectionDirty), true);
+  await allSettled(connectionOpened, { scope });
+  assert.equal(scope.getState($connectionSelection).draft.model, 'changed');
+  await allSettled(sessionEndRequested, { scope, params: { session: scope.getState($activeSession)! } });
+  assert.equal(scope.getState($connectionDirty), false);
+});
+
+test('a connection save finishing after leaving clears the saved draft', async () => {
+  const pending = Promise.withResolvers<ConnectionState>();
+  const saved = { ...connection, presets: connection.presets.map((preset) => ({ ...preset, model: 'changed' })) };
+  let reads = 0;
+  const scope = fork({ handlers: [
+    [loadConnectionFx, () => ++reads === 1 ? connection : saved],
+    [mutateConnectionFx, async () => ({ kind: 'savePreset', state: await pending.promise })],
+  ] });
+  await allSettled(sessionUserReceived, { scope, params: user });
+  await allSettled(connectionOpened, { scope });
+  scopeBind(connectionDraftChanged, { scope })({ model: 'changed' });
+  void scopeBind(connectionPresetChangeFx, { scope })({ kind: 'update', id: 'one' });
+  scopeBind(connectionClosed, { scope })();
+  pending.resolve(saved);
+  await allSettled(scope);
+  assert.equal(scope.getState($connectionDirty), false);
+  await allSettled(connectionOpened, { scope });
+  assert.equal(scope.getState($connectionSelection).draft.model, 'changed');
 });
 
 test('changing provider cancels the old catalog and ignores its late result', async () => {
@@ -1187,7 +1224,9 @@ test('instructions keeps a dirty draft on re-entry and resets it when the accoun
     const scope = fork();
     await allSettled(sessionUserReceived, { scope, params: user });
     await allSettled(instructionsOpened, { scope });
+    assert.equal(scope.getState($instructionDirty), false);
     await allSettled(instructionDraftChanged, { scope, params: { text: 'Черновик инструкции' } });
+    assert.equal(scope.getState($instructionDirty), true);
     await allSettled(instructionsOpened, { scope });
     assert.equal(loads, 1);
     const stale = await allSettled(changeInstructionFx, { scope, params: { kind: 'update', id: 'first' } });
@@ -1195,6 +1234,7 @@ test('instructions keeps a dirty draft on re-entry and resets it when the accoun
     assert.partialDeepStrictEqual(scope.getState($instructions), { status: 'ready', draft: { text: 'Черновик инструкции', revision: 0 } });
     await allSettled(changeInstructionFx, { scope, params: { kind: 'apply', id: 'first' } });
     assert.partialDeepStrictEqual(scope.getState($instructions), { status: 'ready', draft: { text: fresh.text, revision: fresh.revision } });
+    assert.equal(scope.getState($instructionDirty), false);
     await allSettled(sessionEndRequested, { scope, params: { session: scope.getState($activeSession)! } });
     assert.deepEqual(scope.getState($instructions), { status: 'idle' });
   } finally {

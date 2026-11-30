@@ -1,7 +1,9 @@
+import { $instructionDirty } from './model';
 import type { WebModule } from '../../modules/contracts';
 
 export const instructionsModule = {
   id: 'kuroko.instructions',
+  hasUnsavedChanges: $instructionDirty,
   contributions: [{
     kind: 'workspace.screen',
     id: 'kuroko.instructions.index',

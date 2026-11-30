@@ -4,6 +4,7 @@ import { Copy, Download, Ellipsis, Pencil, Plus, Save, Trash2 } from 'lucide-rea
 import { useEffect, useRef, useState } from 'react';
 import { useUnit } from 'effector-react';
 import type { PresetControlsModel } from '../../platform/presets';
+import { DiscardChangesDialog } from '../dialogs/DiscardChangesDialog';
 import { useI18n } from '../i18n/i18n';
 import './presetControls.css';
 
@@ -12,6 +13,7 @@ type Props = {
   selectedId: string | null;
   disabled?: boolean;
   saveDisabled?: boolean;
+  hasUnsavedChanges?: boolean;
   onExport?: (id: string) => void;
   model: PresetControlsModel;
 };
@@ -24,11 +26,12 @@ const feedback = {
   rename: 'presets.renamed', copy: 'presets.copied', delete: 'presets.deleted',
 } as const;
 
-export function PresetControls({ presets, selectedId, disabled, saveDisabled, onExport, model }: Props) {
+export function PresetControls({ presets, selectedId, disabled, saveDisabled, hasUnsavedChanges, onExport, model }: Props) {
   const { t } = useI18n();
   const [{ dialog, name, submission }, openDialog, close, setName, run, submit] = useUnit([
     model.$state, model.opened, model.closed, model.nameChanged, model.requested, model.submitted,
   ]);
+  const [pendingPreset, setPendingPreset] = useState<string | null>(null);
   const [search, setSearch] = useState<string | null>(null);
   const pending = submission.status === 'pending';
   const issue = submission.status === 'error' ? submission.code : undefined;
@@ -68,7 +71,11 @@ export function PresetControls({ presets, selectedId, disabled, saveDisabled, on
         onSearchChange={(query) => setSearch(query === (selected?.name ?? '') ? null : query)}
         onDropdownClose={() => setSearch(null)}
         disabled={disabled && !pending} readOnly={pending} comboboxProps={{ transitionProps: { duration: 0 } }}
-        onOptionSubmit={(id) => { if (!disabled && !pending) run({ kind: 'apply', id }); }} />
+        onOptionSubmit={(id) => {
+          if (disabled || pending || id === selectedId) return;
+          if (hasUnsavedChanges) setPendingPreset(id);
+          else run({ kind: 'apply', id });
+        }} />
       <Tooltip label={t('presets.save')} events={tooltipEvents}>
         <ActionIcon type="button" size={44} variant="default" aria-label={t('presets.save')}
           disabled={!selected || saveDisabled || (disabled && !pending)} data-disabled={pending || undefined}
@@ -110,6 +117,10 @@ export function PresetControls({ presets, selectedId, disabled, saveDisabled, on
       {!dialog && (pending ? t('common.loading') : completed && t(feedback[completed]))}
     </output>
 
+    <DiscardChangesDialog opened={pendingPreset !== null} onClose={() => setPendingPreset(null)} onDiscard={() => {
+      if (pendingPreset !== null) run({ kind: 'apply', id: pendingPreset });
+      setPendingPreset(null);
+    }} />
     <Modal opened={dialog !== null} onClose={close} title={dialog && t(dialogTitle[dialog.kind])}
       returnFocus={false} onExitTransitionEnd={restoreDialogFocus} closeOnEscape={!pending} closeOnClickOutside={!pending}
       closeButtonProps={{ 'aria-label': t('common.close'), disabled: pending }} transitionProps={{ transition: 'fade' }}>

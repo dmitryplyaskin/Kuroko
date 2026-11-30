@@ -1,13 +1,14 @@
 import { Button, Group } from '@mantine/core';
 import { instructionTextLimit, readInstructionText } from '@kuroko/contracts/instructions';
 import { useUnit } from 'effector-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../shared/i18n/i18n';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
+import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
 import { PresetControls } from '../../shared/presets/PresetControls';
 import { FileTransferButtons, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import library from '../../shared/library/Library.module.css';
-import { $instructions, changeInstructionFx, instructionDraftChanged, instructionPresetControls, instructionTransfer, instructionsOpened } from './model';
+import { $instructionDirty, $instructions, changeInstructionFx, instructionDraftChanged, instructionPresetControls, instructionTransfer, instructionsOpened } from './model';
 import { insertPromptCode, PromptTemplateControls } from './PromptTemplateControls';
 import classes from './Instructions.module.css';
 
@@ -32,10 +33,11 @@ export default function Instructions() {
 
 function InstructionEditor() {
   const { t } = useI18n();
-  const [view, open, edit, change, transfer, request] = useUnit([
-    $instructions, instructionsOpened, instructionDraftChanged, changeInstructionFx, instructionTransfer.$state, instructionTransfer.requested,
+  const [view, dirty, open, edit, change, transfer, request] = useUnit([
+    $instructions, $instructionDirty, instructionsOpened, instructionDraftChanged, changeInstructionFx, instructionTransfer.$state, instructionTransfer.requested,
   ]);
   const input = useRef<HTMLTextAreaElement>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
   useEffect(() => { open(); }, [open]);
 
   if (view.status === 'error') {
@@ -53,7 +55,7 @@ function InstructionEditor() {
 
   return <div className={classes['instruction-editor']}>
     <PresetControls presets={presets} selectedId={activePresetId} disabled={saving} onExport={(id) => request({ kind: 'export', id })}
-      saveDisabled={!valid} model={instructionPresetControls} />
+      saveDisabled={!valid} hasUnsavedChanges={dirty} model={instructionPresetControls} />
     <PromptTemplateControls text={text} disabled={saving} worldId={worldId} worldTitle={worldTitle}
       onWorld={(world, code) => {
         const next = code ? insertPromptCode(input.current, text, code, instructionTextLimit) : text;
@@ -67,8 +69,12 @@ function InstructionEditor() {
       error={text.trim() && !valid ? t('error.instruction_text_invalid') : undefined}
       onChange={({ currentTarget }) => edit({ text: currentTarget.value })} />
     {activePresetId ? <Button variant="default" disabled={saving}
-      onClick={() => void change({ kind: 'clear' }).catch(() => {})}>{t('instructions.clear')}</Button>
+      onClick={() => dirty ? setConfirmClear(true) : void change({ kind: 'clear' }).catch(() => {})}>{t('instructions.clear')}</Button>
       : <output className={classes['instruction-status']}>{t('instructions.inactive')}</output>}
+    <DiscardChangesDialog opened={confirmClear} onClose={() => setConfirmClear(false)} onDiscard={() => {
+      setConfirmClear(false);
+      void change({ kind: 'clear' }).catch(() => {});
+    }} />
     {view.error && <p role="alert" className={classes['instruction-error']}>{t(`error.${view.error}`)}</p>}
   </div>;
 }

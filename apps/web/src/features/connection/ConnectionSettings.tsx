@@ -12,7 +12,7 @@ import { PresetControls } from '../../shared/presets/PresetControls';
 import { draftGenerationCapabilities, numericValue, validDraftThinkingBudget } from './connectionDraft';
 import { ProviderKeysDialog } from './ProviderKeysDialog';
 import {
-  $connectionLoad, $connectionSelection, $keyManagerOpen, $keyPending, $keySubmission, $presetPending,
+  $connectionDirty, $connectionLoad, $connectionSelection, $keyManagerOpen, $keyPending, $keySubmission, $presetPending,
   connectionDraftChanged, connectionEndpointsRequested, connectionModelsRequested, connectionTabClosed,
   connectionPresetControls, connectionProviderChanged, connectionRetryRequested, keyManagerClosed, keyManagerOpened,
 } from './model';
@@ -24,10 +24,10 @@ const providerOptions = Object.entries(providers).map(([value, { label }]) => ({
 export default function ConnectionSettings() {
   const { t, number, decimalSeparator } = useI18n();
   const {
-    load, retry, selection, saving, keyPending, catalog, updateDraft, changeProvider,
+    load, retry, selection, dirty, saving, keyPending, catalog, updateDraft, changeProvider,
     loadModels, endpoints, loadEndpoints, keySubmission, closeTab, keyManagerOpen, openKeyManager, dismissKeyManager,
   } = useUnit({
-    load: $connectionLoad, retry: connectionRetryRequested, selection: $connectionSelection, saving: $presetPending,
+    load: $connectionLoad, dirty: $connectionDirty, retry: connectionRetryRequested, selection: $connectionSelection, saving: $presetPending,
     keyPending: $keyPending, catalog: $modelCatalog, updateDraft: connectionDraftChanged,
     changeProvider: connectionProviderChanged,
     loadModels: connectionModelsRequested, keySubmission: $keySubmission,
@@ -112,7 +112,7 @@ export default function ConnectionSettings() {
     <>
       <div className={classes['connection-preset']}>
         <PresetControls presets={load.data.presets} selectedId={load.data.activePresetId} disabled={saving || keyPending}
-          saveDisabled={loadingModels || loadingEndpoints} model={connectionPresetControls} />
+          saveDisabled={loadingModels || loadingEndpoints} hasUnsavedChanges={dirty} model={connectionPresetControls} />
       </div>
       <div className={classes['connection-columns']}>
         <fieldset className={['field-group', classes['connection-group']].join(' ')} disabled={saving}>

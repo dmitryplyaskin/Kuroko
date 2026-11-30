@@ -102,6 +102,13 @@ export const $instructions = createStore<View>({ status: 'idle' })
   } : view)
   .reset(sessionEnded);
 
+export const $instructionDirty = $instructions.map((view) => {
+  if (view.status !== 'ready' && view.status !== 'saving') return false;
+  const initial = activeDraft(view.data);
+  return view.draft.baseId !== initial.baseId || view.draft.revision !== initial.revision ||
+    view.draft.text !== initial.text || (view.draft.worldId ?? null) !== (initial.worldId ?? null);
+});
+
 export const changeInstructionFx = attach({
   source: { session: $activeSession, view: $instructions, transfer: instructionTransfer.$state },
   async effect({ session, view, transfer }, change: Change) {

@@ -25,7 +25,7 @@ type Mutation = ({ kind: 'savePreset' } & ({
   | { kind: 'managePreset'; action: PresetManagementAction }
   | { kind: 'addKey'; provider: Provider; presetId: string; name: string; apiKey: string }
   | { kind: 'deleteKey'; provider: Provider; id: string };
-type MutationRequest = { page: Page; mutation: Mutation; editorVersion: number };
+type MutationRequest = { page: Page; mutation: Mutation; editorVersion: number; draftSnapshot?: ConnectionDraft | null };
 
 export const connectionOpened = createEvent();
 export const connectionClosed = createEvent();
@@ -164,7 +164,8 @@ sample({
 const $data = $connectionLoad.map((load) => load.status === 'ready' ? load.data : null);
 const $presetId = $data.map((data) => data?.activePresetId ?? '');
 const $activePreset = $data.map((data) => data?.presets.find((preset) => preset.id === data.activePresetId) ?? null);
-const $editedDraft = createStore<ConnectionDraft | null>(null).reset(pageDeactivated);
+const $editedDraft = createStore<ConnectionDraft | null>(null).reset(sessionEnded);
+const $draftBaseline = createStore<ConnectionDraft | null>(null).reset(sessionEnded);
 const $draft = combine($editedDraft, $activePreset, (edited, preset) => edited ?? createDraft(preset ?? undefined));
 const $providerKeys = combine($data, $draft, (data, draft) => data?.keys.filter(({ provider }) => provider === draft.provider) ?? []);
 const $keyId = combine($draft, $providerKeys, (draft, keys) => keys.some(({ id }) => id === draft.keyId) ? draft.keyId : '');
@@ -201,7 +202,7 @@ const draftChanged = sample({
       }
     }
     return {
-      draft: next,
+      draft: next, baseline: draft,
       resetCatalog: keyChanged || providerChanged || draft.baseUrl.trim() !== next.baseUrl.trim(),
       resetEndpoints: keyChanged || providerChanged || modelChanged,
     };
@@ -212,7 +213,7 @@ const keyAppliedToDraft = sample({
   clock: editorMutationDone,
   source: $connectionSelection,
   filter: ({ presetId, draft }, result) => result.kind === 'addKey' && result.presetId === presetId && result.key.provider === draft.provider,
-  fn: ({ draft }, result) => ({ draft: { ...draft, keyId: result.kind === 'addKey' ? result.key.id : draft.keyId } }),
+  fn: ({ draft }, result) => ({ baseline: draft, draft: { ...draft, keyId: result.kind === 'addKey' ? result.key.id : draft.keyId } }),
 });
 
 const presetAppliedOrDeleted = mutationDone.filter({
@@ -220,9 +221,21 @@ const presetAppliedOrDeleted = mutationDone.filter({
     && (result.action.kind === 'apply' || result.action.kind === 'delete'),
 });
 
+const draftSaved = mutationDone.filter({ fn: (result) => result.kind === 'savePreset' });
+const hiddenDraftSaved = sample({
+  clock: connectionMutationDone,
+  source: { page: $page, draft: $editedDraft },
+  filter: ({ page, draft }, { params, result }) => page !== params.page && draft !== null && draft === params.draftSnapshot &&
+    (result.kind === 'savePreset' || result.kind === 'managePreset' && (result.action.kind === 'apply' || result.action.kind === 'delete')),
+});
+$draftBaseline.on([draftChanged, keyAppliedToDraft], (baseline, change) => baseline ?? change.baseline)
+  .reset(presetAppliedOrDeleted, draftSaved, hiddenDraftSaved);
+export const $connectionDirty = combine($editedDraft, $draftBaseline, (draft, baseline) =>
+  draft !== null && baseline !== null && JSON.stringify(draft) !== JSON.stringify(baseline));
+
 $editedDraft
   .on([draftChanged, keyAppliedToDraft], (_, { draft }) => draft)
-  .reset(presetAppliedOrDeleted, mutationDone.filter({ fn: (result) => result.kind === 'savePreset' }));
+  .reset(presetAppliedOrDeleted, draftSaved, hiddenDraftSaved);
 
 sample({ clock: [presetAppliedOrDeleted, editorReset], target: [catalogInvalidated, endpointsInvalidated] });
 sample({ clock: draftChanged, filter: ({ resetCatalog }) => resetCatalog, target: catalogInvalidated });
@@ -261,7 +274,7 @@ export const connectionPresetChangeFx = attach({
     } else {
       mutation = { kind: 'managePreset', action };
     }
-    await mutateConnectionFx({ page, mutation, editorVersion });
+    await mutateConnectionFx({ page, mutation, editorVersion, draftSnapshot: selection.draft });
     return !page.controller.signal.aborted;
   },
 });

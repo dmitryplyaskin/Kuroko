@@ -1,8 +1,9 @@
 import type { WebModule } from '../../modules/contracts';
-import { connectionClosed, connectionOpened } from './model';
+import { $connectionDirty, connectionClosed, connectionOpened } from './model';
 
 export const connectionModule = {
   id: 'kuroko.connection',
+  hasUnsavedChanges: $connectionDirty,
   contributions: [{
     kind: 'settings.tab',
     id: 'kuroko.connection.preferences',
