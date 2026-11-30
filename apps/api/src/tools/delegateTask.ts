@@ -1,7 +1,7 @@
 import type { ChatActivityEntry, ChatToolCall, SavedChat } from '@kuroko/contracts/chat';
 import type { LlmMessage, LlmTool } from '@kuroko/contracts/llm';
 import { delegatedAnswerLimit, isWorldLookupToolId, type DelegateTaskRequest, type DelegateTaskResult } from '@kuroko/contracts/tools';
-import { runToolCall, toolDeclarations } from '@kuroko/tool-runtime';
+import { runToolCall, scratchpadContext, toolDeclarations } from '@kuroko/tool-runtime';
 import { chatInstructionActivity, createChatActivity, recordModelRequest } from '@kuroko/tool-runtime/chatActivity';
 import { randomUUID } from 'node:crypto';
 import { renderAgentDescription } from '../agents/agentDescription';
@@ -60,9 +60,9 @@ export function createDelegateTask(
     const presetId = tools.subagentPresetId(userId);
     if (!presetId) return { result: 'Select a subagent connection preset in the Tools settings.', isError: true };
 
-    const prior = history.flatMap<LlmMessage>(({ task, answer }) => [
+    const prior = history.flatMap<LlmMessage>(({ task, answer, notes }) => [
       { role: 'user', content: task },
-      { role: 'assistant', parts: [{ type: 'text', text: answer }] },
+      { role: 'assistant', parts: [{ type: 'text', text: [scratchpadContext(notes), answer].filter(Boolean).join('\n\n') }] },
     ]);
     const allowedTools = agent?.tools ?? tools.temporaryAgentTools(userId, enabled);
     const worldId = agent?.worldId ?? chat?.realmId;

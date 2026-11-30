@@ -1,13 +1,15 @@
 import { translatePluginText, useI18n } from '../../shared/i18n/i18n';
 import { chatMessageText, type ChatRealm, type ChatReplyVariants, type ChatReplyVariantSelection, type ChatToolCall } from '@kuroko/contracts/chat';
-import { isSubagentTool, readSubagentName, readSubagentResultName } from '@kuroko/contracts/tools';
+import { isSubagentTool, readSubagentName, readSubagentResultName, scratchpadToolId } from '@kuroko/contracts/tools';
 import { Button, Menu } from '@mantine/core';
 import { Bot, ChevronLeft, ChevronRight, Copy, Ellipsis, Globe, LoaderCircle, Pencil, RotateCw, Trash2 } from 'lucide-react';
 import { memo, useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useModuleExtensions } from '../../modules/ModuleExtensions';
 import { notify } from '../../shared/notifications/notifications';
+import { activityObject } from './ChatActivity';
 import { ChatText } from './ChatText';
 import type { ChatPortrait } from './ChatPortraits';
+import { ScratchpadNote } from './ScratchpadNote';
 import { displayMessageBlocks, type ActiveSubagent, type ChatImage, type Message, type ReplyPhase } from './message';
 import type { MessageAction, MessageActionContext } from './messageActions';
 import chatClasses from './Chat.module.css';
@@ -86,7 +88,15 @@ function ToolCalls({ calls }: { calls: ChatToolCall[] }) {
   return (
     <ul className={chatClasses['chat-tool-calls']} aria-label={t('chat.toolCalls')}>
       {calls.map((call) => {
-        const name = isSubagentTool(call.name) ? readSubagentResultName(call.result) ?? readSubagentName(call.arguments.name) : undefined;
+        if (call.name === scratchpadToolId) return <li key={call.id}>
+          <ScratchpadNote text={call.arguments.text} error={call.isError ? call.result : undefined} />
+        </li>;
+        const subagent = isSubagentTool(call.name);
+        const name = subagent ? readSubagentResultName(call.result) ?? readSubagentName(call.arguments.name) : undefined;
+        const trace = subagent ? activityObject(call.result) : undefined;
+        const result = trace && Array.isArray(trace.toolCalls)
+          ? { ...trace, toolCalls: trace.toolCalls.filter((entry) => activityObject(entry)?.name !== scratchpadToolId) }
+          : call.result;
         return <li key={call.id}>
           <details className={chatClasses['chat-tool-call']}>
             <summary>
@@ -99,7 +109,7 @@ function ToolCalls({ calls }: { calls: ChatToolCall[] }) {
               <dt>{t('chat.toolArguments')}</dt>
               <dd><pre>{JSON.stringify(call.arguments, null, 2)}</pre></dd>
               <dt>{t('chat.toolResult')}</dt>
-              <dd><pre>{JSON.stringify(call.result, null, 2)}</pre></dd>
+              <dd><pre>{JSON.stringify(result, null, 2)}</pre></dd>
             </dl>
           </details>
         </li>;

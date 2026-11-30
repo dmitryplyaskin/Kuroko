@@ -1,5 +1,6 @@
 import { chatMessageText, type ChatMessage } from '@kuroko/contracts/chat';
 import type { JsonValue } from '@kuroko/contracts/llm';
+import { scratchpadToolId } from '@kuroko/contracts/tools';
 import { messageBlocks } from '@kuroko/tool-runtime/chatHistory';
 import { activityModelText, activityObject, activityToolDetails, type ActivityEntry, type AgentTask } from './ChatActivity';
 
@@ -187,6 +188,7 @@ export function logRowPreview({ kind, text, event }: LogRow) {
   if (!event) return '';
   if (kind === 'instruction') return preview(event.details.instruction, 200);
   if (kind === 'tool') {
+    if (event.name === scratchpadToolId) return '';
     const args = preview(event.details.arguments, 140);
     const result = preview(event.details.result, 200);
     return result ? `${args} → ${result}` : args;

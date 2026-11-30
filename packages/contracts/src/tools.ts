@@ -4,7 +4,9 @@ import type { ChatActivityEntry, ChatToolCall } from './chat';
 import type { LlmErrorBody } from './llm';
 
 export const worldLookupToolIds = ['searchWorld', 'getWorldEntries'] as const;
-export const agentToolIds = ['roll_dice', 'resolveCheck', 'getRollDetails', 'test_echo', ...worldLookupToolIds] as const;
+export const scratchpadToolId = 'scratchpad';
+export const scratchpadTextLimit = 4_000;
+export const agentToolIds = ['roll_dice', 'resolveCheck', 'getRollDetails', 'test_echo', scratchpadToolId, ...worldLookupToolIds] as const;
 export const toolIds = [...agentToolIds, 'subagent'] as const;
 
 export type AgentToolId = (typeof agentToolIds)[number];
@@ -33,7 +35,7 @@ export const subagentHistoryLimit = 12;
 export const subagentHistoryTextLimit = 64_000;
 
 export type DelegateTaskInput = { task: string; name?: string; agentId?: string };
-export type SubagentTurn = { task: string; answer: string };
+export type SubagentTurn = { task: string; answer: string; notes?: string[] };
 export type DelegateTaskRequest = DelegateTaskInput & { history?: SubagentTurn[] };
 export type DelegateTaskApiRequest = DelegateTaskRequest & { chatId?: string };
 export type DelegateTaskResult = (
@@ -43,6 +45,12 @@ export type DelegateTaskEvent =
   | { type: 'activity'; entry: ChatActivityEntry }
   | { type: 'done'; result: DelegateTaskResult }
   | ({ type: 'error' } & LlmErrorBody);
+
+export function readScratchpadText(value: unknown) {
+  if (typeof value !== 'string' || value.length > scratchpadTextLimit * 2 || !value.isWellFormed() ||
+    !value.trim() || Array.from(value).length > scratchpadTextLimit) return;
+  return value;
+}
 
 export function readDelegatedTask(value: unknown) {
   if (typeof value !== 'string' || value.length > delegatedTaskLimit * 2 || !value.isWellFormed() ||

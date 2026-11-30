@@ -1,7 +1,7 @@
 import { isAgentId } from '@kuroko/contracts/agents';
 import type { ChatToolCall } from '@kuroko/contracts/chat';
 import type { JsonObject, JsonValue, LlmMessage, LlmTool, LlmToolCall } from '@kuroko/contracts/llm';
-import { delegatedTaskLimit, isToolId, isWorldLookupToolId, readDelegatedTask, readSubagentName, subagentNameLimit, toolIds, type ToolId } from '@kuroko/contracts/tools';
+import { delegatedTaskLimit, isToolId, isWorldLookupToolId, readDelegatedTask, readScratchpadText, readSubagentName, scratchpadTextLimit, scratchpadToolId, subagentNameLimit, toolIds, type ToolId } from '@kuroko/contracts/tools';
 import { getRollDetails, rollDetailsDeclaration } from './getRollDetails';
 import { resolveCheck, resolveCheckDeclaration } from './resolveCheck';
 import { rollDice, rollDiceDeclaration } from './rollDice';
@@ -9,6 +9,7 @@ import type { RunSubagent } from './subagents';
 import { getWorldEntries, getWorldEntriesDeclaration, searchWorld, searchWorldDeclaration, type WorldLookup } from './worldLookup';
 
 export { createSubagentBatch, recentNamedSubagents } from './subagents';
+export { savedScratchpadNotes, scratchpadContext } from './scratchpad';
 export type { WorldLookup } from './worldLookup';
 
 type ToolResult = { result: JsonValue; modelResult?: JsonValue; replyResult?: JsonValue; isError?: true };
@@ -61,6 +62,25 @@ const tools: Record<ToolId, ToolDefinition> = {
         return { result: `Set text to a string between 1 and ${echoLimit} characters.`, isError: true };
       }
       return { result: { text } };
+    },
+  },
+  [scratchpadToolId]: {
+    declaration: {
+      name: scratchpadToolId,
+      description: 'Write a working note and take another step before finishing the current reply. Notes also carry forward in conversation history. Record useful plans, checks, or unrevealed story facts already in context. Then act on the note or finish the reply. Avoid duplicating notes, quoting them in the reply, or including credentials. The user can reveal notes outside GM mode.',
+      parameters: {
+        type: 'object',
+        properties: {
+          text: { type: 'string', description: 'Free-form note for this and later turns.', minLength: 1, maxLength: scratchpadTextLimit },
+        },
+        required: ['text'],
+      },
+    },
+    run({ text }) {
+      if (readScratchpadText(text) === undefined) {
+        return { result: `Set text to a non-empty string of at most ${scratchpadTextLimit} characters.`, isError: true };
+      }
+      return { result: { recorded: true } };
     },
   },
   subagent: {

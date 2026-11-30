@@ -1,6 +1,6 @@
 import type { JsonObject } from '@kuroko/contracts/llm';
-import type { ToolId } from '@kuroko/contracts/tools';
-import { BookOpen, CircleCheck, Dices, History, Radio, Search, Workflow, type LucideIcon } from 'lucide-react';
+import { scratchpadToolId, type ToolId } from '@kuroko/contracts/tools';
+import { BookOpen, CircleCheck, Dices, History, NotebookText, Radio, Search, Workflow, type LucideIcon } from 'lucide-react';
 import type { MessageKey } from '../../shared/i18n/i18n';
 type ToolDefinition = {
   icon: LucideIcon;
@@ -51,6 +51,13 @@ export const tools: Record<ToolId, ToolDefinition> = {
     description: 'tools.echoDescription',
     parameters: [{ name: 'text', description: 'tools.echoText' }],
     example: { text: 'ping' },
+  },
+  [scratchpadToolId]: {
+    icon: NotebookText,
+    label: 'tools.scratchpad',
+    description: 'tools.scratchpadDescription',
+    parameters: [{ name: 'text', description: 'tools.scratchpadText' }],
+    example: { text: 'The witness heard the bell before midnight. Check the timeline before revealing the clue.' },
   },
   searchWorld: {
     icon: Search,

@@ -811,6 +811,7 @@ test('chat runs named subagents in parallel and restores their separate historie
   ];
   const followUp = { name: 'хронолог', task: 'Уточни порядок событий.' };
   const followUpAnswer = 'Сначала утро, затем вечер.';
+  const note = 'Уточнить, когда прозвучал звонок.';
   const calls = agents.map(({ id, name, task }) => ({ type: 'toolCall', id, name: 'subagent', arguments: { name, task } }));
   const results = agents.map(({ id, name, answer }) => ({ role: 'tool', callId: id, content: { answer, name } }));
   const first = agents[0]!;
@@ -829,7 +830,7 @@ test('chat runs named subagents in parallel and restores their separate historie
       const { chatId, ...task } = body;
       delegatedChatIds.push(chatId);
       if (task.task === followUp.task) {
-        assert.deepEqual(task, { ...followUp, history: [{ task: first.task, answer: first.answer }] });
+        assert.deepEqual(task, { ...followUp, history: [{ task: first.task, answer: first.answer, notes: [note] }] });
         return Response.json({ result: { answer: followUpAnswer, name: followUp.name } });
       }
       const agent = agents.find(({ name }) => name === task.name)!;
@@ -849,6 +850,7 @@ test('chat runs named subagents in parallel and restores their separate historie
         assert.equal(body.messages.at(-1).isError, true);
         return new Response(completed('Порядок сцен верный.'), { headers: sseHeaders });
       case 3:
+        assert.ok(!JSON.stringify(body.messages).includes(note));
         return toolReply({ ...calls[0], arguments: followUp });
       case 4:
         assert.deepEqual(body.messages.at(-1), { role: 'tool', callId: first.id, content: { answer: followUpAnswer, name: followUp.name } });
@@ -869,7 +871,10 @@ test('chat runs named subagents in parallel and restores their separate historie
     assert.deepEqual(scope.getState($activeSubagents), agents.map(({ id, name }) => ({ id, name })));
     assert.equal(scope.getState($replyPhase), 'subagent');
     assert.equal(scope.getState($chatAnnouncement), 'chat.subagentsWorking');
-    workers.get(first.name)!.resolve(Response.json({ result: { answer: first.answer, name: first.name } }));
+    workers.get(first.name)!.resolve(Response.json({
+      result: { answer: first.answer, name: first.name },
+      toolCalls: [{ id: 'worker-note', name: 'scratchpad', arguments: { text: note }, result: { recorded: true } }],
+    }));
     await new Promise<void>((resolve) => setImmediate(resolve));
     assert.equal(rounds, 1);
     assert.deepEqual(scope.getState($activeSubagents).map(({ name }) => name), [agents[1]!.name]);
@@ -991,6 +996,61 @@ test('account tool settings control chat declarations and keep full dice traces 
     await allSettled(chatSendRequested, { scope: afterEdit });
     assert.equal(requests, 3);
     assert.equal(afterEdit.getState($chatRows).at(-1)?.text, `${roll}`);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('scratchpad notes carry across rounds and later turns after reopening the chat', async () => {
+  const originalFetch = globalThis.fetch;
+  const presetId = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+  const notes = ['Проверить время звонка.\nСопоставить с показаниями.', 'Свидетель услышал звонок до полуночи.'];
+  const calls = notes.map((text, index) => ({ type: 'toolCall', name: 'scratchpad', id: `note-${index}`, arguments: { text } }));
+  const callTool = (index: number) => new Response(sse({
+    type: 'done', completion: { presetId, message: { role: 'assistant', parts: [calls[index]] }, finishReason: 'tool_calls' },
+  }), { headers: sseHeaders });
+  const answer = 'Свидетель ждёт у двери.';
+  let requests = 0;
+  globalThis.fetch = withSavedChats(async (input, init) => {
+    assert.equal(input, '/api/llm/generate');
+    const { messages, tools } = JSON.parse(String(init?.body));
+    const round = ++requests;
+    assert.deepEqual(tools?.map(({ name }: { name: string }) => name), round === 4 ? undefined : ['scratchpad']);
+    switch (round) {
+      case 1: return callTool(0);
+      case 2:
+      case 3: {
+        const call = calls[round - 2]!;
+        assert.deepEqual(messages.at(-2).parts, [call]);
+        assert.deepEqual(messages.at(-1), { role: 'tool', callId: call.id, content: { recorded: true } });
+        return round === 2 ? callTool(1) : new Response(completed(answer), { headers: sseHeaders });
+      }
+      case 4: {
+        const previous = messages[1].parts[0].text;
+        assert.equal(messages[1].role, 'assistant');
+        assert.ok(previous.includes('keep out of the visible answer'));
+        assert.ok(notes.every((note) => previous.includes(JSON.stringify(note))));
+        assert.ok(previous.endsWith(answer));
+        return new Response(completed('Дверь открывается.'), { headers: sseHeaders });
+      }
+      default: assert.fail('Unexpected generation request');
+    }
+  });
+  try {
+    const scope = await openChat();
+    await allSettled(toolSettingChanged, { scope, params: { id: 'scratchpad', enabled: true } });
+    await allSettled(chatDraftChanged, { scope, params: 'Продолжи сцену.' });
+    await allSettled(chatSendRequested, { scope });
+    assert.equal(requests, 3);
+    const reloaded = await openChat();
+    const reply = reloaded.getState($chatRows).at(-1)!;
+    assert.equal(reply.text, answer);
+    assert.deepEqual(reply.toolCalls?.map(({ arguments: args }) => args.text), notes);
+    await allSettled(toolSettingChanged, { scope: reloaded, params: { id: 'scratchpad', enabled: false } });
+    await allSettled(chatDraftChanged, { scope: reloaded, params: 'Что дальше?' });
+    await allSettled(chatSendRequested, { scope: reloaded });
+    assert.equal(requests, 4);
+    assert.equal(reloaded.getState($chatRows).at(-1)?.text, 'Дверь открывается.');
   } finally {
     globalThis.fetch = originalFetch;
   }

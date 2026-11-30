@@ -4,7 +4,7 @@ import { isAgentId } from '@kuroko/contracts/agents';
 import { errorBody } from '@kuroko/contracts/errors';
 import type { LlmEvent } from '@kuroko/contracts/llm';
 import {
-  delegatedAnswerLimit, readDelegatedTask, readSubagentName, subagentHistoryLimit, subagentHistoryTextLimit,
+  delegatedAnswerLimit, readDelegatedTask, readScratchpadText, readSubagentName, subagentHistoryLimit, subagentHistoryTextLimit,
   type DelegateTaskApiRequest, type DelegateTaskEvent, type SubagentTurn,
 } from '@kuroko/contracts/tools';
 import type { createChatStore } from '../chat/chatStore';
@@ -98,7 +98,18 @@ function readDelegation(value: unknown): DelegateTaskApiRequest | undefined {
     if (!previousTask || typeof answer !== 'string' || answer.length > delegatedAnswerLimit || !answer.isWellFormed() || !answer.trim()) return;
     size += previousTask.length + answer.length;
     if (size > subagentHistoryTextLimit) return;
-    history.push({ task: previousTask, answer });
+    const notes: string[] = [];
+    if (turn?.notes !== undefined) {
+      if (!Array.isArray(turn.notes)) return;
+      for (const value of turn.notes) {
+        const note = readScratchpadText(value);
+        if (note === undefined) return;
+        size += note.length;
+        if (size > subagentHistoryTextLimit) return;
+        notes.push(note);
+      }
+    }
+    history.push({ task: previousTask, answer, ...(notes.length && { notes }) });
   }
   return { task, name, agentId, history, chatId };
 }

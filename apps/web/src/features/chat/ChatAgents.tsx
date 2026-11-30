@@ -2,10 +2,12 @@ import { Button } from '@mantine/core';
 import { ArrowLeft, Bot, ChevronRight } from 'lucide-react';
 import { memo, useLayoutEffect, useRef, type RefObject } from 'react';
 import { useI18n } from '../../shared/i18n/i18n';
-import { ActivityStatus, AgentName, useAgentName, type ActivityEntry, type Agent } from './ChatActivity';
+import { scratchpadToolId } from '@kuroko/contracts/tools';
+import { activityObject, ActivityStatus, AgentName, useAgentName, type ActivityEntry, type Agent } from './ChatActivity';
 import { ChatMessageFrame } from './ChatMessage';
 import { ChatText } from './ChatText';
 import type { LogRow, LogTurn } from './chatLogActivity';
+import { ScratchpadNote } from './ScratchpadNote';
 import chatClasses from './Chat.module.css';
 
 type ConversationRow = { row: LogRow; tools: ActivityEntry[] };
@@ -28,7 +30,8 @@ function AgentToolCalls({ calls, onOpen }: { calls: ActivityEntry[]; onOpen: (ke
     <ul className={chatClasses['chat-tool-calls']} aria-label={t('chat.toolCalls')}>
       {calls.map(({ key, name, status, details, targetAgentKey }) => (
         <li key={key}>
-          <details className={chatClasses['chat-tool-call']}>
+          {name === scratchpadToolId ? <ScratchpadNote text={activityObject(details.arguments)?.text}
+            error={status === 'failed' ? details.result : undefined} /> : <details className={chatClasses['chat-tool-call']}>
             <summary><code>{name}</code> <ActivityStatus status={status} /></summary>
             <dl>
               {details.arguments !== undefined && <><dt>{t('chat.toolArguments')}</dt><dd><pre>{JSON.stringify(details.arguments, null, 2)}</pre></dd></>}
@@ -39,7 +42,7 @@ function AgentToolCalls({ calls, onOpen }: { calls: ActivityEntry[]; onOpen: (ke
                 </Button>
               </dd>}
             </dl>
-          </details>
+          </details>}
         </li>
       ))}
     </ul>

@@ -1886,11 +1886,13 @@ test('delegates a task using the active connection preset when it is selected fo
   const delegate = (input: object = { task }) => request('/llm/delegate', {
     method: 'POST', cookie, body: input,
   });
-  const history = [{ task: 'Найди даты.', answer: '3 и 4 марта.' }];
+  const note = 'Сравнить местные часовые пояса.';
+  const history = [{ task: 'Найди даты.', answer: '3 и 4 марта.', notes: [note] }];
 
   expect((await delegate({ task: ' ' })).status).toBe(400);
   expect((await delegate({ task, name: '\nХронолог' })).status).toBe(400);
   expect((await delegate({ task, history })).status).toBe(400);
+  expect((await delegate({ task, name: 'Хронолог', history: [{ ...history[0], notes: [' '] }] })).status).toBe(400);
   expect(await (await delegate()).json()).toEqual({ isError: true, result: 'Tool is not enabled.' });
   await request('/settings/tools/subagent', { method: 'PUT', cookie, body: { enabled: true } });
   expect(await (await delegate()).json()).toMatchObject({ isError: true, result: expect.stringContaining('Tools settings') });
@@ -1911,7 +1913,8 @@ test('delegates a task using the active connection preset when it is selected fo
     expect(body).toMatchObject({ model: 'author/worker', stream: false });
     expect(body.tools).toBeUndefined();
     const previous = ++calls === 3 ? [
-      { role: 'user', content: history[0]!.task }, { role: 'assistant', content: history[0]!.answer },
+      { role: 'user', content: history[0]!.task },
+      { role: 'assistant', content: expect.stringContaining(JSON.stringify(note)) },
     ] : [];
     expect(body.messages).toEqual([{ role: 'system', content: expect.any(String) }, ...previous, { role: 'user', content: task }]);
     if (calls === 2) return new Response(null, { status: 429 });
@@ -2570,7 +2573,7 @@ test('publishes only the player scene and can retrieve a private roll in a later
   const cookie = sessionCookie(await login('gm-owner')).token;
   const other = sessionCookie(await login('gm-other')).token;
   await saveGenerationPreset(cookie, 'openai', 'gm-test-key');
-  for (const tool of ['roll_dice', 'getRollDetails']) {
+  for (const tool of ['roll_dice', 'getRollDetails', 'scratchpad']) {
     expect((await request(`/settings/tools/${tool}`, { method: 'PUT', cookie, body: { enabled: true } })).status).toBe(200);
   }
   const created = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
@@ -2591,22 +2594,25 @@ test('publishes only the player scene and can retrieve a private roll in a later
 
   let round = 0;
   let rollId = '';
+  const workingNote = 'Стражник откроет боковой проход после полуночи.';
   let providerAssertion: unknown;
   function respond(init?: RequestInit) {
     const body = JSON.parse(String(init?.body));
     expect(body.stream).toBe(true);
     expect(body.tools.map(({ function: { name } }: { function: { name: string } }) => name))
-      .toEqual(['roll_dice', 'getRollDetails', 'publishScene']);
+      .toEqual(['roll_dice', 'getRollDetails', 'scratchpad', 'publishScene']);
     const last = body.messages.at(-1);
     switch (round++) {
       case 0:
         return gmProviderStream('Закрытая подготовка', [
           { name: 'roll_dice', arguments: { rolls: { hiddenGateCheck: 'd6' }, purpose: 'Стражник подкуплен' } },
+          { name: 'scratchpad', arguments: { text: workingNote } },
           { name: 'publishScene', arguments: { text: 'Преждевременная сцена' } },
         ]);
       case 1: {
-        expect(last).toMatchObject({ role: 'tool', tool_call_id: 'call_1', content: expect.stringContaining('by itself') });
-        const result = JSON.parse(body.messages.at(-2).content);
+        expect(last).toMatchObject({ role: 'tool', tool_call_id: 'call_2', content: expect.stringContaining('by itself') });
+        expect(JSON.parse(body.messages.at(-2).content)).toEqual({ recorded: true });
+        const result = JSON.parse(body.messages.at(-3).content);
         rollId = result.rollId;
         expect(rollId).toMatch(/^gm_/);
         expect(typeof result.values.hiddenGateCheck).toBe('number');
@@ -2617,6 +2623,7 @@ test('publishes only the player scene and can retrieve a private roll in a later
       }
       case 2:
         expect(JSON.stringify(body.messages)).toContain(`Засада у ворот. Проверка ${rollId}.`);
+        expect(JSON.stringify(body.messages)).toContain(workingNote);
         expect(JSON.stringify(body.messages)).not.toContain('Закрытая подготовка');
         expect(last).toEqual({ role: 'user', content: 'Заглядываю внутрь' });
         return gmProviderStream('', [{ name: 'getRollDetails', arguments: { rollIds: [rollId] } }]);
@@ -2651,7 +2658,7 @@ test('publishes only the player scene and can retrieve a private roll in a later
     });
     expect(await (await request(path, { cookie })).json()).toEqual(scene);
     const privateLog = db.query<{ turn_json: string }, []>('SELECT turn_json FROM chat_private_turns').get()!.turn_json;
-    for (const secret of ['Закрытая подготовка', 'Закрытая оценка', 'Стражник подкуплен', 'hiddenGateCheck', 'Засада у ворот']) {
+    for (const secret of ['Закрытая подготовка', 'Закрытая оценка', 'Стражник подкуплен', 'hiddenGateCheck', 'Засада у ворот', workingNote]) {
       expect(privateLog).toContain(secret);
       expect(JSON.stringify(scene)).not.toContain(secret);
     }
@@ -2667,6 +2674,7 @@ test('publishes only the player scene and can retrieve a private roll in a later
     if (providerAssertion) throw providerAssertion;
     expect(followUp.status).toBe(200);
     const secondScene = await followUp.json() as SavedChat;
+    expect(JSON.stringify(secondScene)).not.toContain(workingNote);
     expect(secondScene.messages.at(-1)).toEqual({ id: 4, role: 'assistant', text: 'Внутри темно.', time: expect.any(Number),
       replyContext: { personaId: null, instructionVersion: null, model: { provider: 'openai', model: 'test-model' } } });
     expect(await (await request(path, { cookie })).json()).toEqual(secondScene);

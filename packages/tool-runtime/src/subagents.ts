@@ -1,9 +1,11 @@
 import { isAgentId } from '@kuroko/contracts/agents';
 import type { ChatToolCall } from '@kuroko/contracts/chat';
+import type { JsonValue } from '@kuroko/contracts/llm';
 import {
   delegatedAnswerLimit, isSubagentTool, readDelegatedTask, readSubagentName, subagentHistoryLimit, subagentHistoryTextLimit,
   type DelegateTaskInput, type DelegateTaskRequest, type DelegateTaskResult, type SubagentTurn,
 } from '@kuroko/contracts/tools';
+import { savedScratchpadNotes } from './scratchpad';
 
 type Delegate<Payload> = (input: Payload, signal: AbortSignal, id: string) => Promise<DelegateTaskResult>;
 export type RunSubagent = Delegate<DelegateTaskInput>;
@@ -20,16 +22,28 @@ export function createSubagentBatch(calls: readonly ChatToolCall[], execute: Del
     }
     assigned.add(key);
 
-    const history: SubagentTurn[] = [];
+    const recent: (SubagentTurn & { trace: JsonValue | undefined })[] = [];
     let size = 0;
-    for (let index = calls.length - 1; index >= 0 && history.length < subagentHistoryLimit; index--) {
+    for (let index = calls.length - 1; index >= 0 && recent.length < subagentHistoryLimit; index--) {
       const turn = readSubagentTurn(calls[index]!);
       if (!turn || agentKey(turn.agentId, turn.name) !== key) continue;
-      size += turn.task.length + turn.answer.length;
-      if (size > subagentHistoryTextLimit) break;
-      history.push({ task: turn.task, answer: turn.answer });
+      const length = turn.task.length + turn.answer.length;
+      if (size + length > subagentHistoryTextLimit) break;
+      size += length;
+      recent.push({ task: turn.task, answer: turn.answer, trace: turn.trace });
     }
-    return execute({ ...input, history: history.length ? history.reverse() : undefined }, signal, id);
+    const history = recent.map(({ task, answer, trace }): SubagentTurn => {
+      const notes: string[] = [];
+      if (Array.isArray(trace)) {
+        for (const note of savedScratchpadNotes(trace).reverse()) {
+          if (size + note.length > subagentHistoryTextLimit) continue;
+          size += note.length;
+          notes.push(note);
+        }
+      }
+      return { task, answer, ...(notes.length && { notes: notes.reverse() }) };
+    }).reverse();
+    return execute({ ...input, history: history.length ? history : undefined }, signal, id);
   };
 }
 
@@ -55,6 +69,6 @@ function readSubagentTurn({ name, arguments: args, result, isError }: ChatToolCa
   const task = readDelegatedTask(args.task);
   const answer = result.answer;
   if ((agentId || agent) && task && typeof answer === 'string' && answer.length <= delegatedAnswerLimit && answer.isWellFormed() && answer.trim()) {
-    return { agentId, name: agent, task, answer };
+    return { agentId, name: agent, task, answer, trace: result.toolCalls };
   }
 }

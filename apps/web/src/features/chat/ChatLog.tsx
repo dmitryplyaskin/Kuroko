@@ -4,6 +4,7 @@ import { ArrowDownRight, Bot, CircleAlert, Code, Cpu, Layers, MessageSquare, Not
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import type { ChatMessage } from '@kuroko/contracts/chat';
 import type { JsonValue } from '@kuroko/contracts/llm';
+import { scratchpadToolId } from '@kuroko/contracts/tools';
 import { useI18n } from '../../shared/i18n/i18n';
 import { activityObject, ActivityStatus, type ActivityEntry } from './ChatActivity';
 import { chatPromptMessages } from './chatApi';
@@ -58,6 +59,7 @@ function LogInspector({ row, turn, source, heading, id, onClose, onSource, onOpe
 }) {
   const { t, date, number } = useI18n();
   const { event, text } = row;
+  const scratchpad = row.kind === 'tool' && event?.name === scratchpadToolId;
   const targetAgentKey = event?.targetAgentKey;
   const details = event?.details ?? {};
   const completion = activityObject(details.response);
@@ -90,7 +92,7 @@ function LogInspector({ row, turn, source, heading, id, onClose, onSource, onOpe
       {row.kind === 'tool' && (['arguments', 'result'] as const).map((key) => details[key] !== undefined && (
         <section className={logClasses['chat-log-inspector-section']} key={key}>
           <h3>{t(detailLabels[key])}</h3>
-          <RawDetail value={details[key]} limit={350} />
+          <RawDetail value={details[key]} limit={scratchpad && key === 'arguments' ? undefined : 350} />
         </section>
       ))}
       {Object.entries(details).filter(([key]) => !tabs.some(([, keys]) => keys.some((item) => item === key)))
@@ -130,7 +132,7 @@ function LogInspector({ row, turn, source, heading, id, onClose, onSource, onOpe
         <div>
           <span className={logClasses['chat-log-turn-number']}><LogSectionTitle turn={turn} /></span>
           <h2 id={titleId} ref={heading} tabIndex={-1}>
-            {event?.name ? <bdi>{event.name}</bdi> : t(rowLabels[row.kind])}
+            {scratchpad ? t('tools.scratchpad') : event?.name ? <bdi>{event.name}</bdi> : t(rowLabels[row.kind])}
           </h2>
           <LogStatus row={row} />
         </div>
@@ -163,14 +165,16 @@ function LogEventRow({ row, current, inspectorId, select }: {
 }) {
   const { t, clockWithSeconds, date, number } = useI18n();
   const { event } = row;
-  const preview = logRowPreview(row);
+  const scratchpad = row.kind === 'tool' && event?.name === scratchpadToolId;
+  const preview = scratchpad ? t('chat.showScratchpad') : logRowPreview(row);
   return (
     <li className={logClasses['chat-log-row']}>
       <button type="button" className={logClasses['chat-log-row-button']} aria-current={current || undefined}
         aria-controls={current ? inspectorId : undefined} onClick={(event) => select(row.key, event.currentTarget)}>
         <LogLabel row={row} />
         <span className={logClasses['chat-log-preview']}>
-          {row.kind !== 'assistant' && event?.name && <strong><bdi>{event.name}</bdi></strong>}
+          {row.kind !== 'assistant' && event?.name && <strong><bdi>{scratchpad ? t('tools.scratchpad') : event.name}</bdi></strong>}
+          {scratchpad && ' '}
           {preview && <bdi>{preview}</bdi>}
           {!preview && !event?.name && (event?.status === 'running' || row.pending) && <span>{t('chat.answering')}</span>}
         </span>

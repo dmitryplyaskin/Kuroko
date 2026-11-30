@@ -453,6 +453,10 @@ button.chat-avatar:focus-visible img { outline: 2px solid var(--kr-accent); outl
 .chat-tool-call dd { margin: 0; }
 .chat-tool-call dd + dt { margin-block-start: 4px; }
 .chat-tool-call pre { margin: 0; padding: 6px 8px; background: var(--kr-hover); white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-scratchpad-show, .chat-scratchpad-hide { margin-inline-start: 8px; color: var(--kr-muted); }
+.chat-tool-call[open] .chat-scratchpad-show, .chat-tool-call:not([open]) .chat-scratchpad-hide { display: none; }
+.chat-scratchpad-body { display: grid; gap: 4px; padding: 0 10px 10px; overflow-wrap: anywhere; }
+.chat-scratchpad-body p { margin: 0; }
 
 .chat-subagent-progress {
   display: flex;

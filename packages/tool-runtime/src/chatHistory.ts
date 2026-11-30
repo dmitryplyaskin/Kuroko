@@ -1,7 +1,8 @@
 import { chatMessageText, type ChatMessage, type ChatToolCall } from '@kuroko/contracts/chat';
 import type { LlmMessage } from '@kuroko/contracts/llm';
-import { isSubagentTool } from '@kuroko/contracts/tools';
+import { isSubagentTool, scratchpadToolId } from '@kuroko/contracts/tools';
 import { toolHistoryResult } from './getRollDetails';
+import { savedScratchpadNotes, scratchpadContext } from './scratchpad';
 
 export function withChatInstruction(text: string | null, history: LlmMessage[]): LlmMessage[] {
   return text ? [{ role: 'system', content: text }, ...history] : history;
@@ -44,9 +45,12 @@ export function toLlmMessages(
       // Earlier calls travel as text so the conversation can continue with a different provider or with tools disabled.
       const content = messageBlocks(message).map((block) => {
         if (block.kind === 'text') return message.edited ? render(block.text) : block.text;
-        const calls = block.calls.map((call) =>
+        const calls = block.calls.filter(({ name }) => name !== scratchpadToolId).map((call) =>
           `${isSubagentTool(call.name) ? 'subagent' : call.name}(${JSON.stringify(call.arguments)}) ${call.isError ? 'failed' : 'returned'} ${JSON.stringify(toolHistoryResult(call))}`);
-        return `Tool calls:\n${calls.join('\n')}`;
+        return [
+          calls.length ? `Tool calls:\n${calls.join('\n')}` : '',
+          scratchpadContext(savedScratchpadNotes(block.calls)),
+        ].filter(Boolean).join('\n\n');
       });
       const notes = privateContext?.get(message.id);
       if (notes) content.push(notes);

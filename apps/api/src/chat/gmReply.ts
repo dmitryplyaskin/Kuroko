@@ -3,7 +3,7 @@ import { CodedError } from '@kuroko/contracts/errors';
 import { anthropicForbidsForcedTool } from '@kuroko/contracts/generationSettings';
 import type { JsonObject, LlmMessage, LlmTool } from '@kuroko/contracts/llm';
 import { isWorldLookupToolId, type ToolId } from '@kuroko/contracts/tools';
-import { createSubagentBatch, recentNamedSubagents, runToolCall, toolDeclarations } from '@kuroko/tool-runtime';
+import { createSubagentBatch, recentNamedSubagents, runToolCall, savedScratchpadNotes, scratchpadContext, toolDeclarations } from '@kuroko/tool-runtime';
 import { chatInstructionActivity, createChatActivity } from '@kuroko/tool-runtime/chatActivity';
 import type { ChatActivityEntry } from '@kuroko/contracts/chat';
 import { randomUUID } from 'node:crypto';
@@ -55,8 +55,13 @@ export function createGmReply(
     const tools = describeTools(userId, [...toolDeclarations(enabled, worldLookup), publishScene], Boolean(chat.realmId));
     const history = replaceId === undefined ? chat.messages : chat.messages.slice(0, -1);
     const privateTurns = store.privateTurns(userId, chat.id).filter(({ replyId }) => replyId !== replaceId);
-    const notesByReply = new Map(privateTurns.flatMap(({ replyId, turn }) =>
-      turn.notes ? [[replyId, `Private GM notes (do not quote to player):\n${turn.notes}`] as const] : []));
+    const notesByReply = new Map(privateTurns.flatMap(({ replyId, turn }) => {
+      const notes = [
+        scratchpadContext(turn.rounds.flatMap(({ calls }) => savedScratchpadNotes(calls))),
+        turn.notes ? `Private GM notes (do not quote to player):\n${turn.notes}` : '',
+      ].filter(Boolean).join('\n\n');
+      return notes ? [[replyId, notes] as const] : [];
+    }));
     const privateCalls = privateTurns.flatMap(({ turn }) => turn.rounds.flatMap(({ calls }) => calls));
     const instances = enabled.includes('subagent') ? recentNamedSubagents(privateCalls) : [];
     const context = [instructions];
