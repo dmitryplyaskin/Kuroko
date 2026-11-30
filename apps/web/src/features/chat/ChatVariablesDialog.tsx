@@ -1,4 +1,4 @@
-import { Alert, Button, Group, Loader, Modal, Select, Stack, Text, Textarea } from '@mantine/core';
+import { Alert, Button, Group, Loader, Modal, Select, Stack, Text } from '@mantine/core';
 import { variableFormat, variableValueLimit } from '@kuroko/contracts/variables';
 import { useUnit } from 'effector-react';
 import { ArrowLeft, Eye, Pencil, RotateCcw } from 'lucide-react';
@@ -57,7 +57,7 @@ export function ChatVariablesDialog() {
       </Alert>}
       {edit && edited ? <form onSubmit={(event) => { event.preventDefault(); if (!readOnly && !disabled) save(); }}>
         <Stack gap="md">
-          {readOnly ? <Textarea ref={field} label={edited.definition.name} value={edit.text} readOnly autosize minRows={3} maxRows={14}
+          {readOnly ? <PromptTextarea ref={field} label={edited.definition.name} value={edit.text} readOnly autosize minRows={3} maxRows={14}
             description={t(edited.conflict ? 'variables.incompatible' : 'variables.fixedInWorld')} dir="auto" /> : <PromptTextarea ref={field}
             scope="chat" label={edited.definition.name} value={edit.text} autosize minRows={4} maxRows={12} maxLength={variableValueLimit}
             dir={variableFormat(edited.definition) === 'json' ? 'ltr' : 'auto'} disabled={disabled} error={edit.invalid && t('variables.invalidValue')}

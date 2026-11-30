@@ -1,6 +1,7 @@
 # Баги и доработки
 
 - [x] Считать контекст автоматически и сохранять разбивку входа в логе. Счётчик требовал отдельного нажатия, а в логе был только общий расход. [Чат](apps/web/src/features/chat/ChatComposer.tsx) · [Лог](apps/web/src/features/chat/ChatLog.tsx)
+- [x] Показывать оценку токенов отдельных полей в редакторах персон, инструкций, агентов, миров и переменных. Считать результат подстановки отдельно в предпросмотре инструкций. [Поле редактора](apps/web/src/shared/prompt-templates/TemplateHelp.tsx) · [Подсчёт](apps/api/src/llm/tokenCounter.ts)
 
 - [ ] Добавить OpenAI Responses API для моделей вроде GPT‑6.2 Astra и Sol. Подключить `responses/input_tokens` к подсчёту токенов в чате. Вызов функций этих моделей и режим мышления `pro` также требуют Responses API. [Адаптер](apps/api/src/llm/providerAdapters.ts) · [Руководство OpenAI](https://developers.openai.com/api/docs/guides/deployment-checklist) · [Подсчёт токенов](https://developers.openai.com/api/docs/guides/token-counting)
 - [x] Учитывать новые ограничения моделей в пресетах подключения. Claude 5 и Opus 4.7/4.8 отклоняют часть параметров семплирования, а Gemini 3.6 Flash и новее игнорируют температуру, Top P и Top K. Для Claude с запретом на принудительный вызов ведущий повторяет публикацию с единственным доступным инструментом. [Параметры](packages/contracts/src/generationSettings.ts) · [Ведущий](apps/api/src/chat/gmReply.ts)

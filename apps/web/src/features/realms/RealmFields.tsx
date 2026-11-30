@@ -1,4 +1,4 @@
-import { Accordion, ActionIcon, Button, Checkbox, Menu, Modal, NativeSelect, Pagination, TagsInput, Textarea, TextInput } from '@mantine/core';
+import { Accordion, ActionIcon, Button, Checkbox, Menu, Modal, NativeSelect, Pagination, TagsInput, TextInput } from '@mantine/core';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
 import { personaDescriptionLimit, personaNameLimit } from '@kuroko/contracts/personas';
 import { resolveRealmContext } from '@kuroko/contracts/realmContext';
@@ -357,7 +357,7 @@ export function PlayerRoleFields({ role, onChange }: { role: RealmPlayerRole; on
         const descriptionMode = realmPlayerRoleModes.find((mode) => mode === event.currentTarget.value);
         if (descriptionMode) onChange({ descriptionMode });
       }} />
-    <Textarea label={t('realms.playerRole.description')} value={role.description ?? ''}
+    <PromptTextarea label={t('realms.playerRole.description')} value={role.description ?? ''}
       maxLength={personaDescriptionLimit} autosize minRows={4} maxRows={16} dir="auto"
       onChange={(event) => onChange({ description: event.currentTarget.value || undefined })} />
   </>;

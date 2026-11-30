@@ -1328,6 +1328,8 @@ test('counts the rendered chat draft with OpenRouter and falls back for a custom
   try {
     expect((await count({ ...body, revision: created.revision })).status).toBe(409);
     expect(await (await count()).json()).toEqual({ kind: 'estimate', inputTokens: 10, draftTokens: 2, contextTokens: 12 });
+    expect(await (await request('/llm/text-tokens', { method: 'POST', cookie, body: { text: 'Открываю дверь' } })).json())
+      .toEqual({ source: 'model', tokens: 2 });
     const generated = await request('/llm/generate', { method: 'POST', cookie, body: {
       inputTokenBreakdown: true,
       messages: [{ role: 'system', content: 'Правило' }, { role: 'user', content: 'Раньше' },
@@ -1363,6 +1365,34 @@ test('counts the rendered chat draft with OpenRouter and falls back for a custom
     });
   } finally {
     mock.mockRestore();
+  }
+});
+
+test('estimates editor text locally with the selected or subagent tokenizer and a general fallback', async () => {
+  await register('editor-token-owner');
+  const cookie = sessionCookie(await login('editor-token-owner')).token;
+  const path = '/llm/text-tokens';
+  const text = 'Добро пожаловать в Остров.';
+  const count = async (body: object = { text }) => {
+    const response = await request(path, { method: 'POST', cookie, body });
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  expect((await request(path, { method: 'POST', body: { text } })).status).toBe(401);
+  expect((await request(path, { method: 'POST', cookie, body: { text, target: 'other' } })).status).toBe(400);
+  expect(await count()).toEqual({ source: 'general', tokens: 8 });
+  expect(await count({ text: '' })).toEqual({ source: 'general', tokens: 0 });
+
+  const presetId = await saveGenerationPreset(cookie, 'openrouter', 'editor-agent-key', 'openai/gpt-4');
+  await saveGenerationPreset(cookie, 'openai', 'editor-main-key', 'gpt-5.4');
+  expect((await request('/settings/tools/subagent-connection', { method: 'PUT', cookie, body: { presetId } })).status).toBe(200);
+  const upstream = mockGeneration(() => { throw new Error('Editor text must be counted locally'); });
+  try {
+    expect(await count()).toEqual({ source: 'model', tokens: 8 });
+    expect(await count({ text, target: 'subagent' })).toEqual({ source: 'model', tokens: 14 });
+    expect(await count({ text: `A${'😀'.repeat(4500)}` })).toEqual({ source: 'model', tokens: 4501 });
+  } finally {
+    upstream.mockRestore();
   }
 });
 

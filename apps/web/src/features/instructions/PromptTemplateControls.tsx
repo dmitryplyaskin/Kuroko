@@ -4,6 +4,7 @@ import { realmPageSize, realmSearchMaxLength } from '@kuroko/contracts/realms';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useUnit } from 'effector-react';
 import { useI18n } from '../../shared/i18n/i18n';
+import { TextTokenCount } from '../../shared/token-counts/TextTokenCount';
 import { templatePreview, templateWorlds } from './templateQueries';
 import classes from './PromptTemplateControls.module.css';
 
@@ -64,7 +65,10 @@ function Preview({ text, agentName, worldId }: { text: string; agentName?: strin
           ? t('templates.lineError', { line: current.field }) : t(`error.${current.code}`)}</p>
         {current.code !== 'prompt_template_invalid' && <Button variant="default" onClick={() => retry(dialog)}>{t('common.retryLoad')}</Button>}
       </>
-      : current.data.text ? <pre dir="auto">{current.data.text}</pre> : <p>{t('templates.empty')}</p>}
+      : current.data.text ? <>
+        <TextTokenCount text={current.data.text} target={agentName !== undefined ? 'subagent' : undefined} />
+        <pre dir="auto">{current.data.text}</pre>
+      </> : <p>{t('templates.empty')}</p>}
   </div>;
 }
 

@@ -2,20 +2,22 @@ import { ActionIcon, Input, Modal, Tabs, Textarea, Tooltip, type TextareaProps }
 import { Info } from 'lucide-react';
 import { useId, useState, type Ref } from 'react';
 import { useI18n, type MessageKey } from '../i18n/i18n';
+import { TextTokenCount } from '../token-counts/TextTokenCount';
 import './templateHelp.css';
 
 export type TemplateScope = 'chat' | 'agent' | 'world' | 'worldValue' | 'persona' | 'personaValue';
 type Reference = readonly [expression: string, description: MessageKey];
 
-export function PromptTextarea({ scope, ref, id, label, size, required, withAsterisk, ...props }:
-  TextareaProps & { scope: TemplateScope; ref?: Ref<HTMLTextAreaElement> }) {
+export function PromptTextarea({ scope, tokenTarget, ref, id, label, size, required, withAsterisk, ...props }:
+  TextareaProps & { scope?: TemplateScope; tokenTarget?: 'subagent'; ref?: Ref<HTMLTextAreaElement> }) {
   const generatedId = useId();
   const inputId = id ?? generatedId;
   const field = typeof label === 'string' ? label : props['aria-label'];
   return <div className="prompt-textarea">
     <div className="prompt-textarea-heading">
       {label && <Input.Label htmlFor={inputId} size={size} required={withAsterisk ?? required} style={{ marginBlockEnd: 0 }}>{label}</Input.Label>}
-      <TemplateHelp scope={scope} field={field} />
+      {scope && <TemplateHelp scope={scope} field={field} />}
+      {typeof props.value === 'string' && <TextTokenCount text={props.value} target={tokenTarget} htmlFor={inputId} />}
     </div>
     <Textarea {...props} id={inputId} size={size} required={required} ref={ref} />
   </div>;

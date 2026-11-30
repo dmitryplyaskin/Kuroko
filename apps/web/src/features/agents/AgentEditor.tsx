@@ -113,7 +113,7 @@ export function AgentEditor() {
                 change({ instructions: next, worldId: world?.id ?? null, worldTitle: world?.title });
                 return true;
               }} />
-            <PromptTextarea scope="agent" name="instructions" label={t('agents.instructions')} placeholder={t('agents.instructionsExample')}
+            <PromptTextarea scope="agent" tokenTarget="subagent" name="instructions" label={t('agents.instructions')} placeholder={t('agents.instructionsExample')}
               required value={draft.instructions} disabled={busy} dir="auto"
               classNames={{ input: classes['agent-writing-input'], description: classes['agent-text-count'] }}
               ref={(input) => { fields.current.instructions = input; instructionInput.current = input; }}

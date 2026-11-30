@@ -35,6 +35,9 @@ export type LlmMessage =
   | { role: 'tool'; callId: string; content: JsonValue; isError?: boolean };
 
 export type LlmParameters = Partial<ConnectionParameters>;
+export type TextTokenEstimateRequest = { text: string; target?: 'subagent' };
+export type TextTokenEstimate = { tokens: number; source: 'model' | 'general' };
+
 export type LlmRequest = {
   presetId?: string;
   /** Conversation history may open with assistant text before the first player message. */

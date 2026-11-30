@@ -5,6 +5,7 @@ import { useUnit } from 'effector-react';
 import { useEffect } from 'react';
 import { useI18n } from '../../shared/i18n/i18n';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
+import { TextTokenCount } from '../../shared/token-counts/TextTokenCount';
 import { $realmInstructionPresets, realmInstructionPresetsOpened } from './model';
 import classes from './Realms.module.css';
 
@@ -19,6 +20,7 @@ export function RealmInstructions({ value, issue, onChange }: {
   const preset = value?.preset;
   const selected = preset ? preset.id ?? 'imported' : '';
   const presets = catalog.status === 'ready' ? catalog.presets : [];
+  const presetText = presets.find(({ id }) => id === selected)?.text ?? preset?.text;
   const options = [
     { value: '', label: t('realms.instructions.noPreset') },
     ...presets.map(({ id, name }) => ({ value: id, label: name })),
@@ -29,6 +31,7 @@ export function RealmInstructions({ value, issue, onChange }: {
 
   return <div className={classes['realms-record-fields']}>
     <NativeSelect label={t('realms.instructions.preset')}
+      description={presetText && <TextTokenCount text={presetText} />} inputWrapperOrder={['label', 'input', 'description', 'error']}
       value={selected} data={options} error={issue === '/instructions/preset'}
       onChange={(event) => {
         const next = presets.find(({ id }) => id === event.currentTarget.value);

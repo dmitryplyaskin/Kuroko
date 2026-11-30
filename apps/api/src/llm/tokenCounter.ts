@@ -1,7 +1,7 @@
 import { getEncoding } from 'js-tiktoken';
 import type { ChatActivityTurn, ChatLogTokenBreakdowns, ChatTokenCount } from '@kuroko/contracts/chat';
 import { isApiKey, isModelId, isProvider, type ConnectionPreset, type Provider } from '@kuroko/contracts/connectionSettings';
-import type { LlmAssistantMessage, LlmInputBreakdown, LlmMessage, LlmTool } from '@kuroko/contracts/llm';
+import type { LlmAssistantMessage, LlmInputBreakdown, LlmMessage, LlmTool, TextTokenEstimate } from '@kuroko/contracts/llm';
 import type { createConnectionStore } from '../connection/connectionStore';
 import type { ProviderConnections } from '../connection/providerConnections';
 import type { ProviderKeyStore } from '../connection/providerKeyStore';
@@ -18,13 +18,16 @@ type TextCounter = (text: string) => number | undefined | Promise<number | undef
 const unavailable = { kind: 'unavailable' } as const;
 
 const openAiEncodings = new Map<'o200k_base' | 'cl100k_base', ReturnType<typeof getEncoding>>();
+function textEncoder(encoding: 'o200k_base' | 'cl100k_base') {
+  const tokenizer = openAiEncodings.get(encoding) ?? getEncoding(encoding);
+  openAiEncodings.set(encoding, tokenizer);
+  return (text: string) => tokenizer.encode(text, [], []).length;
+}
+
 function openAiTextCounter(model: string): ((text: string) => number) | undefined {
   const encoding = /^(?:gpt-5(?:[.-]|$)|gpt-4(?:o|\.1|\.5)(?:-|$)|o[134](?:-|$))/.test(model) ? 'o200k_base'
     : /^(?:gpt-4(?:-|$)|gpt-3\.5(?:-|$))/.test(model) ? 'cl100k_base' : undefined;
-  if (!encoding) return;
-  const tokenizer = openAiEncodings.get(encoding) ?? getEncoding(encoding);
-  openAiEncodings.set(encoding, tokenizer);
-  return (text) => tokenizer.encode(text, [], []).length;
+  if (encoding) return textEncoder(encoding);
 }
 
 export function createTokenCounter(
@@ -148,6 +151,21 @@ export function createTokenCounter(
     if (count) return countText(count, assistantText(opening));
   }
 
+  async function countEditorText(userId: number, text: string, signal: AbortSignal, presetId?: string): Promise<TextTokenEstimate> {
+    const preset = presets.find(userId, presetId);
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(6_000)]);
+    const modelCounter = preset && await beforeAbort(localTextCounter(preset.provider, preset.model, preset.tokenizerRepo), deadline);
+    signal.throwIfAborted();
+    if (modelCounter) {
+      try {
+        return { tokens: await countEditorChunks(modelCounter, text, signal), source: 'model' };
+      } catch {
+        signal.throwIfAborted();
+      }
+    }
+    return { tokens: await countEditorChunks(textEncoder('o200k_base'), text, signal), source: 'general' };
+  }
+
   async function archived(turns: ChatActivityTurn[], signal: AbortSignal): Promise<ChatLogTokenBreakdowns> {
     const result: ChatLogTokenBreakdowns = {};
     const models = new Map<string, Promise<TextCounter | undefined>>();
@@ -175,7 +193,31 @@ export function createTokenCounter(
     }
     return result;
   }
-  return { count, breakdown, archived, countOpening };
+  return { count, breakdown, archived, countOpening, countEditorText };
+}
+
+async function countEditorChunks(count: TextCounter, text: string, signal: AbortSignal) {
+  if (!text.length) return 0;
+  // Bound work on long runs of unbroken text and sample across very large fields.
+  const chunkSize = 256;
+  const sampleCount = 64;
+  const stride = Math.max(chunkSize, Math.ceil(text.length / sampleCount));
+  let tokens = 0;
+  let sampledLength = 0;
+  for (let offset = 0; offset < text.length; offset += stride) {
+    signal.throwIfAborted();
+    const first = text.charCodeAt(offset);
+    const from = first >= 0xdc00 && first <= 0xdfff ? offset + 1 : offset;
+    let to = Math.min(offset + chunkSize, text.length);
+    const last = text.charCodeAt(to - 1);
+    if (to < text.length && last >= 0xd800 && last <= 0xdbff) to++;
+    const part = await count(text.slice(from, to));
+    if (part === undefined) throw new Error('Text tokenizer unavailable');
+    tokens += part;
+    sampledLength += to - from;
+    if (offset + stride < text.length) await Bun.sleep(0);
+  }
+  return Math.round(tokens * text.length / sampledLength);
 }
 
 function assistantText(message: LlmAssistantMessage) {

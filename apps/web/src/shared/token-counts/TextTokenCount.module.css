@@ -1,0 +1,8 @@
+.count {
+  display: block;
+  margin-inline-start: auto;
+  color: var(--kr-muted);
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}

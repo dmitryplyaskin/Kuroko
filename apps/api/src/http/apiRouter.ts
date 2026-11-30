@@ -23,7 +23,7 @@ import { createInstructionRouter } from '../instructions/instructionRouter';
 import { createInstructionStore } from '../instructions/instructionStore';
 import { createChatPrompt, createChatTemplate, renderChatOpening } from '../instructions/chatPrompt';
 import { createPromptRenderer, PromptTemplateError } from '../instructions/promptTemplate';
-import { createLlmRouter } from '../llm/llmRouter';
+import { countTextTokens, createLlmRouter } from '../llm/llmRouter';
 import { createLlmService } from '../llm/llmService';
 import { createTokenCounter } from '../llm/tokenCounter';
 import { createPersonaBindingsStore } from '../personas/personaBindingsStore';
@@ -98,6 +98,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
     return { ...counts, ...(openingTokens !== undefined && { openingTokens }) };
   }
 
+  router.post('/llm/text-tokens', requireUser, json({ limit: realmRequestByteLimit }), countTextTokens(tokenCounter.countEditorText, tools.subagentPresetId));
   router.use('/llm', requireUser, json({ limit: '4mb' }), createLlmRouter(llm, delegateTask, describeTools, chats.find));
   router.use('/chats', requireUser, json({ limit: '8mb' }), createChatRouter(chats, gmReply,
     createChatStatus(chats.replyActivity, presets, personas, chatTemplate, tools, agents), countChatTokens, countLoggedTokens));

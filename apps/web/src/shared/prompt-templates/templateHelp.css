@@ -1,5 +1,5 @@
 .prompt-textarea { min-width: 0; }
-.prompt-textarea-heading { display: flex; align-items: center; gap: 4px; margin-block-end: 4px; }
+.prompt-textarea-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-block-size: 24px; margin-block-end: 4px; }
 .template-help-trigger { flex: none; color: var(--kr-muted); }
 .template-help-trigger:hover { color: var(--kr-text); }
 

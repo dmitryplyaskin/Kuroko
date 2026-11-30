@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { Router, type Response } from 'express';
+import { Router, type RequestHandler, type Response } from 'express';
 import { isAgentId } from '@kuroko/contracts/agents';
 import { errorBody } from '@kuroko/contracts/errors';
 import type { LlmEvent } from '@kuroko/contracts/llm';
@@ -14,6 +14,33 @@ import { PromptTemplateError } from '../instructions/promptTemplate';
 import { LlmError } from './llmErrors';
 import type { createLlmService } from './llmService';
 import { readLlmRequest } from './readLlmRequest';
+import type { createTokenCounter } from './tokenCounter';
+
+export function countTextTokens(
+  count: ReturnType<typeof createTokenCounter>['countEditorText'], subagentPresetId: (userId: number) => string | null | undefined,
+): RequestHandler {
+  return async (request, response) => {
+    const input = record(request.body);
+    if (typeof input?.text !== 'string' || !input.text.isWellFormed() || (input.target !== undefined && input.target !== 'subagent')) {
+      response.status(400).json(errorBody('invalid_request'));
+      return;
+    }
+    const { text, target } = input;
+    const userId: number = response.locals.user.id;
+    const controller = new AbortController();
+    const disconnect = () => controller.abort();
+    response.once('close', disconnect);
+    try {
+      const presetId = target === 'subagent' ? subagentPresetId(userId) ?? undefined : undefined;
+      const result = await count(userId, text, controller.signal, presetId);
+      if (!controller.signal.aborted) response.json(result);
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      response.off('close', disconnect);
+    }
+  };
+}
 
 function sse<T extends { type: string }>(event: T) {
   return `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
