@@ -1,3 +1,7 @@
+import { readFrontendPluginPackage, type InstalledFrontendPlugin } from '@kuroko/contracts/frontendPlugin';
+import { externalPluginDefinition } from './modules/externalPlugin';
+import { isPluginPolicy, type PluginPolicy } from '@kuroko/contracts/pluginPolicy';
+import { api } from './shared/http/api';
 import { CodedError } from '@kuroko/contracts/errors';
 import '@mantine/core/styles.css';
 import '@fontsource-variable/onest';
@@ -30,24 +34,55 @@ const root: HTMLElement = rootElement;
 const appRoot = createRoot(root);
 let disposed = false;
 let cleanup = () => {};
+const pluginDisposers = new Map<string, () => void>();
+function disposePlugins() {
+  for (const dispose of pluginDisposers.values()) { try { dispose(); } catch (error) { console.error(error); } }
+  pluginDisposers.clear();
+}
 
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     disposed = true;
     cleanup();
+    disposePlugins();
     appRoot.unmount();
   });
 }
 
 async function bootstrap() {
-  const plugins = await loadPlugins(pluginDefinitions, {
+  let policy: PluginPolicy = { mode: 'disabled', allowlist: [] };
+  try {
+    const response: unknown = await api('/plugin-policy', { timeoutMs: 5000 });
+    if (!isPluginPolicy(response)) throw new CodedError('plugin_policy_invalid');
+    policy = response;
+  } catch (error) { console.error('Plugin policy unavailable; external plugins disabled', error); }
+  const scope = fork();
+  let installed: InstalledFrontendPlugin[] = [];
+  try {
+    const catalog = await api<{ plugins: unknown[] }>('/frontend-plugins', { timeoutMs: 5000 });
+    if (!catalog || !Array.isArray(catalog.plugins)) throw new CodedError('plugin_catalog_invalid');
+    installed = catalog.plugins.map((entry: unknown) => {
+      if (!entry || typeof entry !== 'object') throw new CodedError('plugin_catalog_invalid');
+      const item = entry as Record<string, unknown>;
+      const plugin = readFrontendPluginPackage({ manifest: item.manifest, code: 'x' });
+      if (!plugin || typeof item.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(item.sha256)) throw new CodedError('plugin_catalog_invalid');
+      return { manifest: plugin.manifest, sha256: item.sha256 };
+    });
+  } catch (error) { console.error('Plugin catalog unavailable; starting without external plugins', error); }
+  const definitions = [...pluginDefinitions, ...installed.map((plugin) => externalPluginDefinition(plugin, scope, pluginDisposers))];
+  const plugins = await loadPlugins(definitions, {
+    policy,
     disabledPluginIds: readDisabledPlugins(),
     forceDisabledPluginIds: import.meta.env.DEV && import.meta.env.VITE_DISABLE_CORE === '1' ? ['kuroko.core'] : [],
+    validateExternal: (plugin, resolved) => { createModuleRegistry(host, [...resolved, plugin], policy); },
+    disposeExternal: (id) => {
+      try { pluginDisposers.get(id)?.(); } catch (error) { console.error(error); }
+      pluginDisposers.delete(id);
+    },
   });
-  if (disposed) return;
-  const registry = createModuleRegistry(host, plugins);
+  if (disposed) { disposePlugins(); return; }
+  const registry = createModuleRegistry(host, plugins, policy);
   const workspace = createWorkspaceModel(registry);
-  const scope = fork();
   const syncHash = scopeBind(workspace.workspaceHashChanged, { scope });
   const syncStorage = scopeBind(browserStorageChanged, { scope });
   const handleHashChange = () => syncHash(window.location.hash);
@@ -83,6 +118,7 @@ async function bootstrap() {
 void bootstrap().catch((error: unknown) => {
   if (disposed) return;
   cleanup();
+  disposePlugins();
   appRoot.unmount();
   console.error('Application startup failed', error);
   const savedLocale = readBrowserStorage('kuroko-locale-v1');

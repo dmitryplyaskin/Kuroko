@@ -1,0 +1,112 @@
+import * as React from 'react';
+import { createWatch, scopeBind, type Scope } from 'effector';
+import { notifications } from '@mantine/notifications';
+import { Button, TextInput, Textarea, Switch, Select, Stack, Group, Alert, Modal } from '@mantine/core';
+import { useUnit } from 'effector-react';
+import { $locale } from '../shared/i18n/i18n';
+import type { InstalledFrontendPlugin, PluginLocalizedText } from '@kuroko/contracts/frontendPlugin';
+import { $activeSession, sessionStarted, sessionEnded, protectedRequestFailed, type ActiveSession } from '../platform/session/model';
+import { sessionRequest } from '../platform/session/request';
+import type { PluginDefinition, ViewLoader, WebModule, WebPlugin } from './contracts';
+
+import type { ActivateFrontendPlugin, FrontendPluginHost } from '@kuroko/plugin-sdk';
+
+type PluginModule = { activate?: ActivateFrontendPlugin };
+function localized(value: unknown): value is PluginLocalizedText {
+  if (!value || typeof value !== 'object') return false;
+  const text = value as Record<string, unknown>;
+  return typeof text.ru === 'string' && text.ru.length > 0 && text.ru.length <= 100 &&
+    typeof text.en === 'string' && text.en.length > 0 && text.en.length <= 100;
+}
+const validId = (value: unknown): value is string => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value);
+
+export function externalPluginDefinition(installed: InstalledFrontendPlugin, scope: Scope, disposers: Map<string, () => void>): PluginDefinition {
+  const { manifest, sha256 } = installed;
+  return {
+    id: manifest.id, name: manifest.name, description: manifest.description, source: 'external', installed,
+    dependsOn: manifest.dependencies,
+    async load() {
+      const url = `/api/frontend-plugins/${encodeURIComponent(manifest.id)}/code/${sha256}`;
+      const localDisposers: Array<() => void> = [];
+      let cancelled = false;
+      let pluginDispose: (() => void) | undefined;
+      const dispose = () => {
+        if (cancelled) return;
+        cancelled = true;
+        for (const stop of localDisposers) stop();
+        pluginDispose?.();
+      };
+      disposers.set(manifest.id, dispose);
+      const imported: PluginModule = await import(/* @vite-ignore */ url);
+      if (cancelled) throw new Error('Plugin activation was cancelled');
+      if (typeof imported.activate !== 'function') throw new Error('Plugin has no activate function');
+      const host: FrontendPluginHost = {
+        react: React,
+        ui: { Button, TextInput, Textarea, Switch, Select, Stack, Group, Alert, Modal },
+        useLocale: () => useUnit($locale),
+        async request(path, options) {
+          if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//')) throw new Error('Invalid API path');
+          const session = scope.getState($activeSession);
+          if (!session) throw new Error('No active session');
+          try { return await sessionRequest(session, path, options); }
+          catch (error) { scopeBindError({ session, error }); throw error; }
+        },
+        notify(message) {
+          if (typeof message !== 'string' || message.length > 500) throw new Error('Invalid notification');
+          notifications.show({ message, autoClose: 5000 });
+        },
+        on(event, listener) {
+          if (cancelled) throw new Error('Plugin activation was cancelled');
+          if (typeof listener !== 'function') throw new Error('Invalid listener');
+          let stop: () => void;
+          if (event === 'session.started') stop = createWatch({ unit: sessionStarted, scope, fn: ({ user }) => listener({ user } as never) });
+          else if (event === 'session.ended') stop = createWatch({ unit: sessionEnded, scope, fn: () => listener(undefined as never) });
+          else if (event === 'data.changed') {
+            const handler = (e: Event) => {
+              const detail = (e as CustomEvent<{ session: ActiveSession; domain: string }>).detail;
+              if (detail && scope.getState($activeSession) === detail.session) listener({ domain: detail.domain } as never);
+            };
+            window.addEventListener('kuroko:data-changed', handler);
+            stop = () => window.removeEventListener('kuroko:data-changed', handler);
+          } else throw new Error('Unknown event');
+          localDisposers.push(stop);
+          return stop;
+        },
+      };
+      const scopeBindError = (params: { session: ActiveSession; error: unknown }) => {
+        // Dispatch failures in the owning scope rather than mutating another session.
+        scopeBindFailure(params);
+      };
+      const scopeBindFailure = scopeBind(protectedRequestFailed, { scope });
+      try {
+        const result = await imported.activate(host);
+        if (cancelled) { if (typeof result?.dispose === 'function') result.dispose(); throw new Error('Plugin activation was cancelled'); }
+        if (typeof result?.dispose === 'function') pluginDispose = result.dispose;
+        if (!result || typeof result !== 'object' || (result.actions !== undefined && !Array.isArray(result.actions)) ||
+          (result.screens !== undefined && !Array.isArray(result.screens)) || (result.settings !== undefined && !Array.isArray(result.settings)) || (result.dispose !== undefined && typeof result.dispose !== 'function')) throw new Error('Invalid plugin contributions');
+        const contributions: WebModule['contributions'][number][] = [];
+        const views: Record<string, ViewLoader> = {};
+        for (const action of result.actions ?? []) {
+          if (!validId(action.id) || !localized(action.label) || typeof action.run !== 'function') throw new Error('Invalid plugin action');
+          contributions.push({ kind: 'chat.message.actions', id: `${manifest.id}.action.${action.id}`, label: action.label, order: 100, run: action.run });
+        }
+        for (const screen of result.screens ?? []) {
+          if (!validId(screen.id) || !localized(screen.title) || typeof screen.View !== 'function') throw new Error('Invalid plugin screen');
+          const id = `${manifest.id}.screen.${screen.id}`;
+          contributions.push({ kind: 'workspace.screen', id, label: screen.title, route: `#plugin-${manifest.id}-${screen.id}`, order: 80 });
+          views[id] = async () => ({ default: screen.View });
+        }
+        for (const tab of result.settings ?? []) {
+          if (!validId(tab.id) || !localized(tab.title) || typeof tab.View !== 'function') throw new Error('Invalid plugin settings tab');
+          const id = `${manifest.id}.settings.${tab.id}`;
+          contributions.push({ kind: 'settings.tab', id, key: `${manifest.id}.${tab.id}`, label: tab.title, order: 80 });
+          views[id] = async () => ({ default: tab.View });
+        }
+        return { id: manifest.id, name: manifest.name, description: manifest.description, modules: [{ id: `${manifest.id}.module`, contributions, views }] } satisfies WebPlugin;
+      } catch (error) {
+        dispose();
+        throw error;
+      }
+    },
+  };
+}

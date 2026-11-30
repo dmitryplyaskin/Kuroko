@@ -1,3 +1,5 @@
+import type { PluginPolicy } from '@kuroko/contracts/pluginPolicy';
+import { createFrontendPluginRouter } from '../plugins/frontendRouter';
 import type { SavedChat } from '@kuroko/contracts/chat';
 import { personaRequestByteLimit } from '@kuroko/contracts/personas';
 import { realmRequestByteLimit } from '@kuroko/contracts/realms';
@@ -41,7 +43,7 @@ import { createToolsRouter } from '../tools/toolsRouter';
 import { createToolsStore } from '../tools/toolsStore';
 
 export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: boolean,
-  worldSearch?: { services: WorldSearchServices; signal: AbortSignal }, tokenizerCacheDir?: string,
+  worldSearch?: { services: WorldSearchServices; signal: AbortSignal }, tokenizerCacheDir?: string, pluginPolicy: PluginPolicy = { mode: 'disabled', allowlist: [] },
 ) {
   const router = Router();
   const keys = createProviderKeyStore(db, vaultKey);
@@ -104,6 +106,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
     createChatStatus(chats.replyActivity, presets, personas, chatTemplate, tools, agents), countChatTokens, countLoggedTokens));
   router.use('/realms', requireUser, json({ limit: realmRequestByteLimit }), createRealmRouter(realms, personas.find, semantic));
   router.use('/personas', requireUser, json({ limit: personaRequestByteLimit }), createPersonaRouter(personas, personaBindings, renderPrompt));
+  router.use('/frontend-plugins', json({ limit: '3mb' }), createFrontendPluginRouter(db, pluginPolicy, requireUser));
   router.use(json({ limit: '128kb' }));
   router.get('/health', (_request, response) => {
     response.json({ status: 'ok' });

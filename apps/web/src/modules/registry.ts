@@ -1,3 +1,4 @@
+import type { PluginPolicy } from '@kuroko/contracts/pluginPolicy';
 import { CodedError } from '@kuroko/contracts/errors';
 import { createElement, use, type ComponentType } from 'react';
 import { scopeBind, type Scope } from 'effector';
@@ -57,7 +58,7 @@ function createRetryableView(load: ViewLoader) {
   return { View, preload, resetFailedLoad };
 }
 
-export function createModuleRegistry(host: HostConfiguration, plugins: readonly LoadedPlugin[]) {
+export function createModuleRegistry(host: HostConfiguration, plugins: readonly LoadedPlugin[], policy: PluginPolicy = { mode: 'disabled', allowlist: [] }) {
   const moduleIds = new Set<string>();
   const contributionIds = new Set<string>();
   const screens = new Map<string, RegisteredScreen>();
@@ -118,7 +119,8 @@ export function createModuleRegistry(host: HostConfiguration, plugins: readonly 
   const orderedTabs: readonly RegisteredTab[] = [...tabs.values()].sort(displayOrder);
   for (const entries of extensions.values()) entries.sort(displayOrder);
   return {
-    plugins: plugins.map(({ definition, plugin, unavailableDependencies }) => ({ id: definition.id, name: definition.name, description: definition.description, details: definition.details, dependencies: definition.dependsOn ?? [], enabled: plugin !== undefined, required: definition.required === true, unavailableDependencies })),
+    policy,
+    plugins: plugins.map(({ definition, plugin, unavailableDependencies, blockedByPolicy, failed }) => ({ id: definition.id, name: definition.name, description: definition.description, details: definition.details, installed: definition.installed, failed: failed === true, dependencies: definition.dependsOn ?? [], enabled: plugin !== undefined, required: definition.required === true, unavailableDependencies, blockedByPolicy })),
     screens: orderedScreens,
     settingsTabs: orderedTabs,
     defaultSettingsTab,

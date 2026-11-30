@@ -1,12 +1,15 @@
+import type { PluginLocalizedText, InstalledFrontendPlugin } from '@kuroko/contracts/frontendPlugin';
 import type { MessageKey } from '../shared/i18n/i18n';
 import type { ComponentType } from 'react';
 import type { EventCallable, Store } from 'effector';
+
+export type PluginText = MessageKey | PluginLocalizedText;
 
 export type ModuleIconName = 'panels' | 'home' | 'globe' | 'message' | 'history' | 'settings' | 'palette' | 'plug' | 'tools' | 'agents' | 'instructions' | 'personas';
 
 type ViewContribution = {
   id: string;
-  label: MessageKey;
+  label: PluginText;
   order: number;
   icon?: ModuleIconName;
   loadingLabel?: MessageKey;
@@ -15,7 +18,7 @@ type ViewContribution = {
 export type WorkspaceScreen = ViewContribution & {
   kind: 'workspace.screen';
   route: `#${string}`;
-  title?: MessageKey;
+  title?: PluginText;
   layout?: 'page' | 'viewport';
   retainAfterVisit?: boolean;
 };
@@ -23,7 +26,7 @@ export type WorkspaceScreen = ViewContribution & {
 export type SettingsTab = ViewContribution & {
   kind: 'settings.tab';
   key: string;
-  description?: MessageKey;
+  description?: PluginText;
   settingsLifecycle?: { opened: EventCallable<void>; closed: EventCallable<void> };
 };
 
@@ -49,17 +52,19 @@ export type RouteAlias = { route: `#${string}`; screen: string; settingsTab?: st
 
 export type WebPlugin = {
   id: string;
-  name: MessageKey;
-  description: MessageKey;
+  name: PluginText;
+  description: PluginText;
   modules: readonly WebModule[];
   routeAliases?: readonly RouteAlias[];
 };
 
 export type PluginDefinition = {
   id: string;
-  name: MessageKey;
-  description: MessageKey;
-  details?: MessageKey;
+  source: 'builtin' | 'external';
+  name: PluginText;
+  description: PluginText;
+  details?: PluginText;
+  installed?: InstalledFrontendPlugin;
   required?: boolean;
   dependsOn?: readonly string[];
   load: () => Promise<WebPlugin>;
@@ -69,6 +74,8 @@ export type LoadedPlugin = {
   definition: PluginDefinition;
   plugin?: WebPlugin;
   unavailableDependencies: readonly string[];
+  blockedByPolicy: boolean;
+  failed?: boolean;
 };
 
 export type HostConfiguration = {

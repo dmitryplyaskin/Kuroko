@@ -5,8 +5,10 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createApp } from './app';
 import { readWorldSearchServices } from './realms/semantic/config';
 import { openDatabase } from './storage/database';
+import { readPluginPolicy } from './plugins/policy';
 import { loadVaultKey } from './storage/vaultKey';
 
+const pluginPolicy = readPluginPolicy(process.env);
 const port = Number(process.env.PORT ?? 3000);
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new CodedError('config_port_invalid', { variable: 'PORT', min: 1, max: 65535 });
@@ -32,7 +34,7 @@ const vaultKey = loadVaultKey(dataDir, dbPath, process.env.VAULT_KEY);
 const db = openDatabase(dbPath, vaultKey);
 const shutdown = new AbortController();
 
-createApp({ db, vaultKey, secureCookie, trustProxy: process.env.TRUST_PROXY, webDir,
+createApp({ db, vaultKey, secureCookie, pluginPolicy, trustProxy: process.env.TRUST_PROXY, webDir,
   tokenizerCacheDir: join(dataDir, 'tokenizers'),
   worldSearch: { services: readWorldSearchServices(process.env, dataDir), signal: shutdown.signal },
 }).listen(port, host, (error) => {

@@ -3,6 +3,7 @@ import type { Database } from 'bun:sqlite';
 import { extname, join } from 'node:path';
 import express, { type ErrorRequestHandler } from 'express';
 import { createApiRouter } from './http/apiRouter';
+import type { PluginPolicy } from '@kuroko/contracts/pluginPolicy';
 import type { WorldSearchServices } from './realms/semantic/config';
 
 const handleError: ErrorRequestHandler = (error: unknown, _request, response, next) => {
@@ -24,15 +25,18 @@ const handleError: ErrorRequestHandler = (error: unknown, _request, response, ne
 };
 
 type AppOptions = { db: Database; vaultKey: Buffer; secureCookie: boolean; trustProxy?: string; webDir?: string;
-  tokenizerCacheDir?: string;
+  tokenizerCacheDir?: string; pluginPolicy?: PluginPolicy;
   worldSearch?: { services: WorldSearchServices; signal: AbortSignal } };
 
-export function createApp({ db, vaultKey, secureCookie, trustProxy, webDir, worldSearch, tokenizerCacheDir }: AppOptions) {
+export function createApp({ db, vaultKey, secureCookie, trustProxy, webDir, worldSearch, tokenizerCacheDir, pluginPolicy = { mode: 'disabled', allowlist: [] } }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   if (trustProxy) {
     app.set('trust proxy', trustProxy);
   }
+  app.get('/api/plugin-policy', (_request, response) => {
+    response.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }).json(pluginPolicy);
+  });
   app.use('/api', (request, response, next) => {
     response.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     // HTML forms cannot set this header, and cross-origin scripts require CORS permission.
@@ -41,7 +45,7 @@ export function createApp({ db, vaultKey, secureCookie, trustProxy, webDir, worl
       return;
     }
     next();
-  }, createApiRouter(db, vaultKey, secureCookie, worldSearch, tokenizerCacheDir), (_request, response) => {
+  }, createApiRouter(db, vaultKey, secureCookie, worldSearch, tokenizerCacheDir, pluginPolicy), (_request, response) => {
     response.status(404).json(errorBody('api_route_not_found'));
   });
 

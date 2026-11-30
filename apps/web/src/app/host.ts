@@ -9,11 +9,11 @@ export const host: HostConfiguration = {
 
 export const pluginDefinitions: readonly PluginDefinition[] = [
   {
-    id: 'kuroko.core', name: 'plugins.coreName', description: 'plugins.coreDescription', details: 'plugins.coreDetails', required: true,
+    id: 'kuroko.core', source: 'builtin', name: 'plugins.coreName', description: 'plugins.coreDescription', details: 'plugins.coreDetails', required: true,
     load: () => import('../core').then(({ corePlugin }) => corePlugin),
   },
   {
-    id: 'example.meow', name: 'plugins.meowName', description: 'plugins.meowDescription', details: 'plugins.meowDetails',
+    id: 'example.meow', source: 'builtin', name: 'plugins.meowName', description: 'plugins.meowDescription', details: 'plugins.meowDetails',
     dependsOn: ['kuroko.core'],
     load: () => import('../plugins/exampleMeow/plugin').then(({ meowPlugin }) => meowPlugin),
   },

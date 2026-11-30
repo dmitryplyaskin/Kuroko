@@ -20,7 +20,7 @@ test('moves the saved embedding configuration into an active preset and retains 
       old.run("INSERT INTO users (username, username_key, password_hash) VALUES ('world-owner', 'world-owner', 'hash')");
       keyId = createProviderKeyStore(old, vaultKey).create(1, 'openrouter', 'Embeddings', 'fixture-secret')!.id;
       old.exec(`
-        DROP TRIGGER world_index_cleanup_realm; DROP TABLE world_index_cleanup; ALTER TABLE tool_presets DROP COLUMN revision;
+        DROP TABLE frontend_plugins; DROP TRIGGER world_index_cleanup_realm; DROP TABLE world_index_cleanup; ALTER TABLE tool_presets DROP COLUMN revision;
         DROP TABLE world_search_presets;
         DROP TABLE chat_author_avatars;
         ALTER TABLE chats DROP COLUMN variable_overrides_json;
@@ -77,7 +77,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
   try {
     const old = openDatabase(path, vaultKey);
     try {
-      old.exec('DROP TRIGGER world_index_cleanup_realm; DROP TABLE world_index_cleanup; ALTER TABLE tool_presets DROP COLUMN revision');
+      old.exec('DROP TABLE frontend_plugins; DROP TRIGGER world_index_cleanup_realm; DROP TABLE world_index_cleanup; ALTER TABLE tool_presets DROP COLUMN revision');
       old.exec('DROP TABLE default_personas; DROP TABLE world_personas; DROP TABLE chat_personas; DROP TABLE chat_author_avatars');
       old.exec('DROP TABLE world_search_presets');
       old.exec('ALTER TABLE chats DROP COLUMN created_at; ALTER TABLE chats DROP COLUMN last_message; ALTER TABLE chats DROP COLUMN copied_from; ALTER TABLE chats DROP COLUMN variable_overrides_json');
@@ -149,7 +149,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
 
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 34 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 35 });
       expect(migrated.query('SELECT * FROM chat_author_avatars').all()).toEqual([]);
       const personas = createPersonaStore(migrated);
       expect(personas.selection(1)).toEqual({ id: null });
@@ -224,6 +224,7 @@ test('imports a previously shared encrypted key into separate provider managers 
       store.create(1, 'openai', 'Unlinked key', 'test-unlinked-value');
       old.exec(`
         DROP TRIGGER world_index_cleanup_realm;
+        DROP TABLE frontend_plugins;
         DROP TABLE world_index_cleanup;
         DROP TABLE world_search_presets;
         DROP TABLE active_personas;

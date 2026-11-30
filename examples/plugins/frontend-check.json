@@ -1,0 +1,26 @@
+{
+  "manifest": {
+    "manifestVersion": 1,
+    "apiVersion": 1,
+    "id": "example.frontend-check",
+    "version": "1.0.0",
+    "name": {
+      "ru": "Проверка фронтенда",
+      "en": "Frontend check"
+    },
+    "description": {
+      "ru": "Пример экрана, уведомления и действия над сообщением",
+      "en": "Example screen, notification, and message action"
+    },
+    "author": "Kuroko",
+    "capabilities": [
+      "workspace.screen",
+      "chat.message.actions",
+      "data.changed"
+    ],
+    "dependencies": [
+      "kuroko.core"
+    ]
+  },
+  "code": "export function activate(host) {\n  const { createElement, useEffect, useState } = host.react;\n  let total = 0;\n  const stop = host.on('data.changed', () => { total += 1; });\n  function Screen() {\n    const [count, setCount] = useState(total);\n    useEffect(() => host.on('data.changed', () => setCount(total)), []);\n    return createElement('section', null,\n      createElement('header', { className: 'page-heading' },\n        createElement('h1', { tabIndex: -1 }, 'Проверка плагина'),\n        createElement('p', null, 'Этот экран предоставлен отдельным фронтенд-плагином.')),\n      createElement('p', null, `Событий изменения данных в этой вкладке: ${count}`),\n      createElement(host.ui.Button, { type: 'button', onClick: () => host.notify('Плагин работает') }, 'Проверить уведомление'));\n  }\n  return {\n    dispose: stop,\n    screens: [{ id: 'index', title: { ru: 'Проверка плагина', en: 'Plugin test' }, View: Screen }],\n    actions: [{ id: 'hello', label: { ru: 'Проверить плагин', en: 'Test plugin' }, run: () => host.notify('Плагин работает') }],\n  };\n}\n"
+}

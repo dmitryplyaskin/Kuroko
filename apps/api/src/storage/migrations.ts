@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { realmFilterKey, realmTagKeys } from '../realms/realmFilterKeys';
 import { defaultChatTitle, lastMessagePreview } from '../chat/chatSummary';
 
-const latestVersion = 34;
+const latestVersion = 35;
 
 function migrateChatSummaries(db: Database) {
   db.exec(`
@@ -502,6 +502,16 @@ export function migrateDatabase(db: Database, vaultKey: Buffer) {
       INSERT OR IGNORE INTO world_index_cleanup (profile, realm_id, user_id)
       SELECT i.profile, i.realm_id, i.user_id FROM world_search_index i
       LEFT JOIN realms r ON r.id = i.realm_id AND r.user_id = i.user_id WHERE r.id IS NULL;
+    `);
+
+    if (version < 35) db.exec(`
+      CREATE TABLE frontend_plugins (
+        id TEXT PRIMARY KEY,
+        manifest_json TEXT NOT NULL,
+        code TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        installed_at INTEGER NOT NULL
+      ) STRICT;
     `);
 
     if (version < latestVersion) db.exec(`PRAGMA user_version = ${latestVersion}`);

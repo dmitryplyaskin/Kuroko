@@ -5,6 +5,7 @@ export const llmErrorCodes = [
 
 export const apiErrorCodes = [
   ...llmErrorCodes,
+  'plugin_install_disabled', 'plugin_package_invalid', 'plugin_already_installed', 'plugin_conflict',
   'request_rejected', 'request_failed', 'invalid_json', 'unsupported_request_format',
   'api_route_not_found', 'route_not_found', 'server_error',
   'auth_required', 'auth_rate_limit', 'username_invalid', 'password_length', 'username_taken',

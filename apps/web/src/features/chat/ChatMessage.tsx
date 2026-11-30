@@ -1,4 +1,4 @@
-import { useI18n } from '../../shared/i18n/i18n';
+import { translatePluginText, useI18n } from '../../shared/i18n/i18n';
 import { chatMessageText, type ChatRealm, type ChatReplyVariants, type ChatReplyVariantSelection, type ChatToolCall } from '@kuroko/contracts/chat';
 import { isSubagentTool, readSubagentName, readSubagentResultName } from '@kuroko/contracts/tools';
 import { Button, Menu } from '@mantine/core';
@@ -159,7 +159,7 @@ export const ChatMessage = memo(function ChatMessage({
   message, username, userAvatar, realm, phase, activeSubagents, locked, editor, expandedReasoning, onToggleReasoning,
   onEdit, onDraftChange, onSaveEdit, onCancelEdit, onRegenerate, variants, onSelectVariant, onDelete, onPreview, activePortrait, onAvatarToggle,
 }: Props) {
-  const { t, number } = useI18n();
+  const { t, number, locale } = useI18n();
   const { id, time, image, edited } = message;
   const text = chatMessageText(message);
   const assistant = message.role === 'assistant';
@@ -206,7 +206,7 @@ export const ChatMessage = memo(function ChatMessage({
     try {
       await action.run(actionContext);
     } catch {
-      notify({ tone: 'error', title: action.label, message: 'error.message_action_failed' });
+      notify({ tone: 'error', ...(typeof action.label === 'string' ? { title: action.label } : {}), message: 'error.message_action_failed' });
     }
   }
 
@@ -271,7 +271,7 @@ export const ChatMessage = memo(function ChatMessage({
       </div>
     );
   }
-  const copyLabel = t(copyAction?.label ?? 'chat.copy');
+  const copyLabel = translatePluginText(copyAction?.label ?? 'chat.copy', locale);
   const ellipsis = <Ellipsis size={17} aria-hidden="true" />;
 
   return (
@@ -319,7 +319,7 @@ export const ChatMessage = memo(function ChatMessage({
                 <button type="button" className="icon-button" aria-label={t('chat.moreActions')} title={t('chat.moreActions')}>{ellipsis}</button>
               </Menu.Target>
               <Menu.Dropdown>
-                {menuActions.map((action) => <Menu.Item key={action.id} onClick={() => void runAction(action)}>{t(action.label)}</Menu.Item>)}
+                {menuActions.map((action) => <Menu.Item key={action.id} onClick={() => void runAction(action)}>{translatePluginText(action.label, locale)}</Menu.Item>)}
               </Menu.Dropdown>
             </Menu>
           ) : <button type="button" className="icon-button" aria-label={t('chat.moreActions')} title={t('chat.moreActions')} disabled>{ellipsis}</button>}

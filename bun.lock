@@ -32,6 +32,7 @@
         "@fontsource-variable/literata": "^5.3.0",
         "@fontsource-variable/onest": "^5.3.1",
         "@kuroko/contracts": "workspace:*",
+        "@kuroko/plugin-sdk": "workspace:*",
         "@kuroko/tool-runtime": "workspace:*",
         "@mantine/core": "9.8.2",
         "@mantine/hooks": "9.8.2",
@@ -57,6 +58,20 @@
     },
     "packages/contracts": {
       "name": "@kuroko/contracts",
+    },
+    "packages/plugin-sdk": {
+      "name": "@kuroko/plugin-sdk",
+      "version": "1.0.0",
+      "dependencies": {
+        "@kuroko/contracts": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/react": "^19.3.0",
+      },
+      "peerDependencies": {
+        "@mantine/core": "9.8.2",
+        "react": "^19.3.1",
+      },
     },
     "packages/tool-runtime": {
       "name": "@kuroko/tool-runtime",
@@ -93,6 +108,8 @@
     "@kuroko/api": ["@kuroko/api@workspace:apps/api"],
 
     "@kuroko/contracts": ["@kuroko/contracts@workspace:packages/contracts"],
+
+    "@kuroko/plugin-sdk": ["@kuroko/plugin-sdk@workspace:packages/plugin-sdk"],
 
     "@kuroko/tool-runtime": ["@kuroko/tool-runtime@workspace:packages/tool-runtime"],
 

@@ -1,0 +1,28 @@
+import type * as React from 'react';
+import type { Button, TextInput, Textarea, Switch, Select, Stack, Group, Alert, Modal } from '@mantine/core';
+import type { PluginLocalizedText } from '@kuroko/contracts/frontendPlugin';
+import type { User } from '@kuroko/contracts/auth';
+
+export type { FrontendPluginManifest, FrontendPluginPackage, PluginLocalizedText } from '@kuroko/contracts/frontendPlugin';
+export type FrontendPluginEvents = {
+  'session.started': { user: User };
+  'session.ended': undefined;
+  'data.changed': { domain: 'chats' | 'realms' | 'personas' | 'agents' };
+};
+export type FrontendPluginHost = {
+  react: typeof React;
+  ui: { Button: typeof Button; TextInput: typeof TextInput; Textarea: typeof Textarea; Switch: typeof Switch; Select: typeof Select; Stack: typeof Stack; Group: typeof Group; Alert: typeof Alert; Modal: typeof Modal };
+  useLocale: () => 'ru' | 'en';
+  request: (path: string, options?: { method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; body?: object }) => Promise<unknown>;
+  notify: (message: string) => void;
+  on: <Event extends keyof FrontendPluginEvents>(event: Event, listener: (value: FrontendPluginEvents[Event]) => void) => () => void;
+};
+export type MessageAction = { id: string; label: PluginLocalizedText; run: (context: { text: string }) => void | Promise<void> };
+export type PluginScreen = { id: string; title: PluginLocalizedText; View: React.ComponentType };
+export type FrontendPluginActivation = {
+  actions?: MessageAction[];
+  screens?: PluginScreen[];
+  settings?: PluginScreen[];
+  dispose?: () => void;
+};
+export type ActivateFrontendPlugin = (host: FrontendPluginHost) => FrontendPluginActivation | Promise<FrontendPluginActivation>;

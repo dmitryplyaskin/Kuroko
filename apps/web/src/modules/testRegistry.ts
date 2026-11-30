@@ -12,8 +12,8 @@ export function createModuleRegistry(bundle: WebPlugin, modules: readonly WebMod
     seen.add(plugin.id);
     const required = index === 0;
     const enabled = required ? !options.disableBundle : !options.disabledPluginIds?.includes(plugin.id);
-    const definition = { id: plugin.id, name: plugin.name, description: plugin.description, required, load: async () => plugin };
-    return { definition, plugin: enabled ? plugin : undefined, unavailableDependencies: [] };
+    const definition = { source: 'builtin' as const, id: plugin.id, name: plugin.name, description: plugin.description, required, load: async () => plugin };
+    return { definition, plugin: enabled ? plugin : undefined, unavailableDependencies: [], blockedByPolicy: false };
   });
   return createRegistry({ modules, defaultScreens: options.disableBundle ? [options.fallbackScreen ?? ''] : ['kuroko.home.index'],
     defaultSettingsTabs: ['appearance'] }, plugins);

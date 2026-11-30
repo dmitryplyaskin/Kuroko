@@ -1,4 +1,4 @@
-import { useI18n } from '../shared/i18n/i18n';
+import { translatePluginText, useI18n } from '../shared/i18n/i18n';
 import { Activity, useCallback, useEffect, useMemo, useRef } from 'react';
 import { Tooltip } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
@@ -37,7 +37,7 @@ export function Workspace({ user, registry, model }: {
   registry: ModuleRegistry;
   model: WorkspaceModel;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [screen, retainedScreens, selectedKey, selectTab, menuCollapsed, toggleMenu, hasUnsavedChanges] = useUnit([
     model.$screen, model.$retainedScreens, model.$settingsTab, model.settingsTabChanged, $menuCollapsed, menuToggled, model.$hasUnsavedChanges,
   ]);
@@ -49,8 +49,8 @@ export function Workspace({ user, registry, model }: {
   const MenuIcon = menuCollapsed ? PanelLeftOpen : PanelLeftClose;
 
   useEffect(() => {
-    document.title = t('common.documentTitle', { title: t(screen.title ?? screen.label) });
-  }, [screen, t]);
+    document.title = t('common.documentTitle', { title: translatePluginText(screen.title ?? screen.label, locale) });
+  }, [screen, t, locale]);
 
   useEffect(() => {
     if (!hasUnsavedChanges) return;
@@ -78,11 +78,11 @@ export function Workspace({ user, registry, model }: {
         </div>
         <nav id="workspace-menu" className="workspace-nav" aria-label={t('workspace.navigation')}>
           {registry.screens.map(({ id, icon, label, route }) => (
-            <Tooltip key={id} label={t(label)} disabled={!menuCollapsed} interactive openDelay={150}
+            <Tooltip key={id} label={translatePluginText(label, locale)} disabled={!menuCollapsed} interactive openDelay={150}
               position={narrowLayout ? 'bottom' : 'right'} events={{ hover: true, focus: true, touch: false }}>
-              <a href={route} aria-label={t(label)} aria-current={screen.id === id ? 'page' : undefined}>
+              <a href={route} aria-label={translatePluginText(label, locale)} aria-current={screen.id === id ? 'page' : undefined}>
                 <ModuleIcon name={icon ?? 'panels'} size={18} />
-                <span className="workspace-nav-label">{t(label)}</span>
+                <span className="workspace-nav-label">{translatePluginText(label, locale)}</span>
               </a>
             </Tooltip>
           ))}

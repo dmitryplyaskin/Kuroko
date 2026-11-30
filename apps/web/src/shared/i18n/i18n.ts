@@ -1,3 +1,4 @@
+import type { PluginText } from '../../modules/contracts';
 import { useUnit } from 'effector-react';
 import { createBrowserPreference } from '../browser/preferences';
 import type { ErrorCode } from '../http/api';
@@ -44,4 +45,8 @@ export const i18n = { ru: forLocale('ru'), en: forLocale('en') } satisfies Recor
 
 export function useI18n() {
   return i18n[useUnit($locale)];
+}
+
+export function translatePluginText(value: PluginText, locale: Locale): string {
+  return typeof value === 'string' ? i18n[locale].t(value) : value[locale];
 }

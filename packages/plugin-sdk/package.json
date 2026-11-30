@@ -1,0 +1,11 @@
+{
+  "name": "@kuroko/plugin-sdk",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "@kuroko/contracts": "workspace:*" },
+  "devDependencies": { "@types/react": "^19.3.0" },
+  "peerDependencies": { "react": "^19.3.1", "@mantine/core": "9.8.2" },
+  "scripts": { "typecheck": "bun run --bun tsc -p tsconfig.json" }
+}

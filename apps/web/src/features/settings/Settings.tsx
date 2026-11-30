@@ -1,4 +1,4 @@
-import { useI18n } from '../../shared/i18n/i18n';
+import { translatePluginText, useI18n } from '../../shared/i18n/i18n';
 import { Tabs } from '@mantine/core';
 import { useEffect } from 'react';
 import { ModuleIcon } from '../../modules/ModuleIcon';
@@ -7,7 +7,7 @@ import { takeReloadedSettingsTab, useSettingsNavigation } from '../../modules/se
 import classes from './Settings.module.css';
 
 export default function SettingsPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { tabs, selectedKey, selectTab } = useSettingsNavigation();
   const description = tabs.find(({ key }) => key === selectedKey)?.description;
 
@@ -20,7 +20,7 @@ export default function SettingsPage() {
     <>
       <header className="page-heading">
         <h1 tabIndex={-1}>{t('settings.label')}</h1>
-        {description && <p>{t(description)}</p>}
+        {description && <p>{translatePluginText(description, locale)}</p>}
       </header>
       <Tabs value={selectedKey} onChange={(key) => {
           if (key !== null) selectTab(key);
@@ -28,7 +28,7 @@ export default function SettingsPage() {
         classNames={{ list: classes.list, tab: classes.tab }} styles={{ panel: { paddingBlockStart: 26 } }}>
         <Tabs.List aria-label={t('settings.tabs')}>
           {tabs.map(({ id, key, label, icon }) => (
-            <Tabs.Tab key={id} value={key} leftSection={icon && <ModuleIcon name={icon} size={17} />}>{t(label)}</Tabs.Tab>
+            <Tabs.Tab key={id} value={key} leftSection={icon && <ModuleIcon name={icon} size={17} />}>{translatePluginText(label, locale)}</Tabs.Tab>
           ))}
         </Tabs.List>
         {tabs.map((tab) => (

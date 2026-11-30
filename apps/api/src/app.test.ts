@@ -64,6 +64,13 @@ function sessionCookie(response: Response) {
   return { header: cookie, token: cookie.split(';', 1)[0]! };
 }
 
+test('publishes instance plugin policy before login without caching', async () => {
+  const response = await request('/plugin-policy');
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  expect(await response.json()).toEqual({ mode: 'disabled', allowlist: [] });
+});
+
 test('keeps personas private, validates variables, and protects retries and revisions', async () => {
   await register('persona-owner');
   await register('persona-other');
