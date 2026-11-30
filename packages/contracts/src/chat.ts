@@ -65,8 +65,9 @@ export function chatReplyPrompt(messages: readonly ChatMessage[], replaceId?: nu
   if (prompt?.role === 'user' && prompt.id < Number.MAX_SAFE_INTEGER - 2) return prompt;
 }
 
-export type ChatSummary = { id: string; title: string; createdAt: number; updatedAt: number; realmId?: string };
+export type ChatSummary = { id: string; title: string; createdAt: number; updatedAt: number; revision: number; realmId?: string };
 export type ChatListItem = ChatSummary & { realmTitle?: string; realmHasAvatar?: true; lastMessage?: string };
+export type DeleteChatRequest = { revision: number };
 export type ChatCopyRequest = { id: string; title?: string };
 export type ChatCreateRequest = {
   realmId: string;

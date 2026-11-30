@@ -282,7 +282,7 @@ test('keeps the original persona and avatar with each player message and its cop
   await save(pruned.revision, pruned.messages.filter(({ id }) => id !== 3));
   expect((await request(path + avatarPath, { cookie })).status).toBe(404);
   expect((await request(copyPath + avatarPath, { cookie })).status).toBe(200);
-  expect((await request(copyPath, { method: 'DELETE', cookie })).status).toBe(204);
+  expect((await request(copyPath, { method: 'DELETE', cookie, body: { revision: 0 } })).status).toBe(204);
   expect(db.query('SELECT * FROM chat_author_avatars').all()).toEqual([]);
 });
 
@@ -368,7 +368,7 @@ test('applies persona pins at the matching chat entry and allows manual changes'
   expect(await selection()).toMatchObject({ id: chatPersonaId });
   expect((await select(defaultId)).status).toBe(200);
   expect(await (await enter(plain.id)).json()).toMatchObject({ personaSelection: { id: defaultId } });
-  expect((await request(`/chats/${plain.id}`, { method: 'DELETE', cookie })).status).toBe(204);
+  expect((await request(`/chats/${plain.id}`, { method: 'DELETE', cookie, body: { revision: plain.revision } })).status).toBe(204);
   expect(await (await changeBinding(chatPersonaId, 'chat', plain.id, false)).json()).toMatchObject({ chats: [] });
   expect((await request(`/personas/${worldPersonaId}`, { method: 'DELETE', cookie, body: { revision: 0 } })).status).toBe(204);
   expect(await (await request(context, { cookie })).json()).toEqual({ default: defaultId, world: null, chat: null });
@@ -749,14 +749,14 @@ test('manages private tool presets and applies or clears enabled tools as a whol
   expect(result.status).toBe(201);
   const state = await result.json() as ToolsResponse;
   const preset = state.presets![0]!;
-  expect(state).toEqual({ enabled: [], presets: [{ id: preset.id, name: 'Проверки', enabled: ['roll_dice', 'resolveCheck'] }] });
+  expect(state).toEqual({ enabled: [], presets: [{ id: preset.id, name: 'Проверки', revision: 0, enabled: ['roll_dice', 'resolveCheck'] }] });
   expect((await create('Проверки', [])).status).toBe(409);
   expect((await create('Проверки', [], other)).status).toBe(201);
   const presetPath = `${path}/presets/${preset.id}`;
   const apply = (owner = cookie) => request(`${presetPath}/apply`, { method: 'PUT', cookie: owner });
   const rename = (name: string, owner = cookie) => request(`${presetPath}/rename`, { method: 'PUT', cookie: owner, body: { name } });
   const copy = (name: string, owner = cookie) => request(`${presetPath}/copy`, { method: 'POST', cookie: owner, body: { name } });
-  const update = (enabled: string[], owner = cookie) => request(presetPath, { method: 'PUT', cookie: owner, body: { enabled } });
+  const update = (enabled: string[], owner = cookie) => request(presetPath, { method: 'PUT', cookie: owner, body: { enabled, revision: 0 } });
   expect((await apply(other)).status).toBe(404);
   expect((await rename('Подмена', other)).status).toBe(404);
   expect((await copy('Копия', other)).status).toBe(404);
@@ -782,8 +782,9 @@ test('manages private tool presets and applies or clears enabled tools as a whol
   });
   expect(await (await update(['test_echo'])).json()).toMatchObject({
     activePresetId: preset.id, enabled: ['test_echo'],
-    presets: expect.arrayContaining([{ ...preset, name: 'Новые проверки', enabled: ['test_echo'] }, duplicate]),
+    presets: expect.arrayContaining([{ ...preset, name: 'Новые проверки', revision: 1, enabled: ['test_echo'] }, duplicate]),
   });
+  expect((await update(['roll_dice'])).status).toBe(409);
   expect(await (await request(presetPath, { method: 'DELETE', cookie })).json()).toEqual({ enabled: ['test_echo'], presets: [duplicate] });
   expect((await apply()).status).toBe(404);
   const createdActive = await request(`${path}/presets`, { method: 'POST', cookie, body: { name: 'Активный', enabled: [], apply: true } });
@@ -899,7 +900,7 @@ test('stores chats by account and rejects stale writes without losing the saved 
   expect(await (await request(path, { cookie })).json()).toEqual(stored);
   expect(await (await request(`/chats/${second.id}`, { cookie })).json()).toEqual(second);
   expect(await (await request('/chats', { cookie })).json()).toContainEqual({
-    id: first.id, title: stored.title, createdAt: first.createdAt, updatedAt: stored.updatedAt, lastMessage: '🎲',
+    id: first.id, title: stored.title, createdAt: first.createdAt, updatedAt: stored.updatedAt, revision: stored.revision, lastMessage: '🎲',
   });
   expect((await request('/auth/account', { method: 'DELETE', cookie, body: { username: 'chat-owner', currentPassword: password } })).status).toBe(204);
   expect(db.query('SELECT id FROM chats').all()).toEqual([]);
@@ -913,7 +914,7 @@ test('renames an owned chat independently of history and deletes its activity wi
   const { id } = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
   const path = `/chats/${id}`;
   const rename = (cookie: string, title: string) => request(`${path}/title`, { method: 'PUT', cookie, body: { title } });
-  const remove = (cookie: string) => request(path, { method: 'DELETE', cookie });
+  const remove = (cookie: string, revision = 1) => request(path, { method: 'DELETE', cookie, body: { revision } });
   const copy = (cookie: string, id: string) => request(`${path}/copy`, { method: 'POST', cookie, body: { id } });
   const snapshot: ChatSnapshot = {
     revision: 0, messages: [{ id: 1, role: 'user', text: 'Первое сообщение', time: 1 }],
@@ -946,12 +947,13 @@ test('renames an owned chat independently of history and deletes its activity wi
   expect(await (await copy(cookie, copyId)).json()).toEqual(copiedSummary);
   expect((await request(`/chats/${copyId}/copy`, { method: 'POST', cookie, body: { id: copyId } })).status).toBe(409);
 
+  expect((await remove(cookie, 0)).status).toBe(409);
   expect((await remove(cookie)).status).toBe(204);
   expect((await request(path, { cookie })).status).toBe(404);
   expect(await (await request(`/chats/${copyId}`, { cookie })).json()).toMatchObject({
     revision: 0, messages: snapshot.messages, activity: [snapshot.activity], createdAt: copiedSummary.createdAt,
   });
-  expect((await request(`/chats/${copyId}`, { method: 'DELETE', cookie })).status).toBe(204);
+  expect((await request(`/chats/${copyId}`, { method: 'DELETE', cookie, body: { revision: 0 } })).status).toBe(204);
   expect(db.query('SELECT * FROM chat_activity').all()).toEqual([]);
 });
 
@@ -2179,7 +2181,7 @@ test('opens chats from owned realms and keeps the selected start with the conver
     messages: [{ id: 1, role: 'assistant', text: 'Добро пожаловать в Остров.', realmStart: { id: 'port', title: 'Порт' } }],
   });
   expect(await (await request('/chats', { cookie })).json()).toEqual([
-    { id: chat.id, title, createdAt: chat.createdAt, updatedAt: chat.updatedAt, realmId: savedRealm.id, realmTitle: realm.title,
+    { id: chat.id, title, createdAt: chat.createdAt, updatedAt: chat.updatedAt, revision: chat.revision, realmId: savedRealm.id, realmTitle: realm.title,
       realmHasAvatar: true, lastMessage: 'Добро пожаловать в Остров.' },
   ]);
   expect(await (await createChat(body)).json()).toEqual(chat);
@@ -2245,12 +2247,12 @@ test('opens chats from owned realms and keeps the selected start with the conver
   const reopened = await (await request(path, { cookie })).json() as SavedChat;
   expect(reopened.realm).toEqual({ id: savedRealm.id, title: 'Каменный остров' });
   expect(await (await request('/chats', { cookie })).json()).toEqual([
-    { id: chat.id, title, createdAt: chat.createdAt, updatedAt: reopened.updatedAt, realmId: savedRealm.id, realmTitle: 'Каменный остров',
+    { id: chat.id, title, createdAt: chat.createdAt, updatedAt: reopened.updatedAt, revision: reopened.revision, realmId: savedRealm.id, realmTitle: 'Каменный остров',
       lastMessage: 'Я ищу укрытие.' },
   ]);
   const renamed = await request(`${path}/title`, { method: 'PUT', cookie, body: { title: 'Укрытие' } });
   expect(renamed.status).toBe(200);
-  expect(await renamed.json()).toEqual({ id: chat.id, title: 'Укрытие', createdAt: chat.createdAt, updatedAt: reopened.updatedAt, realmId: savedRealm.id });
+  expect(await renamed.json()).toEqual({ id: chat.id, title: 'Укрытие', createdAt: chat.createdAt, updatedAt: reopened.updatedAt, revision: reopened.revision, realmId: savedRealm.id });
   expect(await (await request(`/settings/instructions/active?chat=${chat.id}`, { cookie })).json()).toMatchObject({
     text: 'Каменный остров\n\nГород на берегу',
   });
@@ -2259,7 +2261,7 @@ test('opens chats from owned realms and keeps the selected start with the conver
   expect(detached.realmId).toBeUndefined();
   expect(detached.realm).toBeUndefined();
   expect(await (await request('/chats', { cookie })).json()).toEqual([
-    { id: detached.id, title: detached.title, createdAt: chat.createdAt, updatedAt: detached.updatedAt, lastMessage: 'Я ищу укрытие.' },
+    { id: detached.id, title: detached.title, createdAt: chat.createdAt, updatedAt: detached.updatedAt, revision: detached.revision, lastMessage: 'Я ищу укрытие.' },
   ]);
   expect(detached.messages).toEqual(continued.messages);
   expect(detached.replyVariants).toEqual(continued.replyVariants);

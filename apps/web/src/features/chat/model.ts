@@ -35,7 +35,7 @@ type Save = { session: ActiveSession; id: string; revision: number } & (
   { reply?: never; selection: ChatReplyVariantSelection; variable?: never } |
   { reply?: never; selection?: never; variable: ChatVariableChange }
 );
-type ChatManagement = { id: string; action: 'rename'; title: string } | { id: string; action: 'delete' | 'export' } |
+type ChatManagement = { id: string; action: 'rename'; title: string } | { id: string; action: 'delete'; revision: number } | { id: string; action: 'export' } |
   { id: string; action: 'copy'; request: ChatCopyRequest };
 
 export const chatShown = createEvent();
@@ -97,7 +97,7 @@ const manageChatFx = createEffect(async ({ session, change }: { session: ActiveS
     return {};
   }
   try {
-    await chatApi.remove(session, change.id);
+    await chatApi.remove(session, change.id, change.revision);
   } catch (error) {
     // The delete may have succeeded before the connection dropped.
     if (!(error instanceof ApiError) || error.code !== 'chat_not_found') throw error;
@@ -154,13 +154,14 @@ export const $chatManagementError = createStore<ErrorCode | null>(null)
 const $saved = createStore<SavedChat | null>(null)
   .on(chatOpened, (_, { result }) => result.chat)
   .on(saveSucceeded, (_, { result }) => result)
-  .on(chatManagementSucceeded, (chat, { result: { summary } }) => chat && summary?.id === chat.id ? { ...chat, ...summary } : chat)
+  .on(chatManagementSucceeded, (chat, { result: { summary } }) => chat && summary?.id === chat.id
+    ? { ...chat, ...summary, revision: chat.revision } : chat)
   .reset(activeChatDeleted, chatMissing, sessionEnded);
 export const $chatId = $saved.map((chat) => chat?.id ?? '');
 export const $chatRevision = $saved.map((chat) => chat?.revision ?? null);
 export const $chatTitle = $saved.map((chat) => chat?.title ?? '');
 export const $chatSummary = $saved.map((chat): ChatSummary | null => chat &&
-  { id: chat.id, title: chat.title, realmId: chat.realmId, createdAt: chat.createdAt, updatedAt: chat.updatedAt });
+  { id: chat.id, title: chat.title, realmId: chat.realmId, createdAt: chat.createdAt, updatedAt: chat.updatedAt, revision: chat.revision });
 export const $chatRealm = $saved.map((chat) => chat?.realm ?? null);
 const $chatRealmId = $saved.map((chat) => chat?.realmId ?? null);
 export const $chatGmMode = $saved.map((chat) => chat?.gmMode ?? false);
@@ -171,7 +172,8 @@ export const $chats = createStore<ChatSummary[]>([])
   .on(saveSucceeded, (chats, { result }) => updateChatList(chats, result))
   .on(chatManagementSucceeded, (chats, { result: { summary, copied } }) => {
     const chat = summary ?? copied;
-    return chat ? updateChatList(chats, chat) : chats;
+    const previous = summary && chats.find(({ id }) => id === summary.id);
+    return chat ? updateChatList(chats, previous ? { ...chat, revision: previous.revision } : chat) : chats;
   })
   .on(chatDeleted, (chats, id) => chats.filter((chat) => chat.id !== id))
   .on(chatMissing, (chats, { id }) => chats.filter((chat) => chat.id !== id))
@@ -184,8 +186,8 @@ export const $savedChatList = combine($chats, $chatId, $chatRealmId, (chats, cur
 export const $unlinkedChat = combine($chats, $chatRealmId, (chats, realmId) =>
   realmId ? chats.find((chat) => !chat.realmId) ?? null : null);
 
-function updateChatList(chats: ChatSummary[], { id, title, createdAt, updatedAt, realmId }: ChatSummary) {
-  return [{ id, title, createdAt, updatedAt, ...(realmId && { realmId }) }, ...chats.filter((chat) => chat.id !== id)]
+function updateChatList(chats: ChatSummary[], { id, title, createdAt, updatedAt, revision, realmId }: ChatSummary) {
+  return [{ id, title, createdAt, updatedAt, revision, ...(realmId && { realmId }) }, ...chats.filter((chat) => chat.id !== id)]
     .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
 }
 
@@ -379,7 +381,7 @@ sample({
   clock: chatDeleteConfirmed,
   source: $chatManager,
   filter: ({ dialog }) => dialog?.kind === 'delete',
-  fn: ({ dialog }): ChatManagement => ({ id: (dialog as { chat: ChatSummary }).chat.id, action: 'delete' }),
+  fn: ({ dialog }): ChatManagement => ({ id: (dialog as { chat: ChatSummary }).chat.id, revision: (dialog as { chat: ChatSummary }).chat.revision, action: 'delete' }),
   target: chatManagementRequested,
 });
 

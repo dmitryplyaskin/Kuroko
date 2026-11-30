@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { realmFilterKey, realmTagKeys } from '../realms/realmFilterKeys';
 import { defaultChatTitle, lastMessagePreview } from '../chat/chatSummary';
 
-const latestVersion = 33;
+const latestVersion = 34;
 
 function migrateChatSummaries(db: Database) {
   db.exec(`
@@ -487,6 +487,21 @@ export function migrateDatabase(db: Database, vaultKey: Buffer) {
         avatar TEXT NOT NULL,
         PRIMARY KEY (chat_id, avatar_id)
       ) STRICT;
+    `);
+
+    if (version < 34) db.exec(`
+      ALTER TABLE tool_presets ADD COLUMN revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0);
+      CREATE TABLE world_index_cleanup (
+        profile TEXT NOT NULL, realm_id TEXT NOT NULL, user_id INTEGER NOT NULL,
+        PRIMARY KEY (profile, realm_id, user_id)
+      ) STRICT;
+      CREATE TRIGGER world_index_cleanup_realm BEFORE DELETE ON realms BEGIN
+        INSERT OR IGNORE INTO world_index_cleanup (profile, realm_id, user_id)
+        SELECT profile, realm_id, user_id FROM world_search_index WHERE realm_id = OLD.id AND user_id = OLD.user_id;
+      END;
+      INSERT OR IGNORE INTO world_index_cleanup (profile, realm_id, user_id)
+      SELECT i.profile, i.realm_id, i.user_id FROM world_search_index i
+      LEFT JOIN realms r ON r.id = i.realm_id AND r.user_id = i.user_id WHERE r.id IS NULL;
     `);
 
     if (version < latestVersion) db.exec(`PRAGMA user_version = ${latestVersion}`);

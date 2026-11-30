@@ -156,7 +156,11 @@ export function createChatRouter(
     else response.status(404).json(errorBody('chat_not_found'));
   });
   router.delete('/:id', (request, response) => {
-    if (store.remove(response.locals.user.id, request.params.id)) response.status(204).end();
+    const revision = record(request.body)?.revision;
+    if (!nonNegativeInteger(revision)) { response.status(400).json(errorBody('invalid_request', 'revision')); return; }
+    const result = store.remove(response.locals.user.id, request.params.id, revision);
+    if (result === 'deleted') response.status(204).end();
+    else if (result === 'conflict') response.status(409).json(errorBody('chat_conflict'));
     else response.status(404).json(errorBody('chat_not_found'));
   });
   router.put('/:id', (request, response) => {

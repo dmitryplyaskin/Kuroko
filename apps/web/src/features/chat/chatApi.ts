@@ -30,8 +30,8 @@ export const chatApi = {
     sessionRequest<ChatNavigationResult>(session, `/chats/${encodeURIComponent(id)}/open`, { method: 'POST' }),
   rename: (session: ActiveSession, id: string, title: string) =>
     sessionRequest<ChatSummary>(session, `/chats/${encodeURIComponent(id)}/title`, { method: 'PUT', body: { title } }),
-  remove: (session: ActiveSession, id: string) =>
-    sessionRequest<void>(session, `/chats/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  remove: (session: ActiveSession, id: string, revision: number) =>
+    sessionRequest<void>(session, `/chats/${encodeURIComponent(id)}`, { method: 'DELETE', body: { revision } }),
   save: (session: ActiveSession, id: string, body: ChatSnapshot) =>
     sessionRequest<SavedChat>(session, `/chats/${encodeURIComponent(id)}`, {
       method: 'PUT', body: { ...body, messages: body.messages.map(({ author: _author, renderedText: _renderedText, ...message }) => message) },

@@ -33,7 +33,7 @@ export function createChatStore(
 ) {
   const list = db.query<ListRow, [number]>(`
     SELECT chats.id, coalesce(chats.custom_title, chats.title) AS title, chats.created_at AS createdAt,
-      chats.updated_at AS updatedAt, chats.realm_id AS realmId, chats.last_message AS lastMessage, realms.title AS realmTitle,
+      chats.updated_at AS updatedAt, chats.revision, chats.realm_id AS realmId, chats.last_message AS lastMessage, realms.title AS realmTitle,
       json_type(realms.document_json, '$.avatar') IS NOT NULL AS realmHasAvatar
     FROM chats LEFT JOIN realms ON realms.id = chats.realm_id AND realms.user_id = chats.user_id
     WHERE chats.user_id = ? ORDER BY chats.updated_at DESC, chats.id
@@ -82,9 +82,15 @@ export function createChatStore(
   `);
   const rename = db.query<SummaryRow, [string, number, string]>(`
     UPDATE chats SET custom_title = ? WHERE user_id = ? AND id = ?
-    RETURNING id, custom_title AS title, created_at AS createdAt, updated_at AS updatedAt, realm_id AS realmId
+    RETURNING id, custom_title AS title, created_at AS createdAt, updated_at AS updatedAt, revision, realm_id AS realmId
   `);
-  const remove = db.query('DELETE FROM chats WHERE user_id = ? AND id = ?');
+  const remove = db.transaction((userId: number, id: string, revision: number) => {
+    const row = find.get(userId, id);
+    if (!row) return 'missing' as const;
+    if (row.revision !== revision) return 'conflict' as const;
+    db.run('DELETE FROM chats WHERE user_id = ? AND id = ?', [userId, id]);
+    return 'deleted' as const;
+  });
   const listActivity = db.query<{ promptId: number; entriesJson: string }, [string]>(`
     SELECT prompt_id AS promptId, entries_json AS entriesJson FROM chat_activity WHERE chat_id = ? ORDER BY prompt_id
   `);
@@ -393,7 +399,7 @@ export function createChatStore(
       SELECT ?, reply_id, selected_index, archived_json FROM chat_reply_variants WHERE chat_id = ?`, [id, sourceId]);
     db.run(`INSERT INTO chat_author_avatars (chat_id, avatar_id, avatar)
       SELECT ?, avatar_id, avatar FROM chat_author_avatars WHERE chat_id = ?`, [id, sourceId]);
-    return readListItem({ ...source, id, title, customTitle, createdAt, updatedAt: createdAt });
+    return readListItem({ ...source, id, title, customTitle, createdAt, updatedAt: createdAt, revision: 0 });
   });
 
   return {
@@ -413,7 +419,7 @@ export function createChatStore(
       const row = rename.get(title, userId, id);
       return row && readSummary(row);
     },
-    remove: (userId: number, id: string) => remove.run(userId, id).changes > 0,
+    remove: remove.immediate,
     create: create.immediate,
     copy: copy.immediate,
     save: save.immediate,
@@ -429,8 +435,8 @@ export function createChatStore(
   };
 }
 
-function readSummary({ id, title, createdAt, updatedAt, realmId }: SummaryRow): ChatSummary {
-  return { id, title, createdAt, updatedAt, ...(realmId && { realmId }) };
+function readSummary({ id, title, createdAt, updatedAt, revision, realmId }: SummaryRow): ChatSummary {
+  return { id, title, createdAt, updatedAt, revision, ...(realmId && { realmId }) };
 }
 
 function readListItem(row: ListRow & { customTitle?: string | null }): ChatListItem {

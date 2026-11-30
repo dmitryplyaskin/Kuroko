@@ -13,7 +13,8 @@ export type WorldEntryRef = { entryId: string; sectionId?: string; source?: 'cha
 export type WorldEntrySource = { ref: WorldEntryRef; title: string; sectionTitle?: string };
 export type WorldSearchResult = { matches: (WorldEntrySource & { snippet: string })[]; mode?: 'hybrid' | 'lexical' };
 export type WorldEntriesResult = { entries: (WorldEntrySource & { content: string })[]; missing: WorldEntryRef[] };
-export type ToolPreset = Preset & { enabled: ToolId[] };
+export type ToolPreset = Preset & { enabled: ToolId[]; revision: number };
+export type UpdateToolPreset = { enabled: ToolId[]; revision: number };
 export type ToolsResponse = {
   enabled: ToolId[];
   presets?: ToolPreset[];

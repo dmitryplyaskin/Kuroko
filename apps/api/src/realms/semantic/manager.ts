@@ -41,6 +41,14 @@ export function createWorldSearchManager(db: Database, findRealm: ReturnType<typ
   const shutdown = new AbortController();
   let queue = Promise.resolve();
   let closing: Promise<void> | undefined;
+  let cleanupTimer: ReturnType<typeof setInterval> | undefined;
+  let cleanupPending = false;
+  const pendingCleanup = db.query<{ profile: string; realmId: string; userId: number }, []>(
+    'SELECT profile, realm_id AS realmId, user_id AS userId FROM world_index_cleanup');
+  const finishCleanup = db.transaction((userId: number, id: string, profile: string) => {
+    profiles.remove(userId, id, profile);
+    db.run('DELETE FROM world_index_cleanup WHERE user_id = ? AND realm_id = ? AND profile = ?', [userId, id, profile]);
+  });
   const index = db.query<{ ready: number; total: number }, [string, number]>(`
     SELECT count(i.revision) AS ready, count(r.id) AS total
     FROM realms r LEFT JOIN world_search_index i ON i.profile = ? AND i.realm_id = r.id AND i.revision = r.revision AND i.user_id = r.user_id
@@ -119,6 +127,26 @@ export function createWorldSearchManager(db: Database, findRealm: ReturnType<typ
     profiles.remove(userId, id, profile);
   }
 
+  function requestCleanup() {
+    if (cleanupPending || shutdown.signal.aborted) return;
+    cleanupPending = true;
+    for (const { userId, realmId } of pendingCleanup.all()) if (!findRealm(userId, realmId)) cancel(realmId);
+    enqueue(async () => {
+      try {
+        for (const { profile, realmId, userId } of pendingCleanup.all()) {
+          try {
+            const name = collectionName(profile);
+            if (!name) throw new Error('Invalid world index profile.');
+            await vectors.removeWorld(name, worldScope(userId, realmId), shutdown.signal);
+            finishCleanup.immediate(userId, realmId, profile);
+          } catch (error) {
+            if (!shutdown.signal.aborted) console.warn('world_search_index_cleanup_failed', error);
+          }
+        }
+      } finally { cleanupPending = false; }
+    });
+  }
+
   function deleteIndex(userId: number, id: string, profile: string) {
     const job = jobs.get(id);
     if (!collectionName(profile) || (job && job.status !== 'failed')) return false;
@@ -173,6 +201,7 @@ export function createWorldSearchManager(db: Database, findRealm: ReturnType<typ
   function close() {
     if (!closing) {
       shutdown.abort();
+      if (cleanupTimer) clearInterval(cleanupTimer);
       for (const id of jobs.keys()) cancel(id);
       closing = queue.then(() => vectors.close());
     }
@@ -236,18 +265,21 @@ export function createWorldSearchManager(db: Database, findRealm: ReturnType<typ
   }
 
   return {
-    connection, apply, close, status,
+    connection, apply, close, status, requestCleanup,
     start(signal: AbortSignal) {
       const stop = () => { void close().catch((error) => console.warn('world_search_index_close_failed', error)); };
       if (signal.aborted) stop();
-      else signal.addEventListener('abort', stop, { once: true });
+      else {
+        requestCleanup();
+        cleanupTimer = setInterval(requestCleanup, 30_000);
+        cleanupTimer.unref?.();
+        signal.addEventListener('abort', stop, { once: true });
+      }
     },
-    removeWorld(userId: number, id: string) {
+    removeWorld(_userId: number, id: string) {
       cancel(id);
       removals.delete(id);
-      enqueue(async () => {
-        for (const { profile } of profiles.revisions(userId, id)) await removeProjection(userId, id, profile);
-      });
+      requestCleanup();
     },
     progress(userId: number, settings: WorldSearchPreset | null) {
       const current = settings?.enabled ? candidate(userId, settings) : undefined;

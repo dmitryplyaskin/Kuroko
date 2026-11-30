@@ -44,7 +44,6 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   worldSearch?: { services: WorldSearchServices; signal: AbortSignal }, tokenizerCacheDir?: string,
 ) {
   const router = Router();
-  const { router: authRouter, requireUser } = createAuthRouter(createAccountStore(db), secureCookie);
   const keys = createProviderKeyStore(db, vaultKey);
   const presets = createConnectionStore(db, keys);
   const connections = createProviderConnections();
@@ -64,6 +63,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   const worldSearchSettings = createWorldSearchSettingsStore(db, keys);
   const semantic = createWorldSearchManager(db, realms.find, worldSearchSettings, keys, worldSearch?.services ?? readWorldSearchServices({}));
   if (worldSearch) semantic.start(worldSearch.signal);
+  const { router: authRouter, requireUser } = createAuthRouter(createAccountStore(db), secureCookie, semantic.requestCleanup);
   const worldLookup = createWorldLookup(realms.find, semantic);
   const delegateTask = createDelegateTask(llm, tools, agents, renderPrompt, worldLookup, chatTemplate);
   const describeTools = createSubagentToolDescriptions(agents, tools, renderPrompt);

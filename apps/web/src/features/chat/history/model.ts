@@ -18,7 +18,7 @@ type HistoryState = { status: 'loading' } | { status: 'ready'; chats: ChatListIt
 function applyListChange(chats: ChatListItem[], { summary, copied, deleted }: EventPayload<typeof chatListChanged>) {
   if (copied) return [copied, ...chats.filter(({ id }) => id !== copied.id)];
   if (deleted) return chats.filter(({ id }) => id !== deleted);
-  return chats.map((chat) => chat.id === summary?.id ? { ...chat, ...summary } : chat);
+  return chats.map((chat) => chat.id === summary?.id ? { ...chat, ...summary, revision: chat.revision } : chat);
 }
 
 const defaultCriteria: Criteria = { q: '', sort: 'updated', realm: '' };

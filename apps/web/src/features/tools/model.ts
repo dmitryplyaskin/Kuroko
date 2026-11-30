@@ -70,7 +70,7 @@ export const temporaryAgentToolsResetRequested = createEvent();
 
 const $initialized = createStore(false).on(toolsInitialized, () => true);
 export const loadToolSettingsFx = createEffect(readToolSettings);
-const saveToolSettingFx = createEffect(({ session, change, enabled }: { session: ActiveSession; change: Change; enabled: ToolId[] }) => {
+const saveToolSettingFx = createEffect(({ session, change, enabled, revision }: { session: ActiveSession; change: Change; enabled: ToolId[]; revision?: number }) => {
   switch (change.kind) {
     case 'toggle':
       return sessionRequest<ToolsResponse>(session, `${path}/${encodeURIComponent(change.tool.id)}`,
@@ -84,7 +84,7 @@ const saveToolSettingFx = createEffect(({ session, change, enabled }: { session:
     case 'create':
       return createToolPreset(session, change.name, enabled, true);
     case 'update':
-      return sessionRequest<ToolsResponse>(session, `${presetsPath}/${encodeURIComponent(change.id)}`, { method: 'PUT', body: { enabled } });
+      return sessionRequest<ToolsResponse>(session, `${presetsPath}/${encodeURIComponent(change.id)}`, { method: 'PUT', body: { enabled, revision } });
     default:
       return requestPresetAction<ToolsResponse>(session, presetsPath, change);
   }
@@ -118,7 +118,9 @@ export const toolSettingsChangeFx = attach({
     if (!session || settings.status !== 'ready' || transfer.pending) return;
     if (change.kind === 'toggle' && settings.enabled.includes(change.tool.id) === change.tool.enabled) return;
     if (change.kind === 'clear' && settings.enabled.length === 0) return;
-    const result = await saveToolSettingFx({ session, change, enabled: settings.enabled });
+    const revision = change.kind === 'update' ? settings.presets.find(({ id }) => id === change.id)?.revision : undefined;
+    if (change.kind === 'update' && revision === undefined) throw new ApiError(409, 'preset_conflict');
+    const result = await saveToolSettingFx({ session, change, enabled: settings.enabled, revision });
     if (!session.signal.aborted) return result;
   },
 });

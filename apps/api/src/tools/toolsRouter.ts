@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import { isConnectionPresetId } from '@kuroko/contracts/connectionSettings';
 import { errorBody } from '@kuroko/contracts/errors';
 import { isAgentToolSelection, isToolId, isToolSelection, type ToolsResponse } from '@kuroko/contracts/tools';
-import { readPresetName } from '@kuroko/contracts/presets';
+import { isPresetRevision, readPresetName } from '@kuroko/contracts/presets';
 import type { createConnectionStore } from '../connection/connectionStore';
 import { createPresetRouter, respondToPresetWrite } from '../http/presetRouter';
 import type { createToolsStore } from './toolsStore';
@@ -66,12 +66,12 @@ export function createToolsRouter(
   });
   router.put('/presets/:id', (request, response) => {
     const enabled: unknown = request.body?.enabled;
-    if (!isToolSelection(enabled)) {
+    if (!isToolSelection(enabled) || !isPresetRevision(request.body?.revision)) {
       response.status(400).json(errorBody('invalid_request'));
       return;
     }
     const userId: number = response.locals.user.id;
-    respondToPresetWrite(response, store.savePreset(userId, request.params.id, enabled), () => read(userId));
+    respondToPresetWrite(response, store.savePreset(userId, request.params.id, enabled, request.body.revision), () => read(userId));
   });
   router.use('/presets', createPresetRouter({ ...store, read }));
   router.put('/:id', (request, response) => {

@@ -127,6 +127,17 @@ test('indexes only requested worlds and reuses an explicitly selected older mode
     expect(inputs).toHaveLength(calls);
     expect(service.apply(1, second.saved, { action: 'use', profile: initial.model.profile, revision: second.saved.revision })).toBe(true);
     expect(await service.search(1, second.saved, ['Where are the ships?'], shutdown.signal)).toMatchObject({ hits: [[{ offset: 0 }]] });
+
+    // Deleting an account while the manager is stopped leaves a durable cleanup task.
+    await service.close();
+    db.run('DELETE FROM users WHERE id = 1');
+    expect(db.query('SELECT * FROM world_index_cleanup').all()).toHaveLength(1);
+    expect(db.query('SELECT * FROM world_search_index').all()).toHaveLength(1);
+    const restarted = createWorldSearchManager(db, store.find, settings, keys, readWorldSearchServices({ OLLAMA_BASE_URL: upstream.url.href }, directory));
+    manager = restarted;
+    restarted.start(shutdown.signal);
+    await waitFor(() => db.query('SELECT * FROM world_index_cleanup').all().length === 0);
+    expect(db.query('SELECT * FROM world_search_index').all()).toHaveLength(0);
   } finally {
     release.resolve();
     shutdown.abort();

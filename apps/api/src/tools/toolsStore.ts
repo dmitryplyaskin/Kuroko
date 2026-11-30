@@ -3,10 +3,10 @@ import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import type { PresetWriteResult } from '../http/presetRouter';
 
-type PresetRow = Pick<ToolPreset, 'id' | 'name'> & { tools_json: string; active: number };
+type PresetRow = Pick<ToolPreset, 'id' | 'name' | 'revision'> & { tools_json: string; active: number };
 
-function readPreset({ id, name, tools_json }: PresetRow): ToolPreset {
-  return { id, name, enabled: (JSON.parse(tools_json) as unknown[]).filter(isToolId) };
+function readPreset({ id, name, revision, tools_json }: PresetRow): ToolPreset {
+  return { id, name, revision, enabled: (JSON.parse(tools_json) as unknown[]).filter(isToolId) };
 }
 
 export function createToolsStore(db: Database) {
@@ -14,13 +14,13 @@ export function createToolsStore(db: Database) {
   const enable = db.query<unknown, [number, ToolId]>('INSERT OR IGNORE INTO enabled_tools (user_id, tool_id) VALUES (?, ?)');
   const disable = db.query<unknown, [number, ToolId]>('DELETE FROM enabled_tools WHERE user_id = ? AND tool_id = ?');
   const clear = db.query('DELETE FROM enabled_tools WHERE user_id = ?');
-  const listPresets = db.query<PresetRow, [number]>('SELECT id, name, tools_json, active FROM tool_presets WHERE user_id = ? ORDER BY name, id');
-  const findPreset = db.query<PresetRow, [number, string]>('SELECT id, name, tools_json, active FROM tool_presets WHERE user_id = ? AND id = ?');
+  const listPresets = db.query<PresetRow, [number]>('SELECT id, name, revision, tools_json, active FROM tool_presets WHERE user_id = ? ORDER BY name, id');
+  const findPreset = db.query<PresetRow, [number, string]>('SELECT id, name, revision, tools_json, active FROM tool_presets WHERE user_id = ? AND id = ?');
   const insertPreset = db.query(`
     INSERT INTO tool_presets (id, user_id, name, tools_json) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, name) DO NOTHING
   `);
   const removePreset = db.query('DELETE FROM tool_presets WHERE user_id = ? AND id = ?');
-  const updatePreset = db.query('UPDATE tool_presets SET tools_json = ? WHERE user_id = ? AND id = ?');
+  const updatePreset = db.query('UPDATE tool_presets SET tools_json = ?, revision = revision + 1 WHERE user_id = ? AND id = ?');
   const rename = db.query('UPDATE OR IGNORE tool_presets SET name = ? WHERE user_id = ? AND id = ?');
   const deactivate = db.query('UPDATE tool_presets SET active = 0 WHERE user_id = ? AND active = 1');
   const activate = db.query('UPDATE tool_presets SET active = 1 WHERE user_id = ? AND id = ?');
@@ -66,7 +66,10 @@ export function createToolsStore(db: Database) {
     if (apply) applyTools(userId, id, enabled);
     return 'saved';
   });
-  const savePreset = db.transaction((userId: number, id: string, enabled: ToolId[]): PresetWriteResult => {
+  const savePreset = db.transaction((userId: number, id: string, enabled: ToolId[], revision: number): PresetWriteResult => {
+    const current = findPreset.get(userId, id);
+    if (!current) return 'missing-preset';
+    if (current.revision !== revision) return 'conflict';
     if (!updatePreset.run(JSON.stringify(enabled), userId, id).changes) return 'missing-preset';
     applyTools(userId, id, enabled);
     return 'saved';

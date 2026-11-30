@@ -20,6 +20,7 @@ test('moves the saved embedding configuration into an active preset and retains 
       old.run("INSERT INTO users (username, username_key, password_hash) VALUES ('world-owner', 'world-owner', 'hash')");
       keyId = createProviderKeyStore(old, vaultKey).create(1, 'openrouter', 'Embeddings', 'fixture-secret')!.id;
       old.exec(`
+        DROP TRIGGER world_index_cleanup_realm; DROP TABLE world_index_cleanup; ALTER TABLE tool_presets DROP COLUMN revision;
         DROP TABLE world_search_presets;
         DROP TABLE chat_author_avatars;
         ALTER TABLE chats DROP COLUMN variable_overrides_json;
@@ -52,6 +53,7 @@ test('moves the saved embedding configuration into an active preset and retains 
         model: 'openai/text-embedding-3-small', keyId, minScore: 0.45, dimensions: 1536, revision: 7 });
       expect(store.read(1)).toEqual({ activePresetId: preset!.id, presets: [preset!] });
       expect(migrated.query('SELECT profile, revision FROM world_search_index').all()).toEqual([{ profile: 'zvec:world_existing', revision: 3 }]);
+      expect(migrated.query('SELECT profile, realm_id, user_id FROM world_index_cleanup').all()).toEqual([{ profile: 'zvec:world_existing', realm_id: 'old-world', user_id: 1 }]);
     } finally {
       migrated.close();
     }
@@ -75,6 +77,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
   try {
     const old = openDatabase(path, vaultKey);
     try {
+      old.exec('DROP TRIGGER world_index_cleanup_realm; DROP TABLE world_index_cleanup; ALTER TABLE tool_presets DROP COLUMN revision');
       old.exec('DROP TABLE default_personas; DROP TABLE world_personas; DROP TABLE chat_personas; DROP TABLE chat_author_avatars');
       old.exec('DROP TABLE world_search_presets');
       old.exec('ALTER TABLE chats DROP COLUMN created_at; ALTER TABLE chats DROP COLUMN last_message; ALTER TABLE chats DROP COLUMN copied_from; ALTER TABLE chats DROP COLUMN variable_overrides_json');
@@ -146,7 +149,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
 
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 33 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 34 });
       expect(migrated.query('SELECT * FROM chat_author_avatars').all()).toEqual([]);
       const personas = createPersonaStore(migrated);
       expect(personas.selection(1)).toEqual({ id: null });
@@ -181,7 +184,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
         { user_id: 1, tool_id: 'roll_dice' }, { user_id: 1, tool_id: 'subagent' },
       ]);
       expect(migrated.query('SELECT * FROM tool_presets').all()).toEqual(version < 10 ? [] : [
-        { id: 'old-tools', user_id: 1, name: 'Кубики', tools_json: '["roll_dice","subagent"]', active: 0 },
+        { id: 'old-tools', user_id: 1, name: 'Кубики', tools_json: '["roll_dice","subagent"]', active: 0, revision: 0 },
       ]);
       expect(migrated.query('SELECT id, author_key, tag_keys_json, favorite, updated_at, revision FROM realms').all()).toEqual(version < 8 ? [] : [
         { id: 'old-realm', author_key: 'лина', tag_keys_json: '["туман","море"]', favorite: 0, updated_at: 20, revision: 1 },
@@ -220,6 +223,8 @@ test('imports a previously shared encrypted key into separate provider managers 
       if (!shared) throw new Error('Missing legacy key');
       store.create(1, 'openai', 'Unlinked key', 'test-unlinked-value');
       old.exec(`
+        DROP TRIGGER world_index_cleanup_realm;
+        DROP TABLE world_index_cleanup;
         DROP TABLE world_search_presets;
         DROP TABLE active_personas;
         DROP TABLE default_personas;
