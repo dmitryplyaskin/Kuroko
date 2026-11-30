@@ -25,20 +25,33 @@ function displayOrder(a: { id: string; order: number }, b: { id: string; order: 
 }
 
 function createRetryableView(load: ViewLoader) {
-  let loading: ReturnType<ViewLoader> | undefined;
-  let loaded: Awaited<ReturnType<ViewLoader>> | undefined;
+  type ViewModule = Awaited<ReturnType<ViewLoader>>;
+  type TrackedLoad = Promise<ViewModule> & { status: 'pending' | 'fulfilled' | 'rejected'; value?: ViewModule; reason?: unknown };
+  let loading: TrackedLoad | undefined;
   let failed = false;
-  const preload = () => loading ??= Promise.resolve().then(load).then((view) => loaded = view, (error: unknown) => {
-    failed = true;
-    throw error;
-  });
+  const preload = () => {
+    if (loading) return loading;
+    const pending = Promise.resolve().then(load).then((view) => {
+      pending.status = 'fulfilled';
+      pending.value = view;
+      return view;
+    }, (error: unknown) => {
+      failed = true;
+      pending.status = 'rejected';
+      pending.reason = error;
+      throw error;
+    }) as TrackedLoad;
+    pending.status = 'pending';
+    loading = pending;
+    return pending;
+  };
   function resetFailedLoad() {
     if (!failed) return;
     failed = false;
     loading = undefined;
   }
   function View() {
-    const { default: Component } = loaded ?? use(preload());
+    const { default: Component } = use(preload() as Promise<ViewModule>);
     return createElement(Component);
   }
   return { View, preload, resetFailedLoad };
