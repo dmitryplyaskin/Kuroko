@@ -119,7 +119,10 @@ export type SavedChat = ChatSummary & Omit<ChatSnapshot, 'gmMode' | 'activity' |
 };
 export type ChatNavigationResult = SavedChat & { personaSelection: PersonaSelectionResult };
 export type ChatTokenCountRequest = { revision: number; draft: string };
-export type ChatLogTokenBreakdowns = Record<string, LlmInputBreakdown>;
+export type ChatLogTokenBreakdowns = {
+  openingTokens?: number;
+  [requestKey: `${number}:${string}`]: LlmInputBreakdown;
+};
 export type ChatTokenCount = { kind: 'unavailable' } | {
   kind: 'estimate' | 'provider';
   inputTokens: number;

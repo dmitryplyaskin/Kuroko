@@ -21,7 +21,7 @@ import { GmReplyError, type createGmReply } from './gmReply';
 export function createChatRouter(
   store: ReturnType<typeof createChatStore>, gmReply: ReturnType<typeof createGmReply>, status: ReturnType<typeof createChatStatus>,
   countTokens: (userId: number, chat: SavedChat, draft: string, signal: AbortSignal) => Promise<ChatTokenCount>,
-  archivedTokens: (turns: ChatActivityTurn[], signal: AbortSignal) => Promise<ChatLogTokenBreakdowns>,
+  archivedTokens: (userId: number, chat: SavedChat, signal: AbortSignal) => Promise<ChatLogTokenBreakdowns>,
 ) {
   const router = Router();
   const activeGmTurns = new Set<string>();
@@ -91,7 +91,8 @@ export function createChatRouter(
     }
   });
   router.get('/:id/token-log', async (request, response) => {
-    const chat = store.open(response.locals.user.id, request.params.id);
+    const userId: number = response.locals.user.id;
+    const chat = store.open(userId, request.params.id);
     if (!chat) {
       response.status(404).json(errorBody('chat_not_found'));
       return;
@@ -104,7 +105,7 @@ export function createChatRouter(
     const disconnect = () => controller.abort();
     response.once('close', disconnect);
     try {
-      const entries = await archivedTokens(chat.activity ?? [], AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]));
+      const entries = await archivedTokens(userId, chat, AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]));
       if (!controller.signal.aborted) response.json(entries);
     } finally {
       response.off('close', disconnect);

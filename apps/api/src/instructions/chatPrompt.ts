@@ -33,6 +33,13 @@ export function instructionVersion(text: string | null) {
   return text === null ? null : createHash('sha256').update(text).digest('hex');
 }
 
+export function renderChatOpening(history: ChatMessage[], render: (text: string) => string, notes?: ReadonlyMap<number, string>) {
+  const first = history[0];
+  if (!first?.realmStart || first.role !== 'assistant') return;
+  const [message] = toLlmMessages([first], notes, render);
+  return message?.role === 'assistant' ? message : undefined;
+}
+
 export function createChatPrompt(chatTemplate: ReturnType<typeof createChatTemplate>, selection: ReturnType<typeof createPersonaStore>['selection']) {
   return (userId: number, chat: SavedChat, history: ChatMessage[], notes?: ReadonlyMap<number, string>) => {
     const { instructions, version, render } = chatTemplate(userId, chat);
@@ -47,7 +54,11 @@ export function createChatPrompt(chatTemplate: ReturnType<typeof createChatTempl
     const latest = history.at(-1);
     if (latest?.role === 'user' && !(latest.renderedText ?? renderText(latest.text)).trim()) throw new PromptTemplateError();
     const instruction = instructions.map((text) => renderText(text).trim()).filter(Boolean).join('\n\n');
-    return { text: instruction || null, messages: toLlmMessages(history, notes, renderText),
+    const hasOpening = history[0]?.role === 'assistant' && history[0].realmStart;
+    const opening = renderChatOpening(history, renderText, notes);
+    const messages = toLlmMessages(hasOpening ? history.slice(1) : history, notes, renderText);
+    if (opening) messages.unshift(opening);
+    return { text: instruction || null, messages, ...(opening && { openingMessage: true as const }),
       replyContext: { personaId: selection(userId).id, instructionVersion: version } };
   };
 }

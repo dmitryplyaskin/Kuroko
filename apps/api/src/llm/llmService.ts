@@ -48,7 +48,8 @@ export function createLlmService(
       const signal = AbortSignal.any([clientSignal, timeout]);
       const output = new ProviderOutput();
       const tokenMessages = request.inputTokenBreakdown ? request.messages.slice(0, userMessagesThrough) : undefined;
-      const estimated = tokenMessages && tokenCounter.breakdown(preset, apiKey ?? '', tokenMessages, signal).catch(() => undefined);
+      const { openingMessage } = request;
+      const estimated = tokenMessages && tokenCounter.breakdown(preset, apiKey ?? '', tokenMessages, signal, { openingMessage }).catch(() => undefined);
 
       try {
         const upstream = await connection.fetch(url, {
@@ -83,7 +84,7 @@ export function createLlmService(
           const wait = AbortSignal.any([signal, AbortSignal.timeout(1200)]);
           const routed = provider === 'openrouter' && (preset.model === 'openrouter/auto' || preset.model === 'openrouter/free');
           const counts = routed && completion.resolvedModel
-            ? tokenCounter.breakdown(preset, apiKey ?? '', tokenMessages, wait, completion.resolvedModel)
+            ? tokenCounter.breakdown(preset, apiKey ?? '', tokenMessages, wait, { model: completion.resolvedModel, openingMessage })
             : estimated!;
           completion.inputBreakdown = await beforeAbort(counts, wait);
           signal.throwIfAborted();

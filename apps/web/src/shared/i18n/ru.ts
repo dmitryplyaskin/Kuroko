@@ -519,6 +519,7 @@ export const ru = {
   'chat.logSeconds': "{time} с",
   'chat.logInputTokens': "Входные токены",
   'chat.logInstructionTokens': "Системные инструкции",
+  'chat.logOpeningTokens': "Старт сцены",
   'chat.logUserTokens': "Последнее сообщение пользователя",
   'chat.logUserHistoryTokens': "Все сообщения пользователя",
   'chat.logTextTokens': "Токены текста",

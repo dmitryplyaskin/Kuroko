@@ -45,10 +45,16 @@ export type LlmRequest = {
   stream?: boolean;
   includeReasoning?: boolean;
   inputTokenBreakdown?: boolean;
+  openingMessage?: true;
 };
 
 export type LlmUsage = { inputTokens?: number; outputTokens?: number; totalTokens?: number };
-export type LlmInputBreakdown = { instructionTokens?: number; userMessageTokens?: number; userHistoryTokens?: number };
+export type LlmInputBreakdown = {
+  instructionTokens?: number;
+  openingTokens?: number;
+  userMessageTokens?: number;
+  userHistoryTokens?: number;
+};
 export type LlmFinishReason = 'stop' | 'length' | 'tool_calls' | 'content_filter' | 'other';
 export type LlmCompletion = {
   presetId: string;

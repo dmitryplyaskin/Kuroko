@@ -543,6 +543,7 @@ type ArchivedTokenRequest = { session: ActiveSession; id: string; revision: numb
 const loadArchivedTokensFx = createEffect(({ session, id, revision, controller }: ArchivedTokenRequest) =>
   chatApi.archivedTokenCounts(session, id, revision, controller.signal));
 const $archivedTokens = createStore<{ request: ArchivedTokenRequest; counts?: ChatLogTokenBreakdowns } | null>(null);
+export const $chatOpeningTokens = $archivedTokens.map((state) => state?.counts?.openingTokens ?? null);
 const $archivedTokenInput = combine($activeSession, $chatId, $chatRevision, $tokenView, (session, id, revision, view) =>
   session && id && revision !== null && view === 'log' ? { session, id, revision } : null);
 const archivedTokenViewChanged = sample({

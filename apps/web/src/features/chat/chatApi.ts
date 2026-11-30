@@ -104,6 +104,7 @@ export async function streamChatReply(
     const textOffset = text.length;
     const request: LlmRequest = {
       presetId, messages: history, stream: true, includeReasoning: true, inputTokenBreakdown: true,
+      openingMessage: prompt.openingMessage,
       tools, toolChoice: presetId && tools ? 'auto' : undefined,
     };
     const completion = await recordModelRequest(start, request, () => streamCompletion(session, request, signal, ({ type, text: delta }) => {

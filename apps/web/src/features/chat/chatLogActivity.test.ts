@@ -64,16 +64,17 @@ test('shows a world start before turn one and removes the copied start from old 
     { promptId: player.id, entries: [old] },
     { promptId: next.id, entries: [event('0', 'instruction', { instruction: realInstruction, systemOnly: true })] },
   ], messages).entries;
-  const before = chatLogTurns([], [start]);
-  assert.deepEqual(before.map(({ number, rows }) => [number, rows[0]?.kind]), [[undefined, 'assistant']]);
+  const before = chatLogTurns([], [start], undefined, 6);
+  assert.deepEqual(before.map(({ number, rows }) => [number, rows[0]?.kind, rows[0]?.tokenCount]), [[undefined, 'assistant', 6]]);
   const preview = chatLogTurns([], [start], 'Текущая инструкция.');
   assert.deepEqual(preview[0]?.rows.map(({ kind }) => kind), ['instruction', 'assistant']);
-  const turns = chatLogTurns(activity, messages);
+  const turns = chatLogTurns(activity, messages, undefined, 6);
   assert.deepEqual(turns.map(({ number, rows }) => [number, rows.map(({ kind }) => kind)]), [
     [undefined, ['instruction', 'assistant']], [1, ['user', 'assistant']], [2, ['user', 'instruction']],
   ]);
   assert.equal(logRowPreview(turns[0]!.rows[0]!), 'Короткие ответы.');
   assert.equal(logRowPreview(turns[2]!.rows[1]!), realInstruction);
+  assert.deepEqual(turns.map(({ rows }) => rows.map(({ tokenCount }) => tokenCount)), [[undefined, 6], [undefined, undefined], [undefined, undefined]]);
 
   const onlyOpening = chatActivityView([
     { promptId: player.id, entries: [event('0', 'instruction', { instruction: `Opening message:\n${start.text}` })] },

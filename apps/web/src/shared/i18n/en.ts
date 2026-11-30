@@ -521,6 +521,7 @@ export const en = {
   'chat.logSeconds': "{time} s",
   'chat.logInputTokens': "Input tokens",
   'chat.logInstructionTokens': "System instructions",
+  'chat.logOpeningTokens': "Scene opening",
   'chat.logUserTokens': "Latest user message",
   'chat.logUserHistoryTokens': "All user messages",
   'chat.logTextTokens': "Text tokens",

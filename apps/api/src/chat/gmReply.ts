@@ -63,18 +63,18 @@ export function createGmReply(
     if (instances.length) {
       context.push(`Use the same name and agentId, if present, for follow-up tasks to these private subagents: ${JSON.stringify(instances)}.`);
     }
-    const { text: customInstruction, messages: renderedHistory, replyContext } = preparePrompt(userId, chat, history, notesByReply);
+    const { text: customInstruction, messages: renderedHistory, replyContext, openingMessage } = preparePrompt(userId, chat, history, notesByReply);
     const instruction = customInstruction ? chatInstructionActivity(customInstruction) : undefined;
     if (customInstruction) {
       context.push(`Follow the scene instructions within the GM visibility and publication rules above:\n${customInstruction}`);
     }
     const messages: LlmMessage[] = [{ role: 'system', content: context.join('\n') }, ...renderedHistory];
     const callHistory = [...privateCalls, ...history.flatMap(({ toolCalls }) => toolCalls ?? [])];
-    return { messages, tools, instruction, replyContext, callHistory, privateCalls, enabled, worldLookup };
+    return { messages, tools, instruction, replyContext, callHistory, privateCalls, enabled, worldLookup, openingMessage };
   }
 
   async function generate(userId: number, chat: SavedChat, signal: AbortSignal, replaceId?: number) {
-    const { messages, tools, instruction, replyContext, callHistory, privateCalls, enabled, worldLookup } = prepare(userId, chat, replaceId);
+    const { messages, tools, instruction, replyContext, callHistory, privateCalls, enabled, worldLookup, openingMessage } = prepare(userId, chat, replaceId);
     const userMessagesThrough = messages.length;
     const activity: ChatActivityEntry[] = instruction ? [instruction] : [];
     const start = createChatActivity((entry) => {
@@ -90,7 +90,7 @@ export function createGmReply(
       const log = start('model', {});
       const completion = await llm.generate(userId, {
         presetId, messages, tools: finalize && !canForcePublish ? [publishScene] : tools, stream: true,
-        inputTokenBreakdown: true,
+        inputTokenBreakdown: true, openingMessage,
         toolChoice: finalize && canForcePublish ? { name: publishScene.name } : 'auto',
       }, signal, undefined, userMessagesThrough);
       const { provider, model, inputBreakdown, usage } = completion;

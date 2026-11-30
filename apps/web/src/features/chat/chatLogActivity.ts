@@ -89,7 +89,7 @@ function loggedInstruction({ details }: LogEvent, opening?: ChatMessage) {
   return instruction.startsWith(marker) ? '' : instruction;
 }
 
-export function chatLogTurns(entries: ActivityEntry[], messages: ChatMessage[], initialInstruction?: string | null): LogTurn[] {
+export function chatLogTurns(entries: ActivityEntry[], messages: ChatMessage[], initialInstruction?: string | null, openingTokens?: number): LogTurn[] {
   const byPrompt = Map.groupBy(entries, ({ promptId }) => promptId);
   const turns: Turn[] = [];
   const opening: LogRow[] = [];
@@ -99,6 +99,11 @@ export function chatLogTurns(entries: ActivityEntry[], messages: ChatMessage[], 
     if (message.role === 'user') turns.push({ user: message, replies: [] });
     else if (turn) turn.replies.push(message);
     else opening.push(...saved(message));
+  }
+  const start = messages[0];
+  if (start?.realmStart && openingTokens !== undefined) {
+    const row = opening.find(({ key }) => key === `message-${start.id}`);
+    if (row) row.tokenCount = openingTokens;
   }
 
   let previousInstruction: string | undefined;

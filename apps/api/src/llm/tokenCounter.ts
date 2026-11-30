@@ -1,7 +1,7 @@
 import { getEncoding } from 'js-tiktoken';
 import type { ChatActivityTurn, ChatLogTokenBreakdowns, ChatTokenCount } from '@kuroko/contracts/chat';
 import { isApiKey, isModelId, isProvider, type ConnectionPreset, type Provider } from '@kuroko/contracts/connectionSettings';
-import type { LlmInputBreakdown, LlmMessage, LlmTool } from '@kuroko/contracts/llm';
+import type { LlmAssistantMessage, LlmInputBreakdown, LlmMessage, LlmTool } from '@kuroko/contracts/llm';
 import type { createConnectionStore } from '../connection/connectionStore';
 import type { ProviderConnections } from '../connection/providerConnections';
 import type { ProviderKeyStore } from '../connection/providerKeyStore';
@@ -103,15 +103,13 @@ export function createTokenCounter(
     if (source) return (await loadTokenizer(source))?.countText;
   }
 
-  async function breakdown(settings: ConnectionPreset, apiKey: string, messages: readonly LlmMessage[], signal: AbortSignal, model = settings.model) {
+  async function textCounter(settings: ConnectionPreset, apiKey: string, signal: AbortSignal, model = settings.model): Promise<TextCounter> {
     const { provider, tokenizerRepo, baseUrl } = settings;
-    const users = messages.flatMap((message) => message.role === 'user' ? [message.content] : []);
-    const instructions = messages.flatMap((message) => message.role === 'system' ? [message.content] : []).join('\n\n');
     const local = await localTextCounter(provider, model, tokenizerRepo);
     signal.throwIfAborted();
     const nativeSignal = AbortSignal.any([signal, AbortSignal.timeout(2500)]);
     const modelName = model.replace(/^models\//, '');
-    const countText: TextCounter = local ?? (async (text) => {
+    return local ?? (async (text) => {
       if (provider === 'anthropic' && apiKey) {
         const connection = connections.anthropic;
         const result = await postJson(connection, connection.catalogUrl('messages/count_tokens'), apiKey,
@@ -128,7 +126,26 @@ export function createTokenCounter(
         return countCustomText(connections.custom(baseUrl), customCountUrl(baseUrl, 'tokenize'), apiKey, model, text, nativeSignal);
       }
     });
-    return countSections(countText, instructions, users);
+  }
+
+  async function breakdown(settings: ConnectionPreset, apiKey: string, messages: readonly LlmMessage[], signal: AbortSignal,
+    { model, openingMessage }: { model?: string; openingMessage?: true } = {},
+  ) {
+    const users = messages.flatMap((message) => message.role === 'user' ? [message.content] : []);
+    const instructions = messages.flatMap((message) => message.role === 'system' ? [message.content] : []).join('\n\n');
+    const first = openingMessage ? messages.find(({ role }) => role !== 'system') : undefined;
+    const opening = first?.role === 'assistant' ? assistantText(first) : undefined;
+    const count = await textCounter(settings, apiKey, signal, model);
+    return countSections(count, instructions, users, { opening });
+  }
+
+  async function countOpening(userId: number, opening: LlmAssistantMessage, signal: AbortSignal) {
+    const settings = presets.find(userId);
+    if (!settings) return;
+    const apiKey = settings.keyId ? keys.getForProvider(userId, settings.provider, settings.keyId)?.trim() : undefined;
+    if (settings.keyId && !isApiKey(apiKey)) return;
+    const count = await beforeAbort(textCounter(settings, apiKey ?? '', signal), signal);
+    if (count) return countText(count, assistantText(opening));
   }
 
   async function archived(turns: ChatActivityTurn[], signal: AbortSignal): Promise<ChatLogTokenBreakdowns> {
@@ -152,27 +169,35 @@ export function createTokenCounter(
         if (!models.has(key)) models.set(key, localTextCounter(provider, model).catch(() => undefined));
         const counter = await beforeAbort(models.get(key)!, signal);
         if (!counter || signal.aborted) continue;
-        const breakdown = await countSections(counter, system, text === undefined ? [] : [text], false);
+        const breakdown = await countSections(counter, system, text === undefined ? [] : [text], { includeHistory: false });
         if (breakdown) result[`${promptId}:${entry.id}`] = breakdown;
       }
     }
     return result;
   }
-  return { count, breakdown, archived };
+  return { count, breakdown, archived, countOpening };
 }
 
-async function countSections(count: TextCounter, instructions: string | undefined, users: string[], includeHistory = true): Promise<LlmInputBreakdown | undefined> {
-  const countText = async (text: string | undefined) => {
-    if (text === undefined) return;
-    if (!text) return 0;
-    try { return await count(text); } catch { return; }
-  };
-  const [instructionTokens, userMessageTokens, history] = await Promise.all([
-    countText(instructions), countText(users.at(-1)), includeHistory && users.length > 1 ? countText(users.join('\n\n')) : undefined,
+function assistantText(message: LlmAssistantMessage) {
+  return message.parts.flatMap((part) => part.type === 'text' ? [part.text] : []).join('');
+}
+
+async function countText(count: TextCounter, text: string | undefined) {
+  if (text === undefined) return;
+  if (!text) return 0;
+  try { return await count(text); } catch { return; }
+}
+
+async function countSections(count: TextCounter, instructions: string | undefined, users: string[],
+  { includeHistory = true, opening }: { includeHistory?: boolean; opening?: string } = {},
+): Promise<LlmInputBreakdown | undefined> {
+  const [instructionTokens, openingTokens, userMessageTokens, history] = await Promise.all([
+    countText(count, instructions), countText(count, opening), countText(count, users.at(-1)),
+    includeHistory && users.length > 1 ? countText(count, users.join('\n\n')) : undefined,
   ]);
   const userHistoryTokens = includeHistory ? users.length < 2 ? userMessageTokens : history : undefined;
-  if (instructionTokens === undefined && userMessageTokens === undefined && userHistoryTokens === undefined) return;
-  return { instructionTokens, userMessageTokens, userHistoryTokens };
+  if (instructionTokens === undefined && openingTokens === undefined && userMessageTokens === undefined && userHistoryTokens === undefined) return;
+  return { instructionTokens, openingTokens, userMessageTokens, userHistoryTokens };
 }
 
 export function beforeAbort<T>(pending: Promise<T>, signal: AbortSignal): Promise<T | undefined> {

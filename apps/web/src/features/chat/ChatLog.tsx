@@ -9,6 +9,7 @@ import { activityObject, ActivityStatus, type ActivityEntry } from './ChatActivi
 import { chatPromptMessages } from './chatApi';
 import { chatLogTurns, logRowPreview, withLiveLogReply, type LogRow, type LogTurn } from './chatLogActivity';
 import { ChatText } from './ChatText';
+import { $chatOpeningTokens } from './model';
 import { $promptPreview, promptPreviewHidden, promptPreviewRequested } from './promptPreview';
 import logClasses from './ChatLog.module.css';
 import chatClasses from './Chat.module.css';
@@ -76,6 +77,7 @@ function LogInspector({ row, turn, source, heading, id, onClose, onSource, onOpe
     [t('chat.logOutputTokens'), typeof usage?.outputTokens === 'number' ? number.format(usage.outputTokens) : undefined],
     [t('chat.logTotalTokens'), typeof usage?.totalTokens === 'number' ? number.format(usage.totalTokens) : undefined],
     [t('chat.logInstructionTokens'), estimate(breakdown?.instructionTokens)],
+    [t('chat.logOpeningTokens'), estimate(breakdown?.openingTokens)],
     [t('chat.logUserTokens'), estimate(breakdown?.userMessageTokens)],
     [t('chat.logUserHistoryTokens'), estimate(breakdown?.userHistoryTokens)],
     [t('chat.logTextTokens'), row.tokenCount === undefined ? undefined : estimate(row.tokenCount)],
@@ -253,7 +255,7 @@ export const ChatLog = memo(function ChatLog({ chatId, entries, messages, liveRe
   gmMode: boolean; visible: boolean; onOpenAgent: (key: string) => void;
 }) {
   const { t } = useI18n();
-  const [preview, load, hide] = useUnit([$promptPreview, promptPreviewRequested, promptPreviewHidden]);
+  const [preview, load, hide, openingTokens] = useUnit([$promptPreview, promptPreviewRequested, promptPreviewHidden, $chatOpeningTokens]);
   const state = preview?.request.id === chatId ? preview : null;
   const instruction = state?.data?.text;
   const hasPlayerMessage = messages.some(({ role }) => role === 'user');
@@ -262,7 +264,8 @@ export const ChatLog = memo(function ChatLog({ chatId, entries, messages, liveRe
     if (!hasPlayerMessage) load(chatId);
     return () => hide();
   }, [visible, chatId, hasPlayerMessage, load, hide]);
-  const baseTurns = useMemo(() => visible ? chatLogTurns(entries, messages, instruction) : [], [entries, messages, instruction, visible]);
+  const baseTurns = useMemo(() => visible ? chatLogTurns(entries, messages, instruction, openingTokens ?? undefined) : [],
+    [entries, messages, instruction, openingTokens, visible]);
   const turns = liveReply ? withLiveLogReply(baseTurns, liveReply) : baseTurns;
   return <ChatLogView visible={visible} turns={turns} emptyMessage={t(gmMode ? 'chat.gmModeDescription' : 'chat.logEmpty')} onOpenAgent={onOpenAgent}
     controls={chatId ? <PromptPreviewControl messages={messages} state={state} reload={() => load(chatId)} gmMode={gmMode} /> : undefined} />;

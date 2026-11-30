@@ -21,8 +21,8 @@ import { createProviderConnections } from '../connection/providerConnections';
 import { createProviderKeyStore } from '../connection/providerKeyStore';
 import { createInstructionRouter } from '../instructions/instructionRouter';
 import { createInstructionStore } from '../instructions/instructionStore';
-import { createChatPrompt, createChatTemplate } from '../instructions/chatPrompt';
-import { createPromptRenderer } from '../instructions/promptTemplate';
+import { createChatPrompt, createChatTemplate, renderChatOpening } from '../instructions/chatPrompt';
+import { createPromptRenderer, PromptTemplateError } from '../instructions/promptTemplate';
 import { createLlmRouter } from '../llm/llmRouter';
 import { createLlmService } from '../llm/llmService';
 import { createTokenCounter } from '../llm/tokenCounter';
@@ -84,9 +84,23 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
     }, signal);
   }
 
+  async function countLoggedTokens(userId: number, chat: SavedChat, signal: AbortSignal) {
+    const archive = tokenCounter.archived(chat.activity ?? [], signal);
+    if (!chat.messages[0]?.realmStart) return archive;
+    let opening;
+    try {
+      opening = renderChatOpening(chat.messages, chatTemplate(userId, chat).render);
+    } catch (error) {
+      if (!(error instanceof PromptTemplateError)) throw error;
+    }
+    if (!opening) return archive;
+    const [counts, openingTokens] = await Promise.all([archive, tokenCounter.countOpening(userId, opening, signal)]);
+    return { ...counts, ...(openingTokens !== undefined && { openingTokens }) };
+  }
+
   router.use('/llm', requireUser, json({ limit: '4mb' }), createLlmRouter(llm, delegateTask, describeTools, chats.find));
   router.use('/chats', requireUser, json({ limit: '8mb' }), createChatRouter(chats, gmReply,
-    createChatStatus(chats.replyActivity, presets, personas, chatTemplate, tools, agents), countChatTokens, tokenCounter.archived));
+    createChatStatus(chats.replyActivity, presets, personas, chatTemplate, tools, agents), countChatTokens, countLoggedTokens));
   router.use('/realms', requireUser, json({ limit: realmRequestByteLimit }), createRealmRouter(realms, personas.find, semantic));
   router.use('/personas', requireUser, json({ limit: personaRequestByteLimit }), createPersonaRouter(personas, personaBindings, renderPrompt));
   router.use(json({ limit: '128kb' }));

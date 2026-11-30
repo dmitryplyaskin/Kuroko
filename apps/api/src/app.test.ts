@@ -7,7 +7,7 @@ import type { ChatActivityTurn, ChatListItem, ChatMessage, ChatNavigationResult,
 import { defaultChatSettings } from '@kuroko/contracts/chatSettings';
 import { defaultConnectionSettings, type ConnectionState, type ProviderKey } from '@kuroko/contracts/connectionSettings';
 import { instructionTextLimit, type ActiveChatInstruction, type InstructionSettings } from '@kuroko/contracts/instructions';
-import type { LlmRequest } from '@kuroko/contracts/llm';
+import type { LlmCompletion, LlmRequest } from '@kuroko/contracts/llm';
 import { personaPageSize, type CreatePersona, type PersonaBindingChange, type PersonaList, type SavedPersona } from '@kuroko/contracts/personas';
 import type { Realm, RealmList, SavedRealm } from '@kuroko/contracts/realms';
 import type { WorldSearchSettingsState } from '@kuroko/contracts/worldSearchSettings';
@@ -2119,11 +2119,13 @@ test('opens chats from owned realms and keeps the selected start with the conver
   await register('realm-chat-other');
   const cookie = sessionCookie(await login('realm-chat-owner')).token;
   const other = sessionCookie(await login('realm-chat-other')).token;
+  await saveGenerationPreset(cookie, 'openai', 'realm-start-test-key', 'gpt-5.4');
+  const storm = 'Волны бьют о берег. Гремит гром.';
   const realm: Realm = {
     specVersion: '0.1.0', id: 'island', title: 'Остров', base: 'Город на берегу',
     avatar: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mMAAQAABQABoIJXOAAAAABJRU5ErkJggg==',
     starts: [
-      { id: 'storm', title: 'Шторм', order: 2, scenario: 'Волны бьют о берег.' },
+      { id: 'storm', title: 'Шторм', order: 2, scenario: storm },
       { id: 'port', title: 'Порт', order: 1, greeting: 'Добро пожаловать в {{ world().title }}.' },
     ],
   };
@@ -2136,6 +2138,11 @@ test('opens chats from owned realms and keeps the selected start with the conver
   expect(created.status).toBe(201);
   const chat = await created.json() as SavedChat;
   const path = `/chats/${chat.id}`;
+  const tokenLog = async ({ revision }: SavedChat) => {
+    const response = await request(`${path}/token-log?revision=${revision}`, { cookie });
+    expect(response.status).toBe(200);
+    return await response.json() as { openingTokens?: number };
+  };
   const title = `${realm.title} — ${new Date(chat.createdAt).toISOString().slice(0, 10)}`;
   expect(chat).toMatchObject({ id: body.id, realmId: savedRealm.id, title, replyVariants: { 1: { index: 0, total: 2 } },
     realm: { id: savedRealm.id, title: realm.title, hasAvatar: true },
@@ -2148,15 +2155,18 @@ test('opens chats from owned realms and keeps the selected start with the conver
   expect(await (await createChat(body)).json()).toEqual(chat);
   expect(await (await request(`/settings/instructions/active?chat=${chat.id}`, { cookie })).json()).toMatchObject({
     text: 'Остров\n\nГород на берегу',
+    openingMessage: true,
     messages: [{ role: 'assistant', parts: [{ type: 'text', text: 'Добро пожаловать в Остров.' }] }],
   });
+  expect(await tokenLog(chat)).toEqual({ openingTokens: 8 });
 
   const selected = await request(`${path}/reply-variant`, { method: 'PUT', cookie, body: { revision: chat.revision, replyId: 1, index: 1 } });
   expect(selected.status).toBe(200);
   const second = await selected.json() as SavedChat;
   expect(second).toMatchObject({ realmId: savedRealm.id, replyVariants: { 1: { index: 1, total: 2 } },
-    messages: [{ id: 1, role: 'assistant', text: 'Волны бьют о берег.', realmStart: { id: 'storm', title: 'Шторм' } }],
+    messages: [{ id: 1, role: 'assistant', text: storm, realmStart: { id: 'storm', title: 'Шторм' } }],
   });
+  expect(await tokenLog(second)).toEqual({ openingTokens: 13 });
   const saved = await request(path, { method: 'PUT', cookie, body: { revision: second.revision, messages: [
     { ...second.messages[0]!, realmStart: { id: 'port', title: 'Подмена' } },
     { id: 2, role: 'user', text: 'Я ищу укрытие.', time: 2 },
@@ -2169,10 +2179,10 @@ test('opens chats from owned realms and keeps the selected start with the conver
     ActiveChatInstruction & { messages: LlmRequest['messages'] };
   expect(prepared).toEqual({
     text: 'Остров\n\nГород на берегу',
-    messages: [{ role: 'assistant', parts: [{ type: 'text', text: 'Волны бьют о берег.' }] }, { role: 'user', content: 'Я ищу укрытие.' }],
+    openingMessage: true,
+    messages: [{ role: 'assistant', parts: [{ type: 'text', text: storm }] }, { role: 'user', content: 'Я ищу укрытие.' }],
     replyContext: { personaId: null, instructionVersion: null },
   });
-  await saveGenerationPreset(cookie, 'openai', 'realm-start-test-key');
   const upstreamMessages: unknown[] = [];
   const upstream = mockGeneration((_url, init) => {
     upstreamMessages.push(JSON.parse(String(init?.body)).messages);
@@ -2180,8 +2190,16 @@ test('opens chats from owned realms and keeps the selected start with the conver
   });
   try {
     const system = { role: 'system' as const, content: prepared.text };
-    expect((await request('/llm/generate', { method: 'POST', cookie, body: { messages: [system, ...prepared.messages] } })).status).toBe(200);
-    expect(upstreamMessages).toEqual([[system, { role: 'assistant', content: 'Волны бьют о берег.' }, { role: 'user', content: 'Я ищу укрытие.' }]]);
+    const generate = (openingMessage?: true) => request('/llm/generate', { method: 'POST', cookie, body: {
+      messages: [system, ...prepared.messages], inputTokenBreakdown: true, openingMessage,
+    } });
+    const generated = await generate(prepared.openingMessage);
+    expect(generated.status).toBe(200);
+    expect(await generated.json()).toMatchObject({ inputBreakdown: { openingTokens: 13 } });
+    expect(upstreamMessages).toEqual([[system, { role: 'assistant', content: storm }, { role: 'user', content: 'Я ищу укрытие.' }]]);
+    const unmarked = await generate();
+    expect(unmarked.status).toBe(200);
+    expect(((await unmarked.json()) as LlmCompletion).inputBreakdown).not.toHaveProperty('openingTokens');
     expect((await request('/llm/generate', { method: 'POST', cookie, body: {
       messages: [prepared.messages[0], system, prepared.messages[1]],
     } })).status).toBe(400);
