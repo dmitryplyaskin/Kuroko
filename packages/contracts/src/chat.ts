@@ -1,5 +1,5 @@
 import type { Provider } from './connectionSettings';
-import type { JsonObject, JsonValue } from './llm';
+import type { JsonObject, JsonValue, LlmInputBreakdown } from './llm';
 import type { PersonaSelectionResult } from './personas';
 import type { RealmSummary } from './realms';
 import type { Variable } from './variables';
@@ -118,3 +118,11 @@ export type SavedChat = ChatSummary & Omit<ChatSnapshot, 'gmMode' | 'activity' |
   variableOverrides?: ChatVariableOverride[];
 };
 export type ChatNavigationResult = SavedChat & { personaSelection: PersonaSelectionResult };
+export type ChatTokenCountRequest = { revision: number; draft: string };
+export type ChatLogTokenBreakdowns = Record<string, LlmInputBreakdown>;
+export type ChatTokenCount = { kind: 'unavailable' } | {
+  kind: 'estimate' | 'provider';
+  inputTokens: number;
+  draftTokens?: number;
+  contextTokens?: number;
+};

@@ -101,7 +101,7 @@ export function createDelegateTask(
       if (onActivity && customInstructions) await onActivity(chatInstructionActivity(customInstructions), runSignal);
       for (let round = 0; round <= maxToolRounds; round++) {
         runSignal.throwIfAborted();
-        const request = { presetId, messages, tools: declarations };
+        const request = { presetId, messages, tools: declarations, inputTokenBreakdown: Boolean(start) };
         const generate = () => llm.generate(userId, request, runSignal);
         const completion = await (start ? recordModelRequest(start, request, generate, signal,
           (error) => timeout.aborted ? 'timeout' : error instanceof LlmError ? error.code : 'internal_error') : generate());

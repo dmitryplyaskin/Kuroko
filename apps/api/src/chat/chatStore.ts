@@ -303,7 +303,7 @@ export function createChatStore(
 
   const publish = db.transaction((
     userId: number, id: string, revision: number, text: string, turn: PrivateTurn,
-    { replaceId, instruction, replyContext }: { replaceId?: number; instruction?: ChatActivityEntry; replyContext: ChatReplyContext },
+    { replaceId, activity, replyContext }: { replaceId?: number; activity: ChatActivityEntry[]; replyContext: ChatReplyContext },
   ) => {
     const row = find.get(userId, id);
     if (!row) return 'missing';
@@ -317,7 +317,7 @@ export function createChatStore(
     }
     chat.messages.push(reply);
     update.run(reply.time, JSON.stringify(chat.messages), row.gmMode, lastMessagePreview(reply), userId, id);
-    if (instruction) insertActivity.run(id, prompt.id, JSON.stringify([instruction]));
+    if (activity.length) insertActivity.run(id, prompt.id, JSON.stringify(activity));
     else deleteActivity.run(id, prompt.id);
     insertPrivate.run(id, reply.id, prompt.id, JSON.stringify(turn));
     return withActivity(withVariants({ ...chat, revision: revision + 1, updatedAt: reply.time }));

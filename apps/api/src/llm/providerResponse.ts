@@ -5,7 +5,7 @@ import { LlmError, upstreamError } from './llmErrors';
 export type ProviderFrame = { event?: string; data: string };
 export const providerBodyByteLimit = 4 * 1024 * 1024;
 
-async function* readBody(body: NonNullable<Response['body']>, signal: AbortSignal) {
+async function* readBody(body: NonNullable<Response['body']>, signal: AbortSignal, byteLimit = providerBodyByteLimit) {
   const reader = body.getReader();
   const cancel = () => { void reader.cancel().catch(() => undefined); };
   signal.addEventListener('abort', cancel, { once: true });
@@ -26,7 +26,7 @@ async function* readBody(body: NonNullable<Response['body']>, signal: AbortSigna
       signal.throwIfAborted();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > providerBodyByteLimit) throw new LlmError('provider_protocol');
+      if (bytes > byteLimit) throw new LlmError('provider_protocol');
       yield decode(value);
     }
     complete = true;
@@ -36,6 +36,13 @@ async function* readBody(body: NonNullable<Response['body']>, signal: AbortSigna
     if (!complete) cancel();
     reader.releaseLock();
   }
+}
+
+export async function readResponseText(response: Response, signal: AbortSignal, byteLimit = providerBodyByteLimit) {
+  if (!response.body) throw new LlmError('provider_protocol');
+  let text = '';
+  for await (const chunk of readBody(response.body, signal, byteLimit)) text += chunk;
+  return text;
 }
 
 export async function* readProviderFrames(
@@ -91,6 +98,7 @@ export class ProviderOutput {
   private readonly blocks: (LlmAssistantPart | null)[] = [];
   openrouterReasoning?: JsonObject[];
   reasoningText?: string;
+  resolvedModel?: string;
   usage?: LlmUsage;
   finish?: { reason: LlmFinishReason; raw: string };
 

@@ -3,7 +3,7 @@ import { notifications } from '@mantine/notifications';
 import { combine, createEffect, createEvent, createStore, sample, scopeBind, type StoreValue } from 'effector';
 import {
   chatReplyPrompt, chatTitleLimit, readChatTitle, type ChatActivityEntry, type ChatActivityTurn, type ChatCopyRequest, type ChatCreateRequest, type ChatReasoningBlock, type ChatReplyVariantSelection,
-  type ChatReplyVariants, type ChatSnapshot, type ChatSummary, type ChatToolCall, type ChatVariable, type ChatVariableChange, type SavedChat,
+  type ChatLogTokenBreakdowns, type ChatReplyVariants, type ChatSnapshot, type ChatSummary, type ChatTokenCount, type ChatToolCall, type ChatVariable, type ChatVariableChange, type SavedChat,
 } from '@kuroko/contracts/chat';
 import type { ToolId } from '@kuroko/contracts/tools';
 import { acceptsVariableValue, isVariableValue, variableFormat } from '@kuroko/contracts/variables';
@@ -485,6 +485,86 @@ function createReply(session: ActiveSession, enabledTools: readonly ToolId[], id
 }
 
 export const $chatCanSend = $composer.map(canSend);
+export const chatTokenViewChanged = createEvent<'chat' | 'log' | 'hidden'>();
+const $tokenView = createStore<'chat' | 'log' | 'hidden'>('hidden').on(chatTokenViewChanged, (_, view) => view).reset(chatHidden, sessionEnded);
+type TokenCountRequest = { session: ActiveSession; id: string; revision: number; draft: string; controller: AbortController };
+type TokenCountState = { request: TokenCountRequest } & (
+  { status: 'loading' } | { status: 'ready'; count: ChatTokenCount } | { status: 'error' }
+);
+
+const countTokensFx = createEffect(async ({ session, id, revision, draft, controller }: TokenCountRequest) => {
+  const { signal } = controller;
+  signal.throwIfAborted();
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel);
+      resolve();
+    }, 650);
+    function cancel() {
+      clearTimeout(timer);
+      resolve();
+    }
+    signal.addEventListener('abort', cancel, { once: true });
+  });
+  signal.throwIfAborted();
+  return chatApi.countTokens(session, id, { revision, draft }, signal);
+});
+export const $chatTokenCount = createStore<TokenCountState | null>(null)
+  .on(inActiveSession(countTokensFx.done, ({ session }) => session), (state, { params, result }) =>
+    state?.request === params ? { request: params, status: 'ready', count: result } : state);
+const tokenCountFailed = sample({
+  clock: inActiveSession(countTokensFx.fail, ({ session }) => session), source: $chatTokenCount,
+  filter: (state, { params }) => state?.request === params,
+  fn: (_, failure) => failure,
+});
+$chatTokenCount.on(tokenCountFailed, (_, { params }) => ({ request: params, status: 'error' }));
+sample({ clock: tokenCountFailed, fn: ({ params, error }) => ({ session: params.session, error }), target: protectedRequestFailed });
+
+const $tokenCountInput = combine($composer, $chatRevision, $tokenView, $selectedPersona, (composer, revision, view) => {
+  if (view !== 'chat' || revision === null || !canGenerate(composer)) return null;
+  return { session: composer.session!, id: composer.chatId, revision, draft: composer.draft };
+});
+const tokenPreviewChanged = sample({
+  clock: $tokenCountInput.updates,
+  source: $chatTokenCount,
+  fn: (previous, input) => ({ previous, request: input && { ...input, controller: new AbortController() } }),
+});
+$chatTokenCount.on(tokenPreviewChanged, (_, { request }) => request && { request, status: 'loading' });
+sample({
+  clock: tokenPreviewChanged.filterMap(({ previous }) => previous?.status === 'loading' ? previous.request.controller : undefined),
+  target: abortFx,
+});
+sample({
+  clock: tokenPreviewChanged.filterMap(({ request }) => request ?? undefined),
+  target: countTokensFx,
+});
+
+type ArchivedTokenRequest = { session: ActiveSession; id: string; revision: number; controller: AbortController };
+const loadArchivedTokensFx = createEffect(({ session, id, revision, controller }: ArchivedTokenRequest) =>
+  chatApi.archivedTokenCounts(session, id, revision, controller.signal));
+const $archivedTokens = createStore<{ request: ArchivedTokenRequest; counts?: ChatLogTokenBreakdowns } | null>(null);
+const $archivedTokenInput = combine($activeSession, $chatId, $chatRevision, $tokenView, (session, id, revision, view) =>
+  session && id && revision !== null && view === 'log' ? { session, id, revision } : null);
+const archivedTokenViewChanged = sample({
+  clock: $archivedTokenInput.updates, source: $archivedTokens,
+  fn: (previous, input) => ({ previous, request: input && { ...input, controller: new AbortController() } }),
+});
+$archivedTokens
+  .on(archivedTokenViewChanged, (_, { request }) => request && { request })
+  .on(inActiveSession(loadArchivedTokensFx.done, ({ session }) => session), (state, { params, result }) =>
+    state?.request === params ? { request: params, counts: result } : state);
+sample({
+  clock: archivedTokenViewChanged.filterMap(({ previous }) => previous?.request.controller),
+  target: abortFx,
+});
+sample({ clock: archivedTokenViewChanged.filterMap(({ request }) => request ?? undefined), target: loadArchivedTokensFx });
+sample({
+  clock: inActiveSession(loadArchivedTokensFx.fail, ({ session }) => session), source: $archivedTokens,
+  filter: (state, { params }) => state?.request === params,
+  fn: (_, { params, error }) => ({ session: params.session, error }),
+  target: protectedRequestFailed,
+});
+
 export const messageSent = sample({
   clock: chatSendRequested,
   source: { composer: $composer, persona: $selectedPersona },
@@ -702,7 +782,18 @@ $activity
   .on(replyPartial, (turns, { activity }) => activity ? [...withoutActivity(turns, activity.promptId), activity] : turns);
 export const $replyId = $reply.map((reply) => reply?.message.id ?? null);
 const $liveActivity = $reply.map((reply) => reply?.activity ?? null);
-export const $chatActivity = combine($activity, $replyId, $liveActivity, (turns, replyId, entries) => {
+const $activityWithTokenCounts = combine($activity, $archivedTokens, (turns, archived): ChatActivityTurn[] => {
+  if (!archived?.counts || !Object.keys(archived.counts).length) return turns;
+  return turns.map((turn) => ({
+    ...turn, entries: turn.entries.map((entry) => {
+      const counts = archived.counts?.[`${turn.promptId}:${entry.id}`];
+      const response = entry.details.response;
+      if (!counts || !response || typeof response !== 'object' || Array.isArray(response) || response.inputBreakdown) return entry;
+      return { ...entry, details: { ...entry.details, response: { ...response, inputBreakdown: counts } } };
+    }),
+  }));
+});
+export const $chatActivity = combine($activityWithTokenCounts, $replyId, $liveActivity, (turns, replyId, entries) => {
   if (replyId === null) return turns;
   const promptId = replyId - 1;
   const history = withoutActivity(turns, promptId);

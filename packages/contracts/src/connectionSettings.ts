@@ -29,6 +29,7 @@ export type ConnectionSettings = ConnectionParameters & {
   model: string;
   baseUrl?: string;
   openrouterProvider?: string;
+  tokenizerRepo?: string;
 };
 
 export type SaveConnectionPreset = { name: string; provider: Provider; settings: ConnectionSettings; keyId: string | null };
@@ -82,6 +83,11 @@ export function isProvider(value: unknown): value is Provider {
 
 export function isModelId(value: unknown): value is string {
   return typeof value === 'string' && value === value.trim() && /^[a-z\d@][a-z\d._:@/-]{0,255}$/i.test(value);
+}
+
+export function isTokenizerRepo(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 193 &&
+    /^[a-z\d][a-z\d_.-]{0,95}\/[a-z\d][a-z\d_.-]{0,95}$/i.test(value) && !value.includes('..');
 }
 
 export function isApiKey(value: unknown): value is string {
@@ -145,7 +151,7 @@ export function isConnectionParameter(name: string, value: unknown, provider?: P
 export function readConnectionSettings(provider: Provider, value: unknown): ConnectionSettings | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const input = value as Record<string, unknown>;
-  const { model, baseUrl, openrouterProvider } = input;
+  const { model, baseUrl, openrouterProvider, tokenizerRepo } = input;
   if (!isModelId(model) || coreNumericFields.some((field) => !isConnectionParameter(field, input[field], provider))) return;
   const fields = [...connectionNumericFields, ...Object.keys(connectionChoiceFields)].filter((field) => input[field] !== undefined);
   if (fields.some((field) => !isConnectionParameter(field, input[field], provider))) return;
@@ -153,7 +159,8 @@ export function readConnectionSettings(provider: Provider, value: unknown): Conn
   const settings = { model, ...Object.fromEntries(fields.map((field) => [field, input[field]])) } as ConnectionSettings;
   if (provider === 'custom') {
     const url = readCustomBaseUrl(baseUrl);
-    return url ? { ...settings, baseUrl: url } : undefined;
+    if (!url || (tokenizerRepo !== undefined && !isTokenizerRepo(tokenizerRepo))) return;
+    return { ...settings, baseUrl: url, ...(isTokenizerRepo(tokenizerRepo) && { tokenizerRepo }) };
   }
   if (provider === 'openrouter' && openrouterProvider !== undefined) {
     if (!isOpenRouterProvider(openrouterProvider)) return;

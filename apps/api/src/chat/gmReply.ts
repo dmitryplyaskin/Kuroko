@@ -4,7 +4,8 @@ import { anthropicForbidsForcedTool } from '@kuroko/contracts/generationSettings
 import type { JsonObject, LlmMessage, LlmTool } from '@kuroko/contracts/llm';
 import { isWorldLookupToolId, type ToolId } from '@kuroko/contracts/tools';
 import { createSubagentBatch, recentNamedSubagents, runToolCall, toolDeclarations } from '@kuroko/tool-runtime';
-import { chatInstructionActivity } from '@kuroko/tool-runtime/chatActivity';
+import { chatInstructionActivity, createChatActivity } from '@kuroko/tool-runtime/chatActivity';
+import type { ChatActivityEntry } from '@kuroko/contracts/chat';
 import { randomUUID } from 'node:crypto';
 import type { createLlmService } from '../llm/llmService';
 import type { createChatPrompt } from '../instructions/chatPrompt';
@@ -48,7 +49,7 @@ export function createGmReply(
   preparePrompt: ReturnType<typeof createChatPrompt>,
   findWorld: ReturnType<typeof createWorldLookup>,
 ) {
-  return async (userId: number, chat: SavedChat, signal: AbortSignal, replaceId?: number) => {
+  function prepare(userId: number, chat: SavedChat, replaceId?: number) {
     const enabled = enabledTools(userId);
     const worldLookup = enabled.some(isWorldLookupToolId) ? findWorld(userId, chat.realmId) : undefined;
     const tools = describeTools(userId, [...toolDeclarations(enabled, worldLookup), publishScene], Boolean(chat.realmId));
@@ -69,6 +70,16 @@ export function createGmReply(
     }
     const messages: LlmMessage[] = [{ role: 'system', content: context.join('\n') }, ...renderedHistory];
     const callHistory = [...privateCalls, ...history.flatMap(({ toolCalls }) => toolCalls ?? [])];
+    return { messages, tools, instruction, replyContext, callHistory, privateCalls, enabled, worldLookup };
+  }
+
+  async function generate(userId: number, chat: SavedChat, signal: AbortSignal, replaceId?: number) {
+    const { messages, tools, instruction, replyContext, callHistory, privateCalls, enabled, worldLookup } = prepare(userId, chat, replaceId);
+    const userMessagesThrough = messages.length;
+    const activity: ChatActivityEntry[] = instruction ? [instruction] : [];
+    const start = createChatActivity((entry) => {
+      if (entry.status === 'completed') activity.push(entry);
+    });
     const rounds: PrivateTurn['rounds'] = [];
     let presetId: string | undefined;
     let finalize = false;
@@ -76,10 +87,16 @@ export function createGmReply(
 
     for (let round = 0; round <= 16; round++) {
       signal.throwIfAborted();
+      const log = start('model', {});
       const completion = await llm.generate(userId, {
         presetId, messages, tools: finalize && !canForcePublish ? [publishScene] : tools, stream: true,
+        inputTokenBreakdown: true,
         toolChoice: finalize && canForcePublish ? { name: publishScene.name } : 'auto',
-      }, signal);
+      }, signal, undefined, userMessagesThrough);
+      const { provider, model, inputBreakdown, usage } = completion;
+      if (usage || inputBreakdown) {
+        log.finish('completed', { response: { provider, model, ...(inputBreakdown && { inputBreakdown }), ...(usage && { usage }) } }, model);
+      }
       signal.throwIfAborted();
       presetId = completion.presetId;
       canForcePublish = completion.provider !== 'anthropic' || !anthropicForbidsForcedTool(completion.model);
@@ -102,9 +119,8 @@ export function createGmReply(
         const scene = readScene(first.arguments);
         if (scene) {
           rounds.push({ assistant, calls: [] });
-          const { provider, model } = completion;
           return store.publish(userId, chat.id, chat.revision, scene.text, { rounds, notes: scene.notes },
-            { replaceId, instruction, replyContext: { ...replyContext, model: { provider, model } } });
+            { replaceId, activity, replyContext: { ...replyContext, model: { provider, model } } });
         }
       }
       if (round === 16) break;
@@ -130,7 +146,8 @@ export function createGmReply(
       messages.push(assistant, ...results.map(({ message }) => message));
     }
     throw new GmReplyError('gm_scene_unpublished');
-  };
+  }
+  return { prepare, generate };
 }
 
 function readScene({ text, notes }: JsonObject) {

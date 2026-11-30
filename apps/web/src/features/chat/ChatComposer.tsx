@@ -5,17 +5,18 @@ import { useUnit } from 'effector-react';
 import { useRef, type ReactNode, type SubmitEvent } from 'react';
 import { $toolSettingsLoadFailed, toolSettingsRetried } from '../tools/model';
 import {
-  $chatError, $chatCanSend, $chatDraft, $replyId,
+  $chatError, $chatCanSend, $chatDraft, $chatTokenCount, $replyId,
   chatDraftChanged, chatSendRequested, chatStopRequested,
 } from './model';
 import chatClasses from './Chat.module.css';
 
 export function ChatComposer({ menu }: { menu: ReactNode }) {
-  const { t } = useI18n();
-  const { draft, error, canSend, replyId, toolsLoadFailed, retryTools, setDraft, send, stop } = useUnit({
+  const { t, number } = useI18n();
+  const { draft, error, canSend, countState, replyId, toolsLoadFailed, retryTools, setDraft, send, stop } = useUnit({
     draft: $chatDraft, error: $chatError, canSend: $chatCanSend, replyId: $replyId,
     toolsLoadFailed: $toolSettingsLoadFailed, retryTools: toolSettingsRetried,
     setDraft: chatDraftChanged, send: chatSendRequested, stop: chatStopRequested,
+    countState: $chatTokenCount,
   });
   const textarea = useRef<HTMLTextAreaElement>(null);
   function submit(event: SubmitEvent<HTMLFormElement>) {
@@ -24,6 +25,12 @@ export function ChatComposer({ menu }: { menu: ReactNode }) {
     send();
     textarea.current?.focus({ preventScroll: true });
   }
+  const count = countState?.status === 'ready' ? countState.count : undefined;
+  const tokenSummary = count && count.kind !== 'unavailable' ? [
+    t('chat.tokenCountSummary', { count: (count.kind === 'estimate' ? '≈' : '') + number.format(count.inputTokens) }),
+    count.contextTokens == null ? null : t('chat.tokenCountLimit', { count: number.format(count.contextTokens) }),
+    count.draftTokens == null ? null : t('chat.tokenCountDraft', { count: number.format(count.draftTokens) }),
+  ].filter(Boolean).join(' · ') : undefined;
 
   return (
     <footer className={chatClasses['chat-footer']}>
@@ -60,6 +67,11 @@ export function ChatComposer({ menu }: { menu: ReactNode }) {
             </button>
           )}
         </form>
+        <output className={chatClasses['chat-token-count']} aria-live="off">
+          {countState?.status === 'loading' && t('chat.countingTokens')}
+          {(countState?.status === 'error' || count?.kind === 'unavailable') && t('chat.tokenCountUnavailable')}
+          {tokenSummary}
+        </output>
         {toolsLoadFailed && <div className={chatClasses['chat-status']}>
           <p role="alert">{t('chat.toolsLoadFailed')}</p>
           <Button type="button" size="compact-sm" variant="default" onClick={retryTools}>{t('common.retryLoad')}</Button>

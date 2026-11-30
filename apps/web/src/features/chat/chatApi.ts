@@ -1,12 +1,12 @@
 import { isLlmErrorCode } from '@kuroko/contracts/errors';
-import type { ChatActivityEntry, ChatCopyRequest, ChatCreateRequest, ChatListItem, ChatNavigationResult, ChatReasoningBlock, ChatReplyContext, ChatReplyVariantSelection, ChatSnapshot, ChatStatus, ChatSummary, ChatToolCall, SavedChat } from '@kuroko/contracts/chat';
+import type { ChatActivityEntry, ChatCopyRequest, ChatCreateRequest, ChatListItem, ChatLogTokenBreakdowns, ChatNavigationResult, ChatReasoningBlock, ChatReplyContext, ChatReplyVariantSelection, ChatSnapshot, ChatStatus, ChatSummary, ChatTokenCount, ChatTokenCountRequest, ChatToolCall, SavedChat } from '@kuroko/contracts/chat';
 import type { ChatVariable, ChatVariableChange } from '@kuroko/contracts/chat';
 import type { ActiveChatInstruction } from '@kuroko/contracts/instructions';
 import type { LlmAssistantPart, LlmCompletion, LlmEvent, LlmMessage, LlmRequest, LlmTextDelta, LlmToolCall } from '@kuroko/contracts/llm';
 import { readSubagentResultName, type DelegateTaskApiRequest, type DelegateTaskEvent, type DelegateTaskResult, type ToolId } from '@kuroko/contracts/tools';
 import { createSubagentBatch, runToolCall, toolDeclarations } from '@kuroko/tool-runtime';
 import { chatInstructionActivity, createChatActivity, recordModelRequest } from '@kuroko/tool-runtime/chatActivity';
-import { toLlmMessages } from '@kuroko/tool-runtime/chatHistory';
+import { toLlmMessages, withChatInstruction } from '@kuroko/tool-runtime/chatHistory';
 import type { ActiveSession } from '../../platform/session/model';
 import { sessionRequest, sessionResponse } from '../../platform/session/request';
 import { ApiError, errorCode } from '../../shared/http/api';
@@ -20,6 +20,12 @@ export const chatApi = {
   open: (session: ActiveSession, id: string) => sessionRequest<SavedChat>(session, `/chats/${encodeURIComponent(id)}`),
   status: (session: ActiveSession, id: string, signal: AbortSignal) =>
     sessionRequest<ChatStatus>(session, `/chats/${encodeURIComponent(id)}/status`, { signal }),
+  countTokens: (session: ActiveSession, id: string, body: ChatTokenCountRequest, signal: AbortSignal) =>
+    sessionRequest<ChatTokenCount>(session, `/chats/${encodeURIComponent(id)}/token-count`, {
+      method: 'POST', body, signal, timeoutMs: 45_000,
+    }),
+  archivedTokenCounts: (session: ActiveSession, id: string, revision: number, signal: AbortSignal) =>
+    sessionRequest<ChatLogTokenBreakdowns>(session, `/chats/${encodeURIComponent(id)}/token-log?revision=${revision}`, { signal, timeoutMs: 35_000 }),
   enter: (session: ActiveSession, id: string) =>
     sessionRequest<ChatNavigationResult>(session, `/chats/${encodeURIComponent(id)}/open`, { method: 'POST' }),
   rename: (session: ActiveSession, id: string, title: string) =>
@@ -49,8 +55,7 @@ export function readChatPrompt(session: ActiveSession, chatId: string, signal: A
 }
 
 export function chatPromptMessages({ text, messages }: ActiveChatInstruction, fallback: ChatSnapshot['messages']): LlmMessage[] {
-  const history = messages ?? toLlmMessages(fallback);
-  return text ? [{ role: 'system', content: text }, ...history] : history;
+  return withChatInstruction(text, messages ?? toLlmMessages(fallback));
 }
 
 const maxToolRounds = 16;
@@ -98,7 +103,8 @@ export async function streamChatReply(
     const afterToolCallId = toolCalls.at(-1)?.id;
     const textOffset = text.length;
     const request: LlmRequest = {
-      presetId, messages: history, stream: true, includeReasoning: true, tools, toolChoice: presetId && tools ? 'auto' : undefined,
+      presetId, messages: history, stream: true, includeReasoning: true, inputTokenBreakdown: true,
+      tools, toolChoice: presetId && tools ? 'auto' : undefined,
     };
     const completion = await recordModelRequest(start, request, () => streamCompletion(session, request, signal, ({ type, text: delta }) => {
       if (!delta) return;

@@ -1,6 +1,6 @@
 import type { ErrorCode } from '../../shared/http/api';
 import {
-  connectionNumericFields, defaultConnectionSettings, readConnectionSettings, readCustomBaseUrl,
+  connectionNumericFields, defaultConnectionSettings, isTokenizerRepo, readConnectionSettings, readCustomBaseUrl,
   type ConnectionNumericField, type ConnectionPreset, type OpenRouterEndpoint, type Provider, type ProviderModel, type SaveConnectionPreset,
 } from '@kuroko/contracts/connectionSettings';
 import {
@@ -9,7 +9,7 @@ import {
 
 type NumericValue = number | string;
 export type ConnectionDraft = Record<ConnectionNumericField, NumericValue> & {
-  provider: Provider; model: string; keyId: string; baseUrl: string; openrouterProvider: string;
+  provider: Provider; model: string; keyId: string; baseUrl: string; openrouterProvider: string; tokenizerRepo: string;
   reasoningEffort: ReasoningEffort | ''; thinkingMode: ThinkingMode | ''; verbosity: Verbosity | '';
   base?: Pick<ConnectionPreset, 'id' | 'revision'>;
 };
@@ -24,6 +24,7 @@ export function createDraft(preset?: ConnectionPreset): ConnectionDraft {
     model: settings.model,
     keyId: preset?.keyId ?? '',
     baseUrl: settings.baseUrl ?? '',
+    tokenizerRepo: settings.tokenizerRepo ?? '',
     openrouterProvider: settings.openrouterProvider ?? '',
     reasoningEffort: settings.reasoningEffort ?? '',
     thinkingMode: settings.thinkingMode ?? '',
@@ -57,6 +58,8 @@ export function validDraftThinkingBudget(draft: ConnectionDraft, capabilities: R
 export function validateDraft(draft: ConnectionDraft, keyId: string, model?: ProviderModel, endpoint?: OpenRouterEndpoint):
   { preset: Omit<SaveConnectionPreset, 'name'> } | { code: ErrorCode } {
   if (draft.provider === 'custom' && !readCustomBaseUrl(draft.baseUrl)) return { code: 'custom_api_url_invalid' };
+  const tokenizerRepo = draft.tokenizerRepo.trim() || undefined;
+  if (draft.provider === 'custom' && tokenizerRepo !== undefined && !isTokenizerRepo(tokenizerRepo)) return { code: 'tokenizer_repo_invalid' };
   const capabilities = draftGenerationCapabilities(draft, model, endpoint);
   if (!validDraftThinkingBudget(draft, capabilities)) return { code: 'preset_settings_invalid' };
   if (draft.topP !== '' && capabilities.minTopP !== undefined && Number(draft.topP) < capabilities.minTopP) {
@@ -71,6 +74,7 @@ export function validateDraft(draft: ConnectionDraft, keyId: string, model?: Pro
   const settings = readConnectionSettings(draft.provider, {
     model: draft.model.trim(),
     baseUrl: draft.baseUrl,
+    tokenizerRepo,
     openrouterProvider: draft.openrouterProvider || undefined,
     contextTokens: numericValue(draft.contextTokens),
     responseTokens: numericValue(draft.responseTokens),

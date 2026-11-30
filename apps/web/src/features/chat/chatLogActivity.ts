@@ -13,6 +13,7 @@ export type LogRow = {
   event?: LogEvent;
   sourceKey?: string;
   pending?: boolean;
+  tokenCount?: number;
 };
 
 export type LogTurn = { id: number; number?: number; rows: LogRow[] };
@@ -104,12 +105,16 @@ export function chatLogTurns(entries: ActivityEntry[], messages: ChatMessage[], 
   const numbered = turns.map(({ user, replies }, index): LogTurn => {
     const [reply, ...otherReplies] = replies;
     const activity = byPrompt.get(user.id) ?? [];
-    const rows = [messageRow(user)];
+    const firstModel = activity.find(({ kind, agentId }) => kind === 'model' && !agentId);
+    const counts = activityObject(activityObject(firstModel?.details.response)?.inputBreakdown);
+    const userTokens = typeof counts?.userMessageTokens === 'number' ? counts.userMessageTokens : undefined;
+    const rows: LogRow[] = [{ ...messageRow(user), ...(userTokens !== undefined && { tokenCount: userTokens }) }];
     const instruction = activity.find((entry): entry is LogEvent => !entry.agentId && entry.kind === 'instruction');
     const text = instruction && loggedInstruction(instruction, messages[0]);
     if (instruction && text) {
       if (text !== previousInstruction) {
         const row = eventRow({ ...instruction, details: { instruction: text } });
+        if (firstModel?.details.request && typeof counts?.instructionTokens === 'number') row.tokenCount = counts.instructionTokens;
         if (index === 0) opening.unshift(row);
         else rows.push(row);
       }

@@ -27,7 +27,7 @@ import {
   $chatActivity, $chatEntry, $chatGmMode, $chatId, $chatLoadError, $chatLoading, $chatLocked, $chatMissing, $chatMessages, $chatRealm, $chatRegenerateId, $chatReplyVariants, $chatSaveError, $chatSummary,
   chatLoadRetryRequested, chatLogOpenRequested, chatSaveRetryRequested, type ChatEntry,
   chatHidden, chatShown, keepHistoryAtEndRequested, messageDeleteRequested, messageEditCancelled,
-  messageEditChanged, messageEditRequested, messageEditSubmitted, messageRegenerateRequested, messageSent, reasoningToggled, replyVariantRequested,
+  chatTokenViewChanged, messageEditChanged, messageEditRequested, messageEditSubmitted, messageRegenerateRequested, messageSent, reasoningToggled, replyVariantRequested,
 } from './model';
 import { $appliedChatSettings } from './settings/model';
 import chatClasses from './Chat.module.css';
@@ -78,6 +78,12 @@ export default function Chat() {
   const currentAgentView = agentView?.entry === entry ? agentView : undefined;
   const agent = currentAgentView && agents.find(({ key }) => key === currentAgentView.key);
   const logVisible = visible && activeTab === 'log';
+  const setTokenView = useUnit(chatTokenViewChanged);
+  const tokenView = !visible ? 'hidden' : logVisible || agent ? 'log' : activeTab === 'chat' ? 'chat' : 'hidden';
+  useEffect(() => {
+    setTokenView(tokenView);
+    return () => { setTokenView('hidden'); };
+  }, [setTokenView, tokenView]);
   const agentKey = agent?.key;
   const agentTasks = agent?.tasks;
   const agentTurns = useMemo(() => agentTasks ? agentLogTurns(agentTasks) : [], [agentTasks]);

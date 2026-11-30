@@ -44,9 +44,11 @@ export type LlmRequest = {
   toolChoice?: LlmToolChoice;
   stream?: boolean;
   includeReasoning?: boolean;
+  inputTokenBreakdown?: boolean;
 };
 
 export type LlmUsage = { inputTokens?: number; outputTokens?: number; totalTokens?: number };
+export type LlmInputBreakdown = { instructionTokens?: number; userMessageTokens?: number; userHistoryTokens?: number };
 export type LlmFinishReason = 'stop' | 'length' | 'tool_calls' | 'content_filter' | 'other';
 export type LlmCompletion = {
   presetId: string;
@@ -57,6 +59,8 @@ export type LlmCompletion = {
   finishReason: LlmFinishReason;
   providerFinishReason: string;
   usage?: LlmUsage;
+  inputBreakdown?: LlmInputBreakdown;
+  resolvedModel?: string;
   contextTokens: number | null;
   contextLimitExceeded?: boolean;
 };

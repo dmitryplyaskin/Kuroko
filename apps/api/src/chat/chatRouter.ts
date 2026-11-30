@@ -2,6 +2,7 @@ import { readAvatar } from '@kuroko/contracts/avatar';
 import {
   chatActivityKinds, chatActivityStatuses, chatReplyPrompt, readChatTitle,
   type ChatActivityEntry, type ChatActivityTurn, type ChatMessage, type ChatReasoningBlock, type ChatReplyContext, type ChatSnapshot, type ChatToolCall,
+  type ChatLogTokenBreakdowns, type ChatTokenCount, type SavedChat,
 } from '@kuroko/contracts/chat';
 import { isModelId, isProvider } from '@kuroko/contracts/connectionSettings';
 import { errorBody } from '@kuroko/contracts/errors';
@@ -17,7 +18,11 @@ import type { createChatStore } from './chatStore';
 import type { createChatStatus } from './chatStatus';
 import { GmReplyError, type createGmReply } from './gmReply';
 
-export function createChatRouter(store: ReturnType<typeof createChatStore>, gmReply: ReturnType<typeof createGmReply>, status: ReturnType<typeof createChatStatus>) {
+export function createChatRouter(
+  store: ReturnType<typeof createChatStore>, gmReply: ReturnType<typeof createGmReply>, status: ReturnType<typeof createChatStatus>,
+  countTokens: (userId: number, chat: SavedChat, draft: string, signal: AbortSignal) => Promise<ChatTokenCount>,
+  archivedTokens: (turns: ChatActivityTurn[], signal: AbortSignal) => Promise<ChatLogTokenBreakdowns>,
+) {
   const router = Router();
   const activeGmTurns = new Set<string>();
   router.get('/', (_request, response) => { response.json(store.list(response.locals.user.id)); });
@@ -54,6 +59,56 @@ export function createChatRouter(store: ReturnType<typeof createChatStore>, gmRe
     const chat = store.find(userId, request.params.id);
     if (chat) response.json(status(userId, chat));
     else response.status(404).json(errorBody('chat_not_found'));
+  });
+  router.post('/:id/token-count', async (request, response) => {
+    const { revision, draft } = record(request.body) ?? {};
+    const userId: number = response.locals.user.id;
+    if (!nonNegativeInteger(revision) || typeof draft !== 'string' || !draft.isWellFormed()) {
+      response.status(400).json(errorBody('invalid_request'));
+      return;
+    }
+    const chat = store.find(userId, request.params.id);
+    if (!chat) {
+      response.status(404).json(errorBody('chat_not_found'));
+      return;
+    }
+    if (chat.revision !== revision) {
+      response.status(409).json(errorBody('chat_conflict'));
+      return;
+    }
+    const controller = new AbortController();
+    const disconnect = () => controller.abort();
+    response.once('close', disconnect);
+    try {
+      const result = await countTokens(userId, chat, draft.trim(), controller.signal);
+      if (!controller.signal.aborted) response.json(result);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (error instanceof PromptTemplateError) response.status(422).json(error.body);
+      else response.json({ kind: 'unavailable' } satisfies ChatTokenCount);
+    } finally {
+      response.off('close', disconnect);
+    }
+  });
+  router.get('/:id/token-log', async (request, response) => {
+    const chat = store.open(response.locals.user.id, request.params.id);
+    if (!chat) {
+      response.status(404).json(errorBody('chat_not_found'));
+      return;
+    }
+    if (request.query.revision !== String(chat.revision)) {
+      response.status(409).json(errorBody('chat_conflict'));
+      return;
+    }
+    const controller = new AbortController();
+    const disconnect = () => controller.abort();
+    response.once('close', disconnect);
+    try {
+      const entries = await archivedTokens(chat.activity ?? [], AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]));
+      if (!controller.signal.aborted) response.json(entries);
+    } finally {
+      response.off('close', disconnect);
+    }
   });
   router.get('/:id/variables', (request, response) => {
     const variables = store.variables(response.locals.user.id, request.params.id);
@@ -149,7 +204,7 @@ export function createChatRouter(store: ReturnType<typeof createChatStore>, gmRe
     response.once('close', disconnect);
     activeGmTurns.add(id);
     try {
-      const result = await gmReply(userId, chat, AbortSignal.any([controller.signal, timeout]), replaceId);
+      const result = await gmReply.generate(userId, chat, AbortSignal.any([controller.signal, timeout]), replaceId);
       if (controller.signal.aborted || response.destroyed) return;
       if (result === 'missing') response.status(404).json(errorBody('chat_not_found'));
       else if (result === 'conflict') response.status(409).json(errorBody('chat_conflict'));

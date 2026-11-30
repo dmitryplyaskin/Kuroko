@@ -1,4 +1,4 @@
-import type { ConnectionSettings, Provider } from '@kuroko/contracts/connectionSettings';
+import { isModelId, type ConnectionSettings, type Provider } from '@kuroko/contracts/connectionSettings';
 import { generationCapabilities, isThinkingBudget, samplingParameters, type SamplingField } from '@kuroko/contracts/generationSettings';
 import type { JsonObject, JsonValue, LlmFinishReason, LlmMessage, LlmTextDelta, LlmTool, LlmToolCall, LlmToolChoice } from '@kuroko/contracts/llm';
 import { jsonObject, list, parseObject, record } from './json';
@@ -108,6 +108,7 @@ async function* readChat(frames: AsyncIterable<ProviderFrame>, output: ProviderO
       break;
     }
     const value = providerObject(frame);
+    if (openrouter && !output.resolvedModel && isModelId(value.model)) output.resolvedModel = value.model;
     const usage = record(value.usage);
     if (usage) output.tokens(usage.prompt_tokens, usage.completion_tokens, usage.total_tokens);
     const choice = record(list(value.choices)[0]);

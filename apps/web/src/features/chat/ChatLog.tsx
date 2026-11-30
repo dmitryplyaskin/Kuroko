@@ -61,6 +61,8 @@ function LogInspector({ row, turn, source, heading, id, onClose, onSource, onOpe
   const details = event?.details ?? {};
   const completion = activityObject(details.response);
   const usage = activityObject(completion?.usage);
+  const breakdown = activityObject(completion?.inputBreakdown);
+  const estimate = (value: JsonValue | undefined) => typeof value === 'number' ? `≈${number.format(value)}` : undefined;
   const titleId = `${id}-title`;
   const tabs = Object.entries(detailTabs).filter(([, keys]) => keys.some((key) => details[key] !== undefined));
   const model = event?.kind === 'model' ? event.name : undefined;
@@ -73,6 +75,10 @@ function LogInspector({ row, turn, source, heading, id, onClose, onSource, onOpe
     [t('chat.logInputTokens'), typeof usage?.inputTokens === 'number' ? number.format(usage.inputTokens) : undefined],
     [t('chat.logOutputTokens'), typeof usage?.outputTokens === 'number' ? number.format(usage.outputTokens) : undefined],
     [t('chat.logTotalTokens'), typeof usage?.totalTokens === 'number' ? number.format(usage.totalTokens) : undefined],
+    [t('chat.logInstructionTokens'), estimate(breakdown?.instructionTokens)],
+    [t('chat.logUserTokens'), estimate(breakdown?.userMessageTokens)],
+    [t('chat.logUserHistoryTokens'), estimate(breakdown?.userHistoryTokens)],
+    [t('chat.logTextTokens'), row.tokenCount === undefined ? undefined : estimate(row.tokenCount)],
   ];
   const overview = (
     <>
@@ -95,6 +101,8 @@ function LogInspector({ row, turn, source, heading, id, onClose, onSource, onOpe
       <dl className={logClasses['chat-log-metadata']}>
         {metadata.map(([label, value]) => value && <div key={label}><dt>{label}</dt><dd><bdi>{value}</bdi></dd></div>)}
       </dl>
+      {event?.kind === 'model' && event.status === 'completed' && !breakdown &&
+        <p className={logClasses['chat-log-token-count']}>{t('chat.logTokenBreakdownUnavailable')}</p>}
       {(source || targetAgentKey) && (
         <div className={logClasses['chat-log-related']}>
           {targetAgentKey && <Button variant="light" size="compact-sm"
@@ -151,7 +159,7 @@ function LogInspector({ row, turn, source, heading, id, onClose, onSource, onOpe
 function LogEventRow({ row, current, inspectorId, select }: {
   row: LogRow; current: boolean; inspectorId: string; select: (key: string, trigger: HTMLButtonElement) => void;
 }) {
-  const { t, clockWithSeconds, date } = useI18n();
+  const { t, clockWithSeconds, date, number } = useI18n();
   const { event } = row;
   const preview = logRowPreview(row);
   return (
@@ -165,6 +173,9 @@ function LogEventRow({ row, current, inspectorId, select }: {
           {!preview && !event?.name && (event?.status === 'running' || row.pending) && <span>{t('chat.answering')}</span>}
         </span>
         <span className={logClasses['chat-log-row-meta']}>
+          {row.tokenCount !== undefined && <span className={logClasses['chat-log-token-count']}>
+            {t('chat.logTokenCountShort', { count: number.format(row.tokenCount) })}
+          </span>}
           <LogStatus row={row} />
           {row.kind !== 'instruction' && <time dateTime={new Date(row.time).toISOString()} title={date.format(row.time)}>
             {clockWithSeconds.format(row.time)}

@@ -8,6 +8,7 @@ import { LlmError, upstreamError } from './llmErrors';
 import { providerAdapters } from './providerAdapters';
 import { ProviderOutput, providerBodyByteLimit, readProviderFrames } from './providerResponse';
 import { validateParameterOverrides } from './readLlmRequest';
+import { beforeAbort, type createTokenCounter } from './tokenCounter';
 
 type StreamOutput = {
   start: () => void;
@@ -16,9 +17,10 @@ type StreamOutput = {
 
 export function createLlmService(
   presets: ReturnType<typeof createConnectionStore>, keys: ProviderKeyStore, connections: ProviderConnections,
+  tokenCounter: Pick<ReturnType<typeof createTokenCounter>, 'breakdown'>,
 ) {
   return {
-    async generate(userId: number, request: LlmRequest, clientSignal: AbortSignal, downstream?: StreamOutput): Promise<LlmCompletion> {
+    async generate(userId: number, request: LlmRequest, clientSignal: AbortSignal, downstream?: StreamOutput, userMessagesThrough?: number): Promise<LlmCompletion> {
       const preset = presets.find(userId, request.presetId);
       if (!preset) throw new LlmError('missing_preset');
       const { id, provider } = preset;
@@ -45,6 +47,8 @@ export function createLlmService(
       const timeout = AbortSignal.timeout(120_000);
       const signal = AbortSignal.any([clientSignal, timeout]);
       const output = new ProviderOutput();
+      const tokenMessages = request.inputTokenBreakdown ? request.messages.slice(0, userMessagesThrough) : undefined;
+      const estimated = tokenMessages && tokenCounter.breakdown(preset, apiKey ?? '', tokenMessages, signal).catch(() => undefined);
 
       try {
         const upstream = await connection.fetch(url, {
@@ -74,6 +78,16 @@ export function createLlmService(
           if (downstream) await downstream.emit(delta, signal);
         }
         const completion = complete(output, id, provider, preset.model, settings.contextTokens);
+        if (tokenMessages) {
+          if (output.resolvedModel && output.resolvedModel !== preset.model) completion.resolvedModel = output.resolvedModel;
+          const wait = AbortSignal.any([signal, AbortSignal.timeout(1200)]);
+          const routed = provider === 'openrouter' && (preset.model === 'openrouter/auto' || preset.model === 'openrouter/free');
+          const counts = routed && completion.resolvedModel
+            ? tokenCounter.breakdown(preset, apiKey ?? '', tokenMessages, wait, completion.resolvedModel)
+            : estimated!;
+          completion.inputBreakdown = await beforeAbort(counts, wait);
+          signal.throwIfAborted();
+        }
         if (downstream) {
           for (const part of completion.message.parts) {
             if (part.type === 'toolCall') await downstream.emit({ type: 'tool_call', call: part }, signal);

@@ -499,8 +499,8 @@ test('chat streams reasoning separately, restores it, and sends the selected con
     await allSettled(chatSendRequested, { scope: reloaded });
     assert.deepEqual(reloaded.getState($chatRows).map(({ text }) => text), ['Привет', 'Привет!', 'Второй запрос', 'Второй ответ.']);
     assert.deepEqual(payloads, [
-      { stream: true, includeReasoning: true, messages: [{ role: 'user', content: 'Привет' }] },
-      { stream: true, includeReasoning: true, messages: [
+      { stream: true, includeReasoning: true, inputTokenBreakdown: true, messages: [{ role: 'user', content: 'Привет' }] },
+      { stream: true, includeReasoning: true, inputTokenBreakdown: true, messages: [
         { role: 'user', content: 'Привет' }, { role: 'assistant', parts: [{ type: 'text', text: 'Привет!' }] },
         { role: 'user', content: 'Второй запрос' },
       ] },

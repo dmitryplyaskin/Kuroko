@@ -3,6 +3,10 @@ import type { LlmMessage } from '@kuroko/contracts/llm';
 import { isSubagentTool } from '@kuroko/contracts/tools';
 import { toolHistoryResult } from './getRollDetails';
 
+export function withChatInstruction(text: string | null, history: LlmMessage[]): LlmMessage[] {
+  return text ? [{ role: 'system', content: text }, ...history] : history;
+}
+
 export function hasMessageContent({ text, toolCalls }: ChatMessage) {
   return Boolean(text.trim() || toolCalls?.length);
 }

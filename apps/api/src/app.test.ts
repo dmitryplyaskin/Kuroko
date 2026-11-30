@@ -1275,6 +1275,137 @@ function mockGeneration(respond: (url: URL, init?: RequestInit) => Response | Pr
   ));
 }
 
+test('counts the rendered chat draft with OpenRouter and falls back for a custom model alias', async () => {
+  await register('token-count-owner');
+  const cookie = sessionCookie(await login('token-count-owner')).token;
+  await saveGenerationPreset(cookie, 'openrouter', 'token-count-key', 'qwen/count-fixture');
+  const preset = (name: string, tokenizerRepo?: string) => request(`${connectionPath}/presets`, { method: 'POST', cookie, body: {
+    name, provider: 'custom', keyId: null,
+    settings: { ...defaultConnectionSettings, model: 'default', baseUrl: 'https://8.8.8.8/v1', tokenizerRepo },
+  } });
+  const instruction = await request('/settings/instructions/presets', {
+    method: 'POST', cookie, body: { name: 'Token count', text: 'Правило' },
+  });
+  expect(instruction.status).toBe(201);
+  const created = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const chatPath = `/chats/${created.id}`;
+  const saved = await (await request(chatPath, { method: 'PUT', cookie, body: {
+    revision: created.revision, messages: [{ id: 1, role: 'user', text: 'Раньше', time: 1 }, { id: 2, role: 'assistant', text: 'Ответ', time: 2 }],
+  } })).json() as SavedChat;
+  const body = { revision: saved.revision, draft: '{{ "Открываю дверь" }}' };
+  const count = (data = body) => request(`${chatPath}/token-count`, { method: 'POST', cookie, body: data });
+  const downloads: string[] = [];
+  let native = false;
+  const mock = mockGeneration((url, init) => {
+    if (url.host === 'openrouter.ai') {
+      if (url.pathname === '/api/v1/chat/completions') return Response.json({
+        choices: [{ message: { role: 'assistant', content: 'Ответ' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 37, completion_tokens: 2 },
+      });
+      expect(url.pathname).toBe('/api/v1/models');
+      return Response.json({ data: [{ id: 'qwen/count-fixture', hugging_face_id: 'Qwen/Count-Fixture' }] });
+    }
+    if (url.host === 'huggingface.co') {
+      expect(init?.body).toBeUndefined();
+      const file = url.pathname.split('/').at(-1)!;
+      downloads.push(file);
+      if (file === 'tokenizer_config.json') return Response.json({
+        chat_template: '{% for item in messages %}{{ item.role }} {{ item.content }} {% endfor %}assistant',
+      });
+      return Response.json({
+        added_tokens: [], decoder: null, normalizer: null, post_processor: null,
+        pre_tokenizer: { type: 'WhitespaceSplit' },
+        model: { type: 'WordLevel', unk_token: '[UNK]', vocab: { '[UNK]': 0, user: 1, system: 2, assistant: 3 } },
+      });
+    }
+    expect(url.href).toBe('https://8.8.8.8/tokenize');
+    const { model, messages } = JSON.parse(String(init?.body));
+    expect(model).toBe('default');
+    expect(messages[0]).toEqual({ role: 'system', content: 'Правило' });
+    expect(messages.at(-1)).toEqual({ role: 'user', content: 'Открываю дверь' });
+    return native ? Response.json({ count: 45, max_model_len: 8192 }) : new Response(null, { status: 404 });
+  });
+  try {
+    expect((await count({ ...body, revision: created.revision })).status).toBe(409);
+    expect(await (await count()).json()).toEqual({ kind: 'estimate', inputTokens: 10, draftTokens: 2, contextTokens: 12 });
+    const generated = await request('/llm/generate', { method: 'POST', cookie, body: {
+      inputTokenBreakdown: true,
+      messages: [{ role: 'system', content: 'Правило' }, { role: 'user', content: 'Раньше' },
+        { role: 'assistant', parts: [{ type: 'text', text: 'Ответ' }] }, { role: 'user', content: 'Открываю дверь' }],
+    } });
+    expect(generated.status).toBe(200);
+    expect(await generated.json()).toMatchObject({
+      usage: { inputTokens: 37 },
+      inputBreakdown: { instructionTokens: 1, userMessageTokens: 2, userHistoryTokens: 3 },
+    });
+    expect((await preset('Invalid', 'https://example.com/model')).status).toBe(400);
+    expect((await preset('Custom', 'Qwen/Count-Fixture')).status).toBe(201);
+    expect(await (await count()).json()).toEqual({ kind: 'estimate', inputTokens: 10, draftTokens: 2 });
+    expect(downloads.sort()).toEqual(['tokenizer.json', 'tokenizer_config.json']);
+    native = true;
+    expect(await (await count()).json()).toEqual({ kind: 'provider', inputTokens: 45, contextTokens: 8192 });
+    native = false;
+    expect((await preset('Unknown model')).status).toBe(201);
+    expect(await (await count()).json()).toEqual({ kind: 'unavailable' });
+    const after = await (await request(chatPath, { cookie })).json() as SavedChat;
+    expect(after.messages).toEqual(saved.messages);
+    expect(after.revision).toBe(saved.revision);
+    expect((await request(chatPath, { method: 'PUT', cookie, body: {
+      revision: saved.revision, messages: saved.messages, activity: { promptId: 1, entries: [
+        { id: '0', kind: 'instruction', time: 1, status: 'completed', details: { systemOnly: true, instruction: 'Правило' } },
+        { id: '1', kind: 'model', time: 2, status: 'completed', details: {
+          request: { input: 'Раньше' }, response: { model: 'qwen/count-fixture', provider: 'openrouter' },
+        } },
+      ] },
+    } })).status).toBe(200);
+    expect(await (await request(`${chatPath}/token-log?revision=${saved.revision + 1}`, { cookie })).json()).toEqual({
+      '1:1': { instructionTokens: 1, userMessageTokens: 1 },
+    });
+  } finally {
+    mock.mockRestore();
+  }
+});
+
+test.each(['anthropic', 'gemini'] as const)('counts the next request with the native %s API', async (provider) => {
+  const account = `token-count-${provider}`;
+  await register(account);
+  const cookie = sessionCookie(await login(account)).token;
+  const model = provider === 'anthropic' ? 'claude-sonnet-5-5' : 'gemini-4-neon';
+  await saveGenerationPreset(cookie, provider, 'native-count-key', model);
+  await request('/settings/instructions/presets', { method: 'POST', cookie, body: { name: 'Count context', text: 'Правило' } });
+  const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const path = `/chats/${chat.id}`;
+  const saved = await (await request(path, { method: 'PUT', cookie, body: {
+    revision: chat.revision, gmMode: provider === 'anthropic', messages: [],
+  } })).json() as SavedChat;
+  const mock = mockGeneration((url, init) => {
+    const body = JSON.parse(String(init?.body));
+    if (provider === 'anthropic') {
+      expect(url.pathname).toBe('/v1/messages/count_tokens');
+      expect(body.system).toContain('You are the game master');
+      expect(body.system).toContain('Правило');
+      expect(body.tools).toContainEqual(expect.objectContaining({ name: 'publishScene' }));
+      expect(body.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: 'Открываю дверь' }] }]);
+      return Response.json({ input_tokens: 35 });
+    }
+    expect(url.pathname).toBe('/v1beta/models/gemini-4-neon:countTokens');
+    expect(body.generateContentRequest).toMatchObject({
+      model: 'models/gemini-4-neon',
+      systemInstruction: { parts: [{ text: 'Правило' }] },
+      contents: [{ role: 'user', parts: [{ text: 'Открываю дверь' }] }],
+    });
+    return Response.json({ totalTokens: 35 });
+  });
+  try {
+    const response = await request(`${path}/token-count`, { method: 'POST', cookie,
+      body: { revision: saved.revision, draft: 'Открываю дверь' } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ kind: provider === 'anthropic' ? 'estimate' : 'provider', inputTokens: 35, contextTokens: 12 });
+  } finally {
+    mock.mockRestore();
+  }
+});
+
 function gmProviderStream(content: string, calls: { name: string; arguments: object }[] = []) {
   const tool_calls = calls.map((call, index) => ({
     index, id: `call_${index}`, function: { name: call.name, arguments: JSON.stringify(call.arguments) },
@@ -2664,7 +2795,8 @@ test.each(['openai', 'anthropic'] as const)('never exposes unpublished GM text w
     revision: chat.revision, gmMode: true, messages: [{ id: 1, role: 'user', text: 'Открываю дверь', time: 1 }],
   } })).json() as SavedChat;
   const choices: unknown[] = [];
-  const mock = mockGeneration((_url, init) => {
+  const mock = mockGeneration((url, init) => {
+    if (url.pathname === '/v1/messages/count_tokens') return Response.json({ input_tokens: 12 });
     const body = JSON.parse(String(init?.body));
     choices.push(body.tool_choice);
     if (provider === 'anthropic') {

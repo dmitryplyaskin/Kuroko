@@ -1,5 +1,5 @@
 import type { ApiErrorCode } from '@kuroko/contracts/errors';
-import { isModelId, isOpenRouterProvider, type OpenRouterEndpoint, type Provider, type ProviderModel } from '@kuroko/contracts/connectionSettings';
+import { isModelId, isOpenRouterProvider, isTokenizerRepo, type OpenRouterEndpoint, type Provider, type ProviderModel } from '@kuroko/contracts/connectionSettings';
 import { reasoningEfforts, type OpenRouterReasoning } from '@kuroko/contracts/generationSettings';
 import { LlmError } from '../llm/llmErrors';
 import { readProviderFrames } from '../llm/providerResponse';
@@ -17,6 +17,39 @@ type CatalogProvider = {
 const catalogUnavailable = { status: 424, code: 'model_catalog_unavailable' } as const;
 
 const dataPage = (page: JsonObject) => ({ items: page.data });
+
+export function createOpenRouterTokenizerCatalog(connection: ProviderConnections['openrouter']) {
+  type Entry = { repo: string; limit?: number };
+  let cache: Promise<Map<string, Entry>> | undefined;
+  let expires = 0;
+  return async (model: string) => {
+    if (model === 'openrouter/auto' || model === 'openrouter/free') return;
+    if (!cache || Date.now() >= expires) {
+      expires = Date.now() + 10 * 60_000;
+      cache = (async () => {
+        const signal = AbortSignal.timeout(8_000);
+        const response = await connection.fetch(connection.catalogUrl('models'), { signal, headers: { Accept: 'application/json' } });
+        if (!response.ok) {
+          void response.body?.cancel().catch(() => undefined);
+          throw new Error('OpenRouter catalog unavailable');
+        }
+        const catalog = await readCatalogJson(response, signal);
+        if (!Array.isArray(catalog?.data)) throw new Error('Invalid OpenRouter catalog');
+        const entries = new Map<string, Entry>();
+        for (const item of catalog.data) {
+          const { id, hugging_face_id: repo, context_length } = asRecord(item) ?? {};
+          if (isModelId(id) && isTokenizerRepo(repo)) entries.set(id, { repo, limit: tokenLimit(context_length) });
+        }
+        return entries;
+      })().catch(() => {
+        expires = Date.now() + 30_000;
+        return new Map<string, Entry>();
+      });
+    }
+    return (await cache).get(model);
+  };
+}
+
 const openAiCatalog: CatalogProvider = {
   path: 'models',
   readPage: dataPage,

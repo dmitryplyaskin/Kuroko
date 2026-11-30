@@ -43,6 +43,15 @@ export function validatePromptTemplate(text: string) {
   if (hasTemplateSyntax(text)) withEngine((engine) => engine.addTemplate('prompt', text));
 }
 
+export function renderModelChatTemplate(template: string, context: Record<string, unknown>) {
+  return withEngine((engine) => {
+    engine.undefinedBehavior = 'lenient';
+    engine.pycompat = true;
+    engine.addFunction('raise_exception', (message: unknown) => { throw new Error(String(message)); });
+    return engine.renderStr(template, context);
+  });
+}
+
 type WorldFields = Readonly<Record<string, unknown>>;
 const worldFieldsPrototype = Object.freeze(Object.create(null) as object);
 

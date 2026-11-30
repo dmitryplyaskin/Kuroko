@@ -2,7 +2,7 @@ import { errorBody } from '@kuroko/contracts/errors';
 import { isPresetRevision, readPresetName } from '@kuroko/contracts/presets';
 import { Router, type RequestHandler, type Response } from 'express';
 import {
-  isApiKey, isModelId, isProvider, readConnectionName, readConnectionSettings, readCustomBaseUrl,
+  isApiKey, isModelId, isProvider, isTokenizerRepo, readConnectionName, readConnectionSettings, readCustomBaseUrl,
 } from '@kuroko/contracts/connectionSettings';
 import type { createConnectionStore } from './connectionStore';
 import type { ProviderConnections } from './providerConnections';
@@ -28,6 +28,11 @@ export function createConnectionRouter(
     const provider: unknown = request.body?.provider;
     if (provider === 'custom' && !readCustomBaseUrl(request.body?.settings?.baseUrl)) {
       response.status(400).json(errorBody('custom_api_url_invalid', 'baseUrl'));
+      return;
+    }
+    const repo: unknown = request.body?.settings?.tokenizerRepo;
+    if (provider === 'custom' && repo !== undefined && !isTokenizerRepo(repo)) {
+      response.status(400).json(errorBody('tokenizer_repo_invalid', 'tokenizerRepo'));
       return;
     }
     const settings = isProvider(provider) ? readConnectionSettings(provider, request.body.settings) : undefined;

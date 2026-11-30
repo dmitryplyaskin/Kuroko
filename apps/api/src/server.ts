@@ -33,6 +33,7 @@ const db = openDatabase(dbPath, vaultKey);
 const shutdown = new AbortController();
 
 createApp({ db, vaultKey, secureCookie, trustProxy: process.env.TRUST_PROXY, webDir,
+  tokenizerCacheDir: join(dataDir, 'tokenizers'),
   worldSearch: { services: readWorldSearchServices(process.env, dataDir), signal: shutdown.signal },
 }).listen(port, host, (error) => {
   if (error) {

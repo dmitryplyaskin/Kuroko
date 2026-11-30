@@ -1,5 +1,8 @@
+import type { SavedChat } from '@kuroko/contracts/chat';
 import { personaRequestByteLimit } from '@kuroko/contracts/personas';
 import { realmRequestByteLimit } from '@kuroko/contracts/realms';
+import { toolDeclarations } from '@kuroko/tool-runtime';
+import { withChatInstruction } from '@kuroko/tool-runtime/chatHistory';
 import type { Database } from 'bun:sqlite';
 import { json, Router } from 'express';
 import { createAgentsRouter } from '../agents/agentsRouter';
@@ -22,6 +25,7 @@ import { createChatPrompt, createChatTemplate } from '../instructions/chatPrompt
 import { createPromptRenderer } from '../instructions/promptTemplate';
 import { createLlmRouter } from '../llm/llmRouter';
 import { createLlmService } from '../llm/llmService';
+import { createTokenCounter } from '../llm/tokenCounter';
 import { createPersonaBindingsStore } from '../personas/personaBindingsStore';
 import { createPersonaRouter } from '../personas/personaRouter';
 import { createPersonaStore } from '../personas/personaStore';
@@ -37,14 +41,15 @@ import { createToolsRouter } from '../tools/toolsRouter';
 import { createToolsStore } from '../tools/toolsStore';
 
 export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: boolean,
-  worldSearch?: { services: WorldSearchServices; signal: AbortSignal },
+  worldSearch?: { services: WorldSearchServices; signal: AbortSignal }, tokenizerCacheDir?: string,
 ) {
   const router = Router();
   const { router: authRouter, requireUser } = createAuthRouter(createAccountStore(db), secureCookie);
   const keys = createProviderKeyStore(db, vaultKey);
   const presets = createConnectionStore(db, keys);
   const connections = createProviderConnections();
-  const llm = createLlmService(presets, keys, connections);
+  const tokenCounter = createTokenCounter(presets, keys, connections, tokenizerCacheDir);
+  const llm = createLlmService(presets, keys, connections, tokenCounter);
   const instructions = createInstructionStore(db);
   const realms = createRealmStore(db, instructions);
   const personas = createPersonaStore(db);
@@ -62,11 +67,26 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   const worldLookup = createWorldLookup(realms.find, semantic);
   const delegateTask = createDelegateTask(llm, tools, agents, renderPrompt, worldLookup, chatTemplate);
   const describeTools = createSubagentToolDescriptions(agents, tools, renderPrompt);
+  const gmReply = createGmReply(chats, llm, tools.list, delegateTask, describeTools, preparePrompt, worldLookup);
+
+  function countChatTokens(userId: number, chat: SavedChat, draft: string, signal: AbortSignal) {
+    const preview: SavedChat = draft ? { ...chat, messages: [...chat.messages, {
+      role: 'user', text: draft, id: (chat.messages.at(-1)?.id ?? 0) + 1, time: Date.now(),
+    }] } : chat;
+    const { messages, tools: declarations } = chat.gmMode ? gmReply.prepare(userId, preview) : (() => {
+      const prompt = preparePrompt(userId, preview, preview.messages);
+      return { messages: withChatInstruction(prompt.text, prompt.messages), tools: toolDeclarations(tools.list(userId)) };
+    })();
+    const last = messages.at(-1);
+    return tokenCounter.count(userId, {
+      messages, tools: declarations, gmMode: chat.gmMode,
+      draft: draft && last?.role === 'user' ? last.content : undefined,
+    }, signal);
+  }
 
   router.use('/llm', requireUser, json({ limit: '4mb' }), createLlmRouter(llm, delegateTask, describeTools, chats.find));
-  router.use('/chats', requireUser, json({ limit: '8mb' }), createChatRouter(chats,
-    createGmReply(chats, llm, tools.list, delegateTask, describeTools, preparePrompt, worldLookup),
-    createChatStatus(chats.replyActivity, presets, personas, chatTemplate, tools, agents)));
+  router.use('/chats', requireUser, json({ limit: '8mb' }), createChatRouter(chats, gmReply,
+    createChatStatus(chats.replyActivity, presets, personas, chatTemplate, tools, agents), countChatTokens, tokenCounter.archived));
   router.use('/realms', requireUser, json({ limit: realmRequestByteLimit }), createRealmRouter(realms, personas.find, semantic));
   router.use('/personas', requireUser, json({ limit: personaRequestByteLimit }), createPersonaRouter(personas, personaBindings, renderPrompt));
   router.use(json({ limit: '128kb' }));

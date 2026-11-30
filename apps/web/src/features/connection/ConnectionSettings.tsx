@@ -4,7 +4,7 @@ import { ChevronDown, KeyRound } from 'lucide-react';
 import { useUnit } from 'effector-react';
 import { useCallback, useEffect, useRef } from 'react';
 import {
-  connectionParameterRanges, customUrlLimit, isConnectionChoice, isModelId, isOptionalConnectionNumber, isProvider, providers, readCustomBaseUrl,
+  connectionParameterRanges, customUrlLimit, isConnectionChoice, isModelId, isOptionalConnectionNumber, isProvider, isTokenizerRepo, providers, readCustomBaseUrl,
   type ConnectionNumericField,
 } from '@kuroko/contracts/connectionSettings';
 import { verbosityLevels } from '@kuroko/contracts/generationSettings';
@@ -173,6 +173,12 @@ export default function ConnectionSettings() {
                 </output>
               </div>
             </div>
+          )}
+          {provider === 'custom' && (
+            <TextInput label={t('connection.tokenizerRepo')} description={t('connection.tokenizerRepoHint')}
+              placeholder="Qwen/Qwen3-32B" value={draft.tokenizerRepo} maxLength={193} spellCheck={false}
+              error={draft.tokenizerRepo.trim() && !isTokenizerRepo(draft.tokenizerRepo.trim()) ? t('error.tokenizer_repo_invalid') : undefined}
+              onChange={(event) => updateDraft({ tokenizerRepo: event.currentTarget.value })} />
           )}
         </fieldset>
 

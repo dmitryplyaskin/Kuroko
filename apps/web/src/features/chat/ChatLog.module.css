@@ -110,6 +110,7 @@
 .chat-log-preview > * + * { margin-inline-start: 8px; }
 .chat-log-row-meta { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: end; gap: 3px 8px; }
 .chat-log-row-meta time { color: var(--kr-muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.chat-log-token-count { color: var(--kr-muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
 
 .chat-log-fold summary {
   min-block-size: 36px;
