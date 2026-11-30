@@ -10,14 +10,14 @@ import { realmsModule } from '../features/realms/module';
 import { appearanceModule } from '../features/settings/appearanceModule';
 import { settingsModule } from '../features/settings/module';
 import { toolsModule } from '../features/tools/module';
-import type { ModuleBundle } from '../modules/contracts';
+import type { WebPlugin } from '../modules/contracts';
 
 export const corePlugin = {
   id: 'kuroko.core',
+  name: 'plugins.coreName',
+  description: 'plugins.coreDescription',
   modules: [homeModule, realmsModule, personasModule, chatModule, instructionsModule, toolsModule, agentsModule, copyMessageTextModule, settingsModule,
     appearanceModule, connectionModule, embeddingsModule],
-  defaultScreen: 'kuroko.home.index',
-  defaultSettingsTab: 'appearance',
   routeAliases: [
     { route: '#scenes', screen: 'kuroko.home.index' },
     { route: '#settings/connection', screen: 'kuroko.settings.index', settingsTab: 'connection' },
@@ -25,4 +25,4 @@ export const corePlugin = {
     { route: '#appearance', screen: 'kuroko.settings.index' },
     { route: '#secrets', screen: 'kuroko.settings.index', settingsTab: 'connection' },
   ],
-} satisfies ModuleBundle;
+} satisfies WebPlugin;

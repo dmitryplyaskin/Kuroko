@@ -4,7 +4,8 @@ import { Window } from 'happy-dom';
 import { createElement, Suspense, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { corePlugin } from '../core';
-import { createModuleRegistry } from './registry';
+import { pluginsModule } from '../features/plugins/module';
+import { createModuleRegistry } from './testRegistry';
 
 test('a suspended module renders after loading without a conditional use warning', async () => {
   const window = new Window();
@@ -40,4 +41,44 @@ test('a suspended module renders after loading without a conditional use warning
     }
     window.close();
   }
+});
+
+
+test('plugin registration exposes metadata and registers its modules', () => {
+  const plugin = {
+    id: 'test.notes', name: 'home.label', description: 'plugins.description',
+    modules: [{
+      id: 'test.notes.module',
+      contributions: [{ kind: 'workspace.screen', id: 'test.notes.index', route: '#notes', label: 'home.label', order: 1 }],
+      views: { 'test.notes.index': async () => ({ default: () => null }) },
+    }],
+  } as const;
+  const registry = createModuleRegistry(corePlugin, [pluginsModule], [plugin]);
+  assert.deepEqual(registry.plugins.map(({ id }) => id), ['kuroko.core', 'test.notes']);
+  assert.equal(registry.resolveRoute('#notes').screen.moduleId, 'test.notes.module');
+  assert.equal(registry.resolveRoute('#plugins').screen.id, 'kuroko.plugins.index');
+  assert.throws(() => createModuleRegistry(corePlugin, [], [plugin, plugin]), { code: 'plugin_id_duplicate' });
+});
+
+
+test('disabled plugins do not register contributions and core is protected by default', () => {
+  const plugin = {
+    id: 'test.plugin', name: 'home.label', description: 'plugins.description',
+    modules: [{ id: 'test.plugin.module', contributions: [
+      { kind: 'workspace.screen', id: 'test.plugin.view', route: '#extra', label: 'home.label', order: 1 },
+    ], views: { 'test.plugin.view': async () => ({ default: () => null }) } }],
+  } as const;
+  const registry = createModuleRegistry(corePlugin, [pluginsModule], [plugin], { disabledPluginIds: ['test.plugin', 'kuroko.core'] });
+  assert.equal(registry.plugins.find(({ id }) => id === 'test.plugin')?.enabled, false);
+  assert.equal(registry.plugins.find(({ id }) => id === 'kuroko.core')?.enabled, true);
+  assert.equal(registry.resolveRoute('#extra').screen.id, 'kuroko.home.index');
+});
+
+test('the host can start without core in the development stress configuration', () => {
+  const registry = createModuleRegistry(corePlugin, [pluginsModule], [], { disableBundle: true, fallbackScreen: 'kuroko.plugins.index' });
+  assert.equal(registry.plugins[0]?.enabled, false);
+  assert.deepEqual(registry.screens.map(({ route }) => route), ['#plugins']);
+  assert.deepEqual(registry.settingsTabs, []);
+  assert.equal(registry.resolveRoute('#home').screen.route, '#plugins');
+  assert.equal(registry.resolveRoute('#settings/connection').screen.route, '#plugins');
 });

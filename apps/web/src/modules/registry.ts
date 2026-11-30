@@ -1,7 +1,7 @@
 import { CodedError } from '@kuroko/contracts/errors';
 import { createElement, use, type ComponentType } from 'react';
 import { scopeBind, type Scope } from 'effector';
-import type { ExtensionContribution, ExtensionKind, ModuleBundle, SettingsTab, ViewLoader, WebModule, WorkspaceScreen } from './contracts';
+import type { ExtensionContribution, ExtensionKind, HostConfiguration, LoadedPlugin, SettingsTab, ViewLoader, WebModule, WorkspaceScreen } from './contracts';
 
 type RegisteredView<T> = Readonly<T & {
   moduleId: string;
@@ -57,7 +57,7 @@ function createRetryableView(load: ViewLoader) {
   return { View, preload, resetFailedLoad };
 }
 
-export function createModuleRegistry(bundle: ModuleBundle, additionalModules: readonly WebModule[] = []) {
+export function createModuleRegistry(host: HostConfiguration, plugins: readonly LoadedPlugin[]) {
   const moduleIds = new Set<string>();
   const contributionIds = new Set<string>();
   const screens = new Map<string, RegisteredScreen>();
@@ -67,7 +67,7 @@ export function createModuleRegistry(bundle: ModuleBundle, additionalModules: re
   const initializers: NonNullable<WebModule['initialize']>[] = [];
   const unsavedChanges: NonNullable<WebModule['hasUnsavedChanges']>[] = [];
 
-  for (const module of [...bundle.modules, ...additionalModules]) {
+  for (const module of [...host.modules, ...plugins.flatMap(({ plugin }) => plugin?.modules ?? [])]) {
     if (moduleIds.has(module.id)) throw new CodedError('module_id_duplicate', { moduleId: module.id });
     moduleIds.add(module.id);
     if (module.initialize) initializers.push(module.initialize);
@@ -98,19 +98,19 @@ export function createModuleRegistry(bundle: ModuleBundle, additionalModules: re
     }
   }
 
-  const defaultScreen = screens.get(bundle.defaultScreen);
-  if (!defaultScreen) throw new CodedError('default_screen_unknown', { bundleId: bundle.id, screen: bundle.defaultScreen });
-  if (!tabs.has(bundle.defaultSettingsTab)) {
-    throw new CodedError('default_settings_tab_unknown', { bundleId: bundle.id, tab: bundle.defaultSettingsTab });
-  }
+  const defaultScreen = host.defaultScreens.map((id) => screens.get(id)).find((screen) => screen !== undefined);
+  if (!defaultScreen) throw new CodedError('default_screen_unknown', { screens: host.defaultScreens });
+  const defaultSettingsTab = host.defaultSettingsTabs.find((key) => tabs.has(key)) ?? '';
 
-  for (const alias of bundle.routeAliases) {
-    const screen = screens.get(alias.screen);
-    if (!screen) throw new CodedError('route_screen_unknown', { route: alias.route, screen: alias.screen });
-    if (alias.settingsTab !== undefined && !tabs.has(alias.settingsTab)) {
-      throw new CodedError('route_settings_tab_unknown', { route: alias.route, tab: alias.settingsTab });
+  for (const { plugin } of plugins) {
+    for (const alias of plugin?.routeAliases ?? []) {
+      const screen = screens.get(alias.screen);
+      if (!screen) throw new CodedError('route_screen_unknown', { route: alias.route, screen: alias.screen });
+      if (alias.settingsTab !== undefined && !tabs.has(alias.settingsTab)) {
+        throw new CodedError('route_settings_tab_unknown', { route: alias.route, tab: alias.settingsTab });
+      }
+      addUnique(routes, alias.route, { screen, settingsTab: alias.settingsTab }, 'workspace_route');
     }
-    addUnique(routes, alias.route, { screen, settingsTab: alias.settingsTab }, 'workspace_route');
   }
 
   const defaultRoute: WorkspaceRoute = { screen: defaultScreen };
@@ -118,9 +118,10 @@ export function createModuleRegistry(bundle: ModuleBundle, additionalModules: re
   const orderedTabs: readonly RegisteredTab[] = [...tabs.values()].sort(displayOrder);
   for (const entries of extensions.values()) entries.sort(displayOrder);
   return {
+    plugins: plugins.map(({ definition, plugin, unavailableDependencies }) => ({ id: definition.id, name: definition.name, description: definition.description, details: definition.details, dependencies: definition.dependsOn ?? [], enabled: plugin !== undefined, required: definition.required === true, unavailableDependencies })),
     screens: orderedScreens,
     settingsTabs: orderedTabs,
-    defaultSettingsTab: bundle.defaultSettingsTab,
+    defaultSettingsTab,
     unsavedChanges,
     resolveRoute: (hash: string) => routes.get(hash) ?? defaultRoute,
     hasSettingsTab: (key: string) => tabs.has(key),

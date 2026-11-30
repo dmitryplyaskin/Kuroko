@@ -9,9 +9,10 @@ import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { corePlugin } from '../../core';
+import { meowPlugin } from '../../plugins/exampleMeow/plugin';
 import type { WebModule } from '../../modules/contracts';
 import { ModuleExtensionsProvider } from '../../modules/ModuleExtensions';
-import { createModuleRegistry } from '../../modules/registry';
+import { createModuleRegistry } from '../../modules/testRegistry';
 import { localeChanged } from '../../shared/i18n/i18n';
 import { ChatMessage } from './ChatMessage';
 import { messageDraftTexts, type Message } from './message';
@@ -86,7 +87,7 @@ test('runs toolbar and registered menu actions for the selected message and keep
       run: ({ text }) => { received.push(text); },
     }],
   } satisfies WebModule;
-  const registry = createModuleRegistry(corePlugin, [testModule]);
+  const registry = createModuleRegistry(corePlugin, [testModule], [meowPlugin]);
   const texts = ['Первое сообщение', '**Выбранное** сообщение\n\nВторая строка', ''];
   const noop = () => {};
 
@@ -211,9 +212,13 @@ test('runs toolbar and registered menu actions for the selected message and keep
     assert.equal(articleFor(3).querySelector('textarea'), null);
 
     await act(async () => buttonFor(1, 'Другие действия').click());
-    assert.deepEqual(menuItems().map((item) => item.textContent), ['Текст сообщения']);
+    assert.deepEqual(menuItems().map((item) => item.textContent), ['Текст сообщения', 'Мяукнуть']);
     await clickItem('Текст сообщения');
     assert.deepEqual(received, [texts[1]]);
+
+    await act(async () => buttonFor(1, 'Другие действия').click());
+    await clickItem('Мяукнуть');
+    assert.equal(document.querySelector('[data-notice]')?.textContent, 'Мяу! Плагин работает.');
 
     await act(async () => buttonFor(1, 'Удалить').click());
     assert.deepEqual(deleted, [1]);
@@ -234,11 +239,11 @@ test('runs toolbar and registered menu actions for the selected message and keep
 
     assert.equal(buttonFor(2, 'Копировать текст').disabled, true);
     await act(async () => buttonFor(2, 'Другие действия').click());
-    assert.deepEqual(menuItems().map((item) => item.textContent), ['Текст сообщения']);
+    assert.deepEqual(menuItems().map((item) => item.textContent), ['Текст сообщения', 'Мяукнуть']);
 
     await act(async () => { await allSettled(localeChanged, { scope, params: 'en' }); });
     assert.equal(document.querySelector('[data-notice]')?.textContent, 'Could not copy the text.');
-    assert.deepEqual(menuItems().map((item) => item.textContent), ['Message text']);
+    assert.deepEqual(menuItems().map((item) => item.textContent), ['Message text', 'Meow']);
   } finally {
     await act(async () => { root.unmount(); notifications.clean(); });
     await window.happyDOM.close();

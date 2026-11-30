@@ -45,10 +45,34 @@ export type WebModule = {
   hasUnsavedChanges?: Store<boolean>;
 };
 
-export type ModuleBundle = {
+export type RouteAlias = { route: `#${string}`; screen: string; settingsTab?: string };
+
+export type WebPlugin = {
   id: string;
+  name: MessageKey;
+  description: MessageKey;
   modules: readonly WebModule[];
-  defaultScreen: string;
-  defaultSettingsTab: string;
-  routeAliases: readonly { route: `#${string}`; screen: string; settingsTab?: string }[];
+  routeAliases?: readonly RouteAlias[];
+};
+
+export type PluginDefinition = {
+  id: string;
+  name: MessageKey;
+  description: MessageKey;
+  details?: MessageKey;
+  required?: boolean;
+  dependsOn?: readonly string[];
+  load: () => Promise<WebPlugin>;
+};
+
+export type LoadedPlugin = {
+  definition: PluginDefinition;
+  plugin?: WebPlugin;
+  unavailableDependencies: readonly string[];
+};
+
+export type HostConfiguration = {
+  modules: readonly WebModule[];
+  defaultScreens: readonly string[];
+  defaultSettingsTabs: readonly string[];
 };

@@ -1,0 +1,19 @@
+.list { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.item { padding: 20px; border: 1px solid var(--kr-border); border-radius: var(--kr-radius-panel); background: var(--kr-surface); min-width: 0; }
+.heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 24px; }
+.name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 16px; min-width: 0; }
+.name h2 { margin: 0; font-size: 1.125rem; overflow-wrap: anywhere; }
+.name span, .item code { color: var(--kr-muted); font-size: .875rem; }
+.toggle { flex: none; }
+.item p { margin: 8px 0; color: var(--kr-muted); }
+.footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+.item code, .details code { overflow-wrap: anywhere; }
+.details p { margin: 0 0 20px; }
+.details dl { margin: 0; display: grid; gap: 16px; }
+.details dt { color: var(--kr-muted); font-size: .875rem; }
+.details dd { margin: 4px 0 0; overflow-wrap: anywhere; }
+.details dl + p { margin: 20px 0 0; }
+@media (max-width: 480px) {
+  .heading { flex-wrap: wrap; }
+  .toggle { margin-inline-start: auto; }
+}

@@ -10,6 +10,7 @@ import { ModuleExtensionsProvider } from '../modules/ModuleExtensions';
 import { ModuleView } from '../modules/ModuleView';
 import type { ModuleRegistry, RegisteredScreen } from '../modules/registry';
 import { SettingsNavigationProvider } from '../modules/settingsNavigation';
+import { isConfirmedReload } from '../platform/browser/reload';
 import { Profile } from './account/Profile';
 import { Brand } from './Brand';
 import { $menuCollapsed, menuToggled, type WorkspaceModel } from './workspaceModel';
@@ -53,7 +54,7 @@ export function Workspace({ user, registry, model }: {
 
   useEffect(() => {
     if (!hasUnsavedChanges) return;
-    const confirmUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); };
+    const confirmUnload = (event: BeforeUnloadEvent) => { if (!isConfirmedReload()) event.preventDefault(); };
     window.addEventListener('beforeunload', confirmUnload);
     return () => window.removeEventListener('beforeunload', confirmUnload);
   }, [hasUnsavedChanges]);
@@ -89,7 +90,7 @@ export function Workspace({ user, registry, model }: {
         <Profile user={user} />
       </aside>
       <main className="workspace-content page-container" data-layout={screen.layout} ref={main} tabIndex={-1}>
-        <ModuleExtensionsProvider registry={registry}>
+        <ModuleExtensionsProvider registry={registry} hasUnsavedChanges={hasUnsavedChanges}>
           <SettingsNavigationProvider value={settings}>
             {registry.screens.map((entry) => {
               const active = entry.id === screen.id;

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { allSettled, fork } from 'effector';
+import { allSettled, createEvent, createStore, fork } from 'effector';
+import { pluginsModule } from '../features/plugins/module';
 import { defaultChatSettings } from '@kuroko/contracts/chatSettings';
 import { corePlugin } from '../core';
 import { chatModule } from '../features/chat/module';
 import { $appliedChatSettings, loadChatSettingsFx } from '../features/chat/settings/model';
 import { loadToolSettingsFx } from '../features/tools/model';
-import { createModuleRegistry } from '../modules/registry';
+import { createModuleRegistry } from '../modules/testRegistry';
 import { $activeSession, checkSessionFx, type ActiveSession } from '../platform/session/model';
 import { startApplication } from './startApplication';
 
@@ -55,4 +56,26 @@ test('restoring a session loads chat settings once and only in an application wi
   assert.notEqual(secondSession, session);
   assert.deepEqual(requests, [session, secondSession]);
   assert.deepEqual(secondChatScope.getState($appliedChatSettings), settings);
+});
+
+
+test('a disabled plugin is not initialized and the host starts without core', async () => {
+  const initialize = createEvent();
+  const $initialized = createStore(0).on(initialize, (count) => count + 1);
+  const plugin = { id: 'test.optional', name: 'home.label', description: 'plugins.description', modules: [
+    { id: 'test.optional.module', contributions: [], initialize },
+  ] } as const;
+  const makeScope = () => fork({ handlers: [[checkSessionFx, () => null]] });
+  const disabledScope = makeScope();
+  startApplication(createModuleRegistry(corePlugin, [pluginsModule], [plugin], {
+    disableBundle: true, fallbackScreen: 'kuroko.plugins.index', disabledPluginIds: [plugin.id],
+  }), disabledScope);
+  await allSettled(disabledScope);
+  assert.equal(disabledScope.getState($initialized), 0);
+  const enabledScope = makeScope();
+  startApplication(createModuleRegistry(corePlugin, [pluginsModule], [plugin], {
+    disableBundle: true, fallbackScreen: 'kuroko.plugins.index',
+  }), enabledScope);
+  await allSettled(enabledScope);
+  assert.equal(enabledScope.getState($initialized), 1);
 });

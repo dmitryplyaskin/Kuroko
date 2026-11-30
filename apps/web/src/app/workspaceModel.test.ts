@@ -5,12 +5,13 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ConnectionState } from '@kuroko/contracts/connectionSettings';
 import { corePlugin } from '../core';
+import { pluginsModule } from '../features/plugins/module';
 import { agentDraftChanged, agentEditorClosed, agentEditorOpened } from '../features/agents/model';
 import { loadChatSettingsFx } from '../features/chat/settings/model';
 import { $connectionLoad, loadConnectionFx } from '../features/connection/model';
 import { realmEditorCreated, realmEditorDraftChanged } from '../features/realms/model';
 import type { WebModule } from '../modules/contracts';
-import { createModuleRegistry } from '../modules/registry';
+import { createModuleRegistry } from '../modules/testRegistry';
 import { $activeSession, sessionEndRequested, sessionUserReceived } from '../platform/session/model';
 import { createWorkspaceModel } from './workspaceModel';
 
@@ -44,12 +45,12 @@ function notesModule(onLoad = () => {}) {
 
 test('a module outside the core bundle adds a lazy screen and a selectable settings tab', async () => {
   let loads = 0;
-  const registry = createModuleRegistry(corePlugin, [notesModule(() => { loads += 1; })]);
+  const registry = createModuleRegistry(corePlugin, [pluginsModule, notesModule(() => { loads += 1; })]);
   const workspace = createWorkspaceModel(registry);
   const scope = fork();
 
   assert.deepEqual(registry.screens.map(({ route }) => route),
-    ['#home', '#chat', '#history', '#realms', '#personas', '#notes', '#instructions', '#tools', '#agents', '#settings']);
+    ['#home', '#chat', '#history', '#realms', '#personas', '#notes', '#instructions', '#tools', '#agents', '#settings', '#plugins']);
   assert.deepEqual(registry.settingsTabs.map(({ key }) => key), ['appearance', 'chat', 'notes', 'connection', 'embeddings']);
 
   await allSettled(workspace.workspaceHashChanged, { scope, params: '#notes' });
@@ -203,4 +204,13 @@ test('a failed workspace screen load can be reset and retried', async () => {
   screen.resetFailedLoad();
   assert.equal(renderToStaticMarkup(createElement((await screen.preload()).default)), '');
   assert.equal(attempts, 2);
+});
+
+
+test('workspace works when core is absent', () => {
+  const registry = createModuleRegistry(corePlugin, [pluginsModule], [], { disableBundle: true, fallbackScreen: 'kuroko.plugins.index' });
+  const workspace = createWorkspaceModel(registry);
+  const scope = fork();
+  assert.equal(scope.getState(workspace.$screen).route, '#plugins');
+  assert.equal(scope.getState(workspace.$hasUnsavedChanges), false);
 });
