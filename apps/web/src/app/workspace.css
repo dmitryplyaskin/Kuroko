@@ -6,7 +6,7 @@ html:has(.workspace) { scrollbar-gutter: stable; }
   inset-block-start: 0;
   display: flex;
   flex-direction: column;
-  gap: 32px;
+  gap: 16px;
   block-size: 100svh;
   overflow-y: auto;
   padding: 26px 18px 20px;
@@ -23,9 +23,11 @@ html:has(.workspace) { scrollbar-gutter: stable; }
 @media (min-width: 741px) {
   .workspace[data-menu-collapsed] .workspace-sidebar { padding-inline: 8px; }
   .workspace[data-menu-collapsed] .workspace-sidebar-header { justify-content: center; }
+  .workspace-nav { flex: 1; justify-content: space-between; gap: 16px; margin-block-start: 16px; }
 }
 
-.workspace-nav { display: flex; flex-direction: column; gap: 5px; }
+.workspace-nav, .workspace-nav-group { display: flex; flex-direction: column; }
+.workspace-nav-group { gap: 5px; }
 .workspace-nav a {
   display: flex;
   align-items: center;
@@ -44,7 +46,6 @@ html:has(.workspace) { scrollbar-gutter: stable; }
 .workspace[data-menu-collapsed] .workspace-nav a { justify-content: center; padding-inline: 0; }
 .workspace-nav a[aria-current='page'] { color: var(--kr-accent); background: var(--kr-accent-surface); font-weight: 700; }
 .workspace-profile {
-  margin-block-start: auto;
   padding-block-start: 12px;
   border-block-start: 1px solid var(--kr-border);
 }
@@ -114,11 +115,12 @@ html:has(.workspace) { scrollbar-gutter: stable; }
   .workspace:not([data-menu-collapsed]) .workspace-sidebar-header { grid-column: 1 / -1; }
   .workspace[data-menu-collapsed] .workspace-sidebar { grid-template-columns: auto minmax(0, 1fr) auto; }
   .workspace-sidebar .brand { margin-inline-start: 0; }
-  .workspace-nav { flex-direction: row; flex-wrap: wrap; }
+  .workspace-nav { flex-direction: row; flex-wrap: wrap; gap: 5px; }
+  .workspace-nav-group { display: contents; }
   .workspace[data-menu-collapsed] .workspace-nav { justify-content: center; }
   .workspace[data-menu-collapsed] .workspace-nav a { inline-size: 44px; }
   .workspace-nav a { padding-inline: 10px; gap: 7px; }
-  .workspace-profile { padding: 0; border: 0; margin: 0; }
+  .workspace-profile { padding: 0; border: 0; }
   .workspace-content { padding: 28px 18px 42px; }
 }
 

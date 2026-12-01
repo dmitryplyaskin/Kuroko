@@ -1,5 +1,5 @@
 import { translatePluginText, useI18n } from '../shared/i18n/i18n';
-import { Activity, useCallback, useEffect, useMemo, useRef } from 'react';
+import { Activity, useCallback, useEffect, useMemo, useRef, type ReactElement } from 'react';
 import { Tooltip } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
@@ -47,7 +47,23 @@ export function Workspace({ user, registry, model }: {
   const main = useRef<HTMLElement>(null);
   const menuLabel = menuCollapsed ? t('workspace.expandMenu') : t('workspace.collapseMenu');
   const MenuIcon = menuCollapsed ? PanelLeftOpen : PanelLeftClose;
+  const mainLinks: ReactElement[] = [];
+  const footerLinks: ReactElement[] = [];
   const renderedScreens = registry.screens.includes(screen) ? registry.screens : [...registry.screens, screen];
+
+  for (const { id, icon, label, route } of registry.screens) {
+    const text = translatePluginText(label, locale);
+    const links = id === 'kuroko.settings.index' || id === 'kuroko.plugins.index' ? footerLinks : mainLinks;
+    links.push(
+      <Tooltip key={id} label={text} disabled={!menuCollapsed} interactive openDelay={150}
+        position={narrowLayout ? 'bottom' : 'right'} events={{ hover: true, focus: true, touch: false }}>
+        <a href={route} aria-label={text} aria-current={screen.id === id || screen.navigationParent === id ? 'page' : undefined}>
+          <ModuleIcon name={icon ?? 'panels'} size={18} />
+          <span className="workspace-nav-label">{text}</span>
+        </a>
+      </Tooltip>,
+    );
+  }
 
   useEffect(() => {
     document.title = t('common.documentTitle', { title: translatePluginText(screen.title ?? screen.label, locale) });
@@ -78,15 +94,8 @@ export function Workspace({ user, registry, model }: {
           </button>
         </div>
         <nav id="workspace-menu" className="workspace-nav" aria-label={t('workspace.navigation')}>
-          {registry.screens.map(({ id, icon, label, route }) => (
-            <Tooltip key={id} label={translatePluginText(label, locale)} disabled={!menuCollapsed} interactive openDelay={150}
-              position={narrowLayout ? 'bottom' : 'right'} events={{ hover: true, focus: true, touch: false }}>
-              <a href={route} aria-label={translatePluginText(label, locale)} aria-current={screen.id === id || screen.navigationParent === id ? 'page' : undefined}>
-                <ModuleIcon name={icon ?? 'panels'} size={18} />
-                <span className="workspace-nav-label">{translatePluginText(label, locale)}</span>
-              </a>
-            </Tooltip>
-          ))}
+          <div className="workspace-nav-group">{mainLinks}</div>
+          <div className="workspace-nav-group">{footerLinks}</div>
         </nav>
         <Profile user={user} />
       </aside>
