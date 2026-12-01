@@ -90,7 +90,7 @@ export type StandardChatSceneState = {
   tracked?: JsonObject;
 };
 export type ChatSceneState = StandardChatSceneState | { fields: JsonObject };
-export type ChatSceneContext = { throughMessageId: number; state: ChatSceneState };
+export type ChatSceneContext = { workerId: string; workerName: string; throughMessageId: number; state: ChatSceneState };
 
 export function sceneSnapshotData(state: ChatSceneState): JsonObject {
   return 'fields' in state ? state.fields : state;

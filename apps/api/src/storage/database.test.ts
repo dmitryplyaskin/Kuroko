@@ -10,6 +10,27 @@ import { createProviderKeyStore } from '../connection/providerKeyStore';
 import { createPersonaStore } from '../personas/personaStore';
 import { createWorldSearchSettingsStore } from '../realms/semantic/settingsStore';
 
+function restoreLegacyWorkerTables(db: ReturnType<typeof openDatabase>) {
+  db.exec(`
+    DROP TABLE worker_jobs;
+    DROP TABLE worker_results;
+    DROP TABLE workers;
+    CREATE TABLE scene_worker_settings (
+      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, enabled INTEGER NOT NULL,
+      preset_id TEXT REFERENCES connection_presets(id) ON DELETE SET NULL, generation INTEGER NOT NULL DEFAULT 0,
+      instruction TEXT NOT NULL DEFAULT '', triggers_json TEXT NOT NULL DEFAULT '{}', tracking_mode TEXT NOT NULL DEFAULT 'standard'
+    ) STRICT;
+    CREATE TABLE chat_scene_jobs (
+      chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE, source_key TEXT NOT NULL, message_count INTEGER NOT NULL,
+      run_at INTEGER NOT NULL, lease TEXT, failures INTEGER NOT NULL DEFAULT 0, failure_code TEXT, job_trigger TEXT NOT NULL DEFAULT 'afterReply'
+    ) STRICT;
+    CREATE TABLE chat_scene_states (
+      chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, source_key TEXT NOT NULL, message_count INTEGER NOT NULL,
+      created_at INTEGER NOT NULL, state_json TEXT NOT NULL, instruction_key TEXT NOT NULL DEFAULT '', PRIMARY KEY (chat_id, source_key)
+    ) STRICT;
+  `);
+}
+
 test.each(['trigger', 'job_trigger'])('keeps scene jobs when migrating the version 40 column %s', (column) => {
   const directory = mkdtempSync(join(tmpdir(), 'kuroko-scene-migration-'));
   const path = join(directory, 'test.sqlite');
@@ -17,6 +38,7 @@ test.each(['trigger', 'job_trigger'])('keeps scene jobs when migrating the versi
   try {
     const old = openDatabase(path, vaultKey);
     try {
+      restoreLegacyWorkerTables(old);
       old.exec(`
         INSERT INTO users (id, username, username_key, password_hash) VALUES (1, 'owner', 'owner', 'test-hash');
         INSERT INTO chats (id, user_id, title, updated_at, revision, messages_json) VALUES ('chat', 1, 'Scene', 1, 0, '[]');
@@ -30,8 +52,8 @@ test.each(['trigger', 'job_trigger'])('keeps scene jobs when migrating the versi
     }
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 42 });
-      expect(migrated.query('SELECT chat_id, source_key, message_count, run_at, job_trigger FROM chat_scene_jobs').all())
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 43 });
+      expect(migrated.query('SELECT chat_id, source_key, message_count, run_at, job_trigger FROM worker_jobs').all())
         .toEqual([{ chat_id: 'chat', source_key: 'source', message_count: 1, run_at: 123, job_trigger: 'beforeReply' }]);
     } finally {
       migrated.close();
@@ -45,6 +67,7 @@ test('keeps saved instructions and chooses their tracking mode when upgrading ve
   const vaultKey = randomBytes(32);
   const db = openDatabase(':memory:', vaultKey);
   try {
+    restoreLegacyWorkerTables(db);
     db.exec(`
       ALTER TABLE scene_worker_settings DROP COLUMN tracking_mode;
       INSERT INTO users (id, username, username_key, password_hash) VALUES
@@ -53,9 +76,42 @@ test('keeps saved instructions and chooses their tracking mode when upgrading ve
       PRAGMA user_version = 41;
     `);
     migrateDatabase(db, vaultKey);
-    expect(db.query('SELECT tracking_mode, instruction FROM scene_worker_settings ORDER BY user_id').all()).toEqual([
+    expect(db.query('SELECT tracking_mode, instruction FROM workers ORDER BY user_id').all()).toEqual([
       { tracking_mode: 'standard', instruction: '' }, { tracking_mode: 'custom', instruction: 'Track key_holder.' },
     ]);
+  } finally {
+    db.close();
+  }
+});
+
+test('moves a version 42 configuration, unfinished job and snapshots into one worker card', () => {
+  const vaultKey = randomBytes(32);
+  const db = openDatabase(':memory:', vaultKey);
+  try {
+    restoreLegacyWorkerTables(db);
+    db.exec(`
+      INSERT INTO users (id, username, username_key, password_hash) VALUES (1, 'owner', 'owner', 'hash'), (2, 'other', 'other', 'hash');
+      INSERT INTO chats (id, user_id, title, updated_at, revision, messages_json) VALUES ('chat', 1, 'Scene', 1, 0, '[]');
+      INSERT INTO scene_worker_settings (user_id, enabled, generation, tracking_mode, instruction, triggers_json)
+        VALUES (1, 1, 4, 'custom', 'Track inventory.', '{"beforeReply":true}');
+      INSERT INTO chat_scene_jobs (chat_id, source_key, message_count, run_at, lease, failures, job_trigger)
+        VALUES ('chat', 'pending', 3, 456, 'old-lease', 1, 'beforeReply');
+      INSERT INTO chat_scene_states (chat_id, source_key, message_count, created_at, state_json, instruction_key)
+        VALUES ('chat', 'saved', 2, 123, '{"fields":{"inventory":["key"]}}', 'instruction-key');
+      PRAGMA user_version = 42;
+    `);
+    migrateDatabase(db, vaultKey);
+    const owner = db.query<{ id: string }, []>('SELECT * FROM workers').all();
+    expect(owner).toMatchObject([{ user_id: 1, name: 'Состояние сцены', type: 'scene', revision: 1, generation: 4,
+      enabled: 1, tracking_mode: 'custom', instruction: 'Track inventory.', triggers_json: '{"beforeReply":true}' }]);
+    expect(db.query('SELECT * FROM worker_jobs').all()).toEqual([{
+      worker_id: owner[0]!.id, chat_id: 'chat', source_key: 'pending', message_count: 3, run_at: 0,
+      lease: null, failures: 1, failure_code: null, job_trigger: 'beforeReply',
+    }]);
+    expect(db.query('SELECT * FROM worker_results').all()).toEqual([{
+      worker_id: owner[0]!.id, chat_id: 'chat', source_key: 'saved', message_count: 2, created_at: 123,
+      state_json: '{"fields":{"inventory":["key"]}}', instruction_key: 'instruction-key',
+    }]);
   } finally {
     db.close();
   }
@@ -72,7 +128,7 @@ test('moves the saved embedding configuration into an active preset and retains 
       old.run("INSERT INTO users (username, username_key, password_hash) VALUES ('world-owner', 'world-owner', 'hash')");
       keyId = createProviderKeyStore(old, vaultKey).create(1, 'openrouter', 'Embeddings', 'fixture-secret')!.id;
       old.exec(`
-        DROP TABLE scene_worker_settings; DROP TABLE chat_scene_jobs; DROP TABLE chat_scene_states;
+        DROP TABLE worker_jobs; DROP TABLE worker_results; DROP TABLE workers;
         ALTER TABLE agents DROP COLUMN enabled;
         DROP TABLE frontend_plugins; DROP TRIGGER world_index_cleanup_realm; DROP TABLE world_index_cleanup; ALTER TABLE tool_presets DROP COLUMN revision;
         DROP TABLE world_search_presets;
@@ -131,7 +187,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
   try {
     const old = openDatabase(path, vaultKey);
     try {
-      old.exec('DROP TABLE scene_worker_settings; DROP TABLE chat_scene_jobs; DROP TABLE chat_scene_states');
+      old.exec('DROP TABLE worker_jobs; DROP TABLE worker_results; DROP TABLE workers');
       old.exec('ALTER TABLE agents DROP COLUMN enabled');
       old.exec('DROP TABLE frontend_plugins; DROP TRIGGER world_index_cleanup_realm; DROP TABLE world_index_cleanup; ALTER TABLE tool_presets DROP COLUMN revision');
       old.exec('DROP TABLE default_personas; DROP TABLE world_personas; DROP TABLE chat_personas; DROP TABLE chat_author_avatars');
@@ -205,7 +261,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
 
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 42 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 43 });
       expect(migrated.query('SELECT * FROM chat_author_avatars').all()).toEqual([]);
       const personas = createPersonaStore(migrated);
       expect(personas.selection(1)).toEqual({ id: null });
@@ -280,9 +336,9 @@ test('imports a previously shared encrypted key into separate provider managers 
       store.create(1, 'openai', 'Unlinked key', 'test-unlinked-value');
       old.exec(`
         DROP TRIGGER world_index_cleanup_realm;
-        DROP TABLE scene_worker_settings;
-        DROP TABLE chat_scene_jobs;
-        DROP TABLE chat_scene_states;
+        DROP TABLE worker_jobs;
+        DROP TABLE worker_results;
+        DROP TABLE workers;
         DROP TABLE frontend_plugins;
         DROP TABLE world_index_cleanup;
         DROP TABLE world_search_presets;

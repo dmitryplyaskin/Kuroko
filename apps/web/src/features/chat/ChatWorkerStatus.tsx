@@ -1,7 +1,7 @@
 import type { ChatSceneWorkerStatus } from '@kuroko/contracts/workers';
 import { ActionIcon, Popover, UnstyledButton } from '@mantine/core';
 import { useUnit } from 'effector-react';
-import { Workflow, X } from 'lucide-react';
+import { ChevronDown, Workflow, X } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { useI18n } from '../../shared/i18n/i18n';
 import { SceneSnapshotFields } from '../workers/SceneSnapshotFields';
@@ -67,19 +67,22 @@ function WorkerPopover({ workers, failed, refresh, detailsChanged }: {
         <p role="alert">{t('chatWorkers.loadFailed')}</p>
         <UnstyledButton type="button" className={popover.action} onClick={refresh}>{t('common.retryLoad')}</UnstyledButton>
       </div>}
-      {workers.map(({ id, phase, error, snapshot }) => <div className={classes.worker} key={id}>
+      {workers.map(({ id, name, phase, error, snapshot }) => <div className={classes.worker} key={id}>
         <div className={classes.workerHeading}>
-          <h3>{t(`workers.${id}`)}</h3>
+          <h3><bdi>{name}</bdi></h3>
           <output className={classes.phase} data-failed={phase === 'failed' || undefined}>{t(`chatWorkers.phase.${phase}`)}</output>
         </div>
         {error && <p className={classes.error}>{t(`error.${error}`)}</p>}
-        {snapshot ? <div className={classes.snapshot}>
-          <div className={classes.snapshotHeading}>
+        {snapshot ? <details className={classes.snapshot} open={workers.length === 1}>
+          <summary className={classes.snapshotHeading}>
+            <ChevronDown size={14} aria-hidden="true" />
             <span>{t('chatWorkers.snapshot')}</span>
             <time dateTime={new Date(snapshot.createdAt).toISOString()}>{date.format(snapshot.createdAt)}</time>
+          </summary>
+          <div className={classes.snapshotBody}>
+            <SceneSnapshotFields state={snapshot.state} compact />
           </div>
-          <SceneSnapshotFields state={snapshot.state} compact />
-        </div> : !failed && <p>{t(snapshot === null ? 'chatWorkers.noSnapshot' : 'common.loading')}</p>}
+        </details> : !failed && <p>{t(snapshot === null ? 'chatWorkers.noSnapshot' : 'common.loading')}</p>}
       </div>)}
       <div className={classes.footer}><a href="#workers">{t('chatWorkers.manage')}</a></div>
     </Popover.Dropdown>

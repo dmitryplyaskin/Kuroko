@@ -1287,9 +1287,31 @@ function mockGeneration(respond: (url: URL, init?: RequestInit) => Response | Pr
 const harborScene = { location: 'Гавань', participants: ['Ира'], situation: 'Ира ждёт у причала.', openThreads: ['Найти ключ'] } satisfies ChatSceneState;
 const workersPath = '/settings/workers';
 
+const workerName = 'Состояние сцены';
+
+function createWorker(cookie: string, body: SceneWorkerUpdate & { name?: string }) {
+  return request(workersPath, { method: 'POST', cookie, body: { type: 'scene', name: workerName, ...body } });
+}
+
+async function firstWorker(cookie: string) {
+  const worker = (await readWorkers(cookie)).workers[0];
+  if (!worker) throw new Error('Expected a saved worker');
+  return worker;
+}
+
+function mutateWorker(cookie: string, id: string, revision: number, body: object, method = 'PUT') {
+  return request(`${workersPath}/${id}`, { method, cookie, body: { ...body, revision } });
+}
+
+async function updateFirstWorker(cookie: string, body: object) {
+  const { id, revision } = await firstWorker(cookie);
+  return mutateWorker(cookie, id, revision, body);
+}
+
 async function updateSceneWorker(cookie: string, body: SceneWorkerUpdate) {
-  const response = await request(`${workersPath}/scene`, { method: 'PUT', cookie, body });
-  expect(response.status).toBe(200);
+  const exists = (await readWorkers(cookie)).workers.length > 0;
+  const response = exists ? await updateFirstWorker(cookie, body) : await createWorker(cookie, body);
+  expect(response.status).toBe(exists ? 200 : 201);
   return response.json() as Promise<WorkersState>;
 }
 
@@ -1306,8 +1328,8 @@ function sceneCompletion(state: JsonObject = harborScene) {
 async function waitForScene(read: () => Promise<ActiveChatInstruction>, expected: string | ((state: ChatSceneState) => boolean)) {
   const matches = typeof expected === 'string' ? (state: ChatSceneState) => sceneSnapshotData(state).location === expected : expected;
   for (let attempt = 0; attempt < 60; attempt++) {
-    const { scene } = await read();
-    if (scene && matches(scene.state)) return scene;
+    const scene = (await read()).scenes?.find(({ state }) => matches(state));
+    if (scene) return scene;
     await Bun.sleep(50);
   }
   throw new Error('Expected a matching scene snapshot');
@@ -1356,17 +1378,17 @@ test('runs the scene worker after saved replies and rejects a snapshot from an i
   try {
     const saved = await save({ revision: created.revision, messages: [player, harbor] });
     await Promise.race([inFlight.promise, Bun.sleep(2000).then(() => { throw new Error('Worker did not start'); })]);
-    expect((await prompt()).scene).toBeUndefined();
+    expect((await prompt()).scenes).toBeUndefined();
     await restartWithSceneWorker();
     release.resolve();
-    expect(await waitForScene(prompt, 'Гавань')).toEqual({ throughMessageId: 2, state: harborScene });
-    expect((await prompt('&replace=2')).scene).toBeUndefined();
+    expect(await waitForScene(prompt, 'Гавань')).toMatchObject({ throughMessageId: 2, state: harborScene });
+    expect((await prompt('&replace=2')).scenes).toBeUndefined();
 
     const regenerated = await save({ revision: saved.revision, messages: [player, other], replaceId: 2 });
-    const selectedScene = (await prompt()).scene;
+    const selectedScene = (await prompt()).scenes?.[0];
     expect(selectedScene && sceneSnapshotData(selectedScene.state).location).not.toBe('Гавань');
     await waitForScene(prompt, 'Башня');
-    expect((await readWorkers(cookie)).recentSceneResults).toEqual([{
+    expect((await firstWorker(cookie)).recentResults).toEqual([{
       chatId: created.id, chatTitle: created.title, createdAt: expect.any(Number),
       state: { ...harborScene, location: 'Башня', situation: other.text },
     }]);
@@ -1377,11 +1399,11 @@ test('runs the scene worker after saved replies and rejects a snapshot from an i
     expect(await currentWorker.json()).toMatchObject({ workers: [{ snapshot: { throughMessageId: 2, state: harborScene } }] });
     const followUp = { id: 3, role: 'user', text: 'Спрашиваю Иру про ключ.', time: 4 } as const;
     const next = await save({ revision, messages: [...messages, followUp] });
-    const scene = (await prompt()).scene;
+    const scene = (await prompt()).scenes?.[0];
     expect(scene && sceneSnapshotData(scene.state).location).toBe('Гавань');
     expect(workerCalls).toBe(3);
     expect((await request(path, { method: 'DELETE', cookie, body: { revision: next.revision } })).status).toBe(204);
-    expect(db.query('SELECT * FROM chat_scene_states').all()).toEqual([]);
+    expect(db.query('SELECT * FROM worker_results').all()).toEqual([]);
   } finally {
     release.resolve();
     mock.mockRestore();
@@ -1420,7 +1442,7 @@ test('includes a public scene snapshot in the next GM request and persists the e
     expect(second.status).toBe(200);
     const published = await second.json() as SavedChat;
     const applied = published.activity?.find(({ promptId }) => promptId === 3)?.entries.find(({ kind }) => kind === 'scene');
-    expect(applied?.details).toEqual({ throughMessageId: 2, state: harborScene });
+    expect(applied).toMatchObject({ name: workerName, details: { workerId: (await firstWorker(cookie)).id, throughMessageId: 2, state: harborScene } });
   } finally {
     mock.mockRestore();
   }
@@ -1431,9 +1453,9 @@ test('manages scene workers per account, retries with the selected preset, and c
   const owner = createTestSession('workers-owner');
   const other = createTestSession('workers-other');
   expect((await request(workersPath)).status).toBe(401);
-  expect((await readWorkers(owner)).scene).toEqual({ enabled: false, presetId: null, mode: 'standard', instruction: '', triggers: defaultSceneWorkerTriggers,
-    queued: 0, running: 0, failed: 0, lastError: null, lastCompletedAt: null });
+  expect((await readWorkers(owner)).workers).toEqual([]);
   await updateSceneWorker(owner, { enabled: true });
+  const { id } = await firstWorker(owner);
   const created = await (await request('/chats', { method: 'POST', cookie: owner })).json() as SavedChat;
   const path = `/chats/${created.id}`;
   const chatWorkers = async (details = false) => {
@@ -1442,7 +1464,7 @@ test('manages scene workers per account, retries with the selected preset, and c
     return response.json() as Promise<ChatWorkersStatus>;
   };
   expect((await request(`${path}/workers?details=1`, { cookie: other })).status).toBe(404);
-  expect(await chatWorkers()).toEqual({ workers: [{ id: 'scene', phase: 'idle', error: null }] });
+  expect(await chatWorkers()).toEqual({ workers: [{ id, name: workerName, type: 'scene', phase: 'idle', error: null }] });
   expect((await chatWorkers(true)).workers[0]?.snapshot).toBeNull();
   const save = async (revision: number, messages: ChatMessage[]) => {
     const response = await request(path, { method: 'PUT', cookie: owner, body: { revision, messages } });
@@ -1453,14 +1475,14 @@ test('manages scene workers per account, retries with the selected preset, and c
   const saved = await save(created.revision, [
     { id: 1, role: 'user', text: 'Ищу Иру.', time: 1 }, { id: 2, role: 'assistant', text: harborScene.situation, time: 2 },
   ]);
-  for (let attempt = 0; attempt < 40 && !(await readWorkers(owner)).scene.failed; attempt++) await Bun.sleep(50);
-  expect((await readWorkers(owner)).scene).toMatchObject({ failed: 1, lastError: 'missing_preset' });
-  expect((await chatWorkers(true)).workers[0]).toEqual({ id: 'scene', phase: 'failed', error: 'missing_preset', snapshot: null });
-  expect((await readWorkers(other)).scene).toMatchObject({ enabled: false, failed: 0, lastError: null });
+  for (let attempt = 0; attempt < 40 && !(await firstWorker(owner)).failed; attempt++) await Bun.sleep(50);
+  expect(await firstWorker(owner)).toMatchObject({ failed: 1, lastError: 'missing_preset' });
+  expect((await chatWorkers(true)).workers[0]).toEqual({ id, name: workerName, type: 'scene', phase: 'failed', error: 'missing_preset', snapshot: null });
+  expect((await readWorkers(other)).workers).toEqual([]);
   const presetId = await saveGenerationPreset(owner, 'openai', 'fixture-worker-key', 'scene-model');
   const activePresetId = await saveGenerationPreset(owner, 'openrouter', 'fixture-chat-key', 'chat-model');
-  expect((await request(`${workersPath}/scene`, { method: 'PUT', cookie: other, body: { presetId } })).status).toBe(404);
-  expect(await updateSceneWorker(owner, { presetId })).toMatchObject({ scene: { enabled: true, presetId }, activePresetId });
+  expect((await createWorker(other, { presetId })).status).toBe(404);
+  expect(await updateSceneWorker(owner, { presetId })).toMatchObject({ workers: [{ enabled: true, presetId }], activePresetId });
 
   let calls = 0;
   const started = Promise.withResolvers<void>();
@@ -1478,28 +1500,28 @@ test('manages scene workers per account, retries with the selected preset, and c
     return sceneCompletion();
   });
   try {
-    const retried = await request(`${workersPath}/scene/retry`, { method: 'POST', cookie: owner });
+    const retried = await request(`${workersPath}/${id}/retry`, { method: 'POST', cookie: owner });
     expect(retried.status).toBe(200);
-    expect((await retried.json() as WorkersState).scene).toMatchObject({ queued: 1, failed: 0 });
+    expect((await retried.json() as WorkersState).workers[0]).toMatchObject({ queued: 1, failed: 0 });
     await waitForScene(prompt, 'Гавань');
-    expect((await readWorkers(owner)).scene.lastCompletedAt).toBeNumber();
-    expect((await readWorkers(owner)).recentSceneResults).toMatchObject([{ chatId: created.id, state: harborScene }]);
-    expect((await chatWorkers(true)).workers[0]).toEqual({ id: 'scene', phase: 'idle', error: null,
-      snapshot: { createdAt: expect.any(Number), throughMessageId: 2, state: harborScene } });
-    expect((await readWorkers(other)).recentSceneResults).toEqual([]);
+    expect((await firstWorker(owner)).lastCompletedAt).toBeNumber();
+    expect((await firstWorker(owner)).recentResults).toMatchObject([{ chatId: created.id, state: harborScene }]);
+    expect((await chatWorkers(true)).workers[0]).toEqual({ id, name: workerName, type: 'scene', phase: 'idle', error: null,
+      snapshot: { workerId: id, workerName, createdAt: expect.any(Number), throughMessageId: 2, state: harborScene } });
+    expect((await readWorkers(other)).workers).toEqual([]);
     await save(saved.revision, [...saved.messages, { id: 3, role: 'user', text: 'Спрашиваю про ключ.', time: 3 },
       { id: 4, role: 'assistant', text: 'Ира показывает на лодку.', time: 4 }]);
     await Promise.race([started.promise, Bun.sleep(2000).then(() => { throw new Error('The new job did not start'); })]);
-    expect((await readWorkers(owner)).scene.running).toBe(1);
+    expect((await firstWorker(owner)).running).toBe(1);
     expect((await chatWorkers()).workers[0]?.phase).toBe('running');
-    expect((await updateSceneWorker(owner, { enabled: false })).scene).toMatchObject({ enabled: false, queued: 0, running: 0, failed: 0 });
+    expect((await updateSceneWorker(owner, { enabled: false })).workers[0]!).toMatchObject({ enabled: false, queued: 0, running: 0, failed: 0 });
     expect(await chatWorkers(true)).toEqual({ workers: [] });
     await Promise.race([canceled.promise, Bun.sleep(2000).then(() => { throw new Error('The running job was not canceled'); })]);
-    expect((await prompt()).scene).toBeUndefined();
+    expect((await prompt()).scenes).toBeUndefined();
     await restartWithSceneWorker();
-    expect((await readWorkers(owner)).scene).toMatchObject({ enabled: false, presetId, lastCompletedAt: expect.any(Number) });
+    expect(await firstWorker(owner)).toMatchObject({ enabled: false, presetId, lastCompletedAt: expect.any(Number) });
     await updateSceneWorker(owner, { enabled: true });
-    expect((await prompt()).scene).toEqual({ state: harborScene, throughMessageId: 2 });
+    expect((await prompt()).scenes?.[0]).toMatchObject({ state: harborScene, throughMessageId: 2 });
   } finally {
     mock.mockRestore();
   }
@@ -1536,24 +1558,24 @@ test('tracks only custom fields in custom mode and keeps the instruction when sw
     expect(first.status).toBe(200);
     const saved = await first.json() as SavedChat;
     expect((await waitForScene(prompt, 'Гавань')).state).toEqual(harborScene);
-    expect((await request(`${workersPath}/scene`, { method: 'PUT', cookie, body: { instruction: 'a'.repeat(sceneWorkerInstructionLimit + 1) } })).status).toBe(400);
-    expect((await request(`${workersPath}/scene`, { method: 'PUT', cookie, body: { mode: 'custom' } })).status).toBe(400);
-    expect((await updateSceneWorker(cookie, { mode: 'custom', instruction: `  ${instruction}\n` })).scene)
+    expect((await updateFirstWorker(cookie, { instruction: 'a'.repeat(sceneWorkerInstructionLimit + 1) })).status).toBe(400);
+    expect((await updateFirstWorker(cookie, { mode: 'custom' })).status).toBe(400);
+    expect((await updateSceneWorker(cookie, { mode: 'custom', instruction: `  ${instruction}\n` })).workers[0]!)
       .toMatchObject({ mode: 'custom', instruction, lastCompletedAt: null });
-    expect((await prompt()).scene).toBeUndefined();
+    expect((await prompt()).scenes).toBeUndefined();
     const next = await request(path, { method: 'PUT', cookie, body: { revision: saved.revision, messages: [
       ...saved.messages, { id: 3, role: 'user', text: 'Я подхожу к Ире.', time: 3 },
       { id: 4, role: 'assistant', text: 'Ира показывает ключ.', time: 4 },
     ] } });
     expect(next.status).toBe(200);
-    expect(await waitForScene(prompt, (state) => 'fields' in state)).toEqual({ throughMessageId: 4, state: { fields: tracked } });
-    expect((await readWorkers(cookie)).recentSceneResults[0]?.state).toEqual({ fields: tracked });
+    expect(await waitForScene(prompt, (state) => 'fields' in state)).toMatchObject({ throughMessageId: 4, state: { fields: tracked } });
+    expect((await firstWorker(cookie)).recentResults[0]?.state).toEqual({ fields: tracked });
     await restartWithSceneWorker();
-    expect((await readWorkers(cookie)).scene).toMatchObject({ mode: 'custom', instruction });
-    expect((await updateSceneWorker(cookie, { mode: 'standard' })).scene).toMatchObject({ mode: 'standard', instruction });
-    expect((await prompt()).scene).toEqual({ throughMessageId: 2, state: harborScene });
+    expect(await firstWorker(cookie)).toMatchObject({ mode: 'custom', instruction });
+    expect((await updateSceneWorker(cookie, { mode: 'standard' })).workers[0]!).toMatchObject({ mode: 'standard', instruction });
+    expect((await prompt()).scenes?.[0]).toMatchObject({ throughMessageId: 2, state: harborScene });
     await updateSceneWorker(cookie, { mode: 'custom' });
-    expect((await prompt()).scene).toEqual({ throughMessageId: 4, state: { fields: tracked } });
+    expect((await prompt()).scenes?.[0]).toMatchObject({ throughMessageId: 4, state: { fields: tracked } });
   } finally {
     mock.mockRestore();
   }
@@ -1563,7 +1585,7 @@ test.each([false, true])('uses a before-reply scene snapshot when GM mode is %s 
   await restartWithSceneWorker();
   const cookie = createTestSession('scene-before-owner');
   await saveGenerationPreset(cookie, 'openai', 'scene-before-key');
-  expect((await updateSceneWorker(cookie, { enabled: true, triggers: { beforeReply: true, afterReply: false } })).scene.triggers)
+  expect((await updateSceneWorker(cookie, { enabled: true, triggers: { beforeReply: true, afterReply: false } })).workers[0]!.triggers)
     .toEqual({ ...defaultSceneWorkerTriggers, beforeReply: true, afterReply: false });
   const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
   const path = `/chats/${chat.id}`;
@@ -1584,20 +1606,20 @@ test.each([false, true])('uses a before-reply scene snapshot when GM mode is %s 
   });
   try {
     const preview = await request(`/settings/instructions/active?chat=${chat.id}`, { cookie });
-    expect((await preview.json() as ActiveChatInstruction).scene).toBeUndefined();
-    expect((await readWorkers(cookie)).scene).toMatchObject({ queued: 0, running: 0 });
+    expect((await preview.json() as ActiveChatInstruction).scenes).toBeUndefined();
+    expect(await firstWorker(cookie)).toMatchObject({ queued: 0, running: 0 });
     const response = await request(`${path}/${gmMode ? 'gm-reply' : 'reply-prompt'}`, { method: 'POST', cookie, body: { revision: saved.revision } });
     expect(response.status).toBe(200);
     if (gmMode) {
       const result = await response.json() as SavedChat;
-      expect(result.activity?.[0]?.entries.find(({ kind }) => kind === 'scene')?.details).toEqual({ throughMessageId: 1, state: harborScene });
+      expect(result.activity?.[0]?.entries.find(({ kind }) => kind === 'scene')?.details).toMatchObject({ throughMessageId: 1, state: harborScene });
     } else {
-      expect((await response.json() as ActiveChatInstruction).scene).toEqual({ throughMessageId: 1, state: harborScene });
+      expect((await response.json() as ActiveChatInstruction).scenes?.[0]).toMatchObject({ throughMessageId: 1, state: harborScene });
       expect((await request(path, { method: 'PUT', cookie, body: { revision: saved.revision, messages: [player,
         { id: 2, role: 'assistant', text: 'Ира ждёт.', time: 2 },
       ] } })).status).toBe(200);
     }
-    expect((await readWorkers(cookie)).scene).toMatchObject({ queued: 0, running: 0 });
+    expect(await firstWorker(cookie)).toMatchObject({ queued: 0, running: 0 });
     expect(jobRuns).toEqual(gmMode ? ['scene', 'gm'] : ['scene']);
   } finally {
     mock.mockRestore();
@@ -1609,7 +1631,7 @@ test('applies regeneration, variant selection, and history editing triggers inde
   const cookie = createTestSession('scene-trigger-owner');
   await saveGenerationPreset(cookie, 'openai', 'scene-trigger-key');
   await updateSceneWorker(cookie, { enabled: true, triggers: { regenerate: false, variantChanged: false, historyEdited: false } });
-  expect((await request(`${workersPath}/scene`, { method: 'PUT', cookie, body: { triggers: { regenerate: 'invalid' } } })).status).toBe(400);
+  expect((await updateFirstWorker(cookie, { triggers: { regenerate: 'invalid' } })).status).toBe(400);
   const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
   const path = `/chats/${chat.id}`;
   const player = { id: 1, role: 'user', text: 'Где Ира?', time: 1 } as const;
@@ -1626,30 +1648,105 @@ test('applies regeneration, variant selection, and history editing triggers inde
     return response.json() as Promise<SavedChat>;
   };
   const prompt = async () => (await request(`/settings/instructions/active?chat=${chat.id}`, { cookie })).json() as Promise<ActiveChatInstruction>;
-  const calls: string[] = [];
+  const calls: { text: string; awaitingReply: boolean }[] = [];
   const mock = mockGeneration((_url, init) => {
     const { messages } = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
     const location = JSON.parse(messages[1]!.content).dialogue.at(-1).text as string;
-    calls.push(location);
+    calls.push({ text: location, awaitingReply: messages[0]!.content.includes('no assistant reply yet') });
     return sceneCompletion({ ...harborScene, location });
   });
   try {
     const first = await save(chat.revision, original);
     await waitForScene(prompt, original.text);
     const regenerated = await save(first.revision, variant, 2);
-    expect((await readWorkers(cookie)).scene).toMatchObject({ queued: 0, running: 0 });
-    expect((await prompt()).scene).toBeUndefined();
+    expect(await firstWorker(cookie)).toMatchObject({ queued: 0, running: 0 });
+    expect((await prompt()).scenes).toBeUndefined();
     const restored = await select(regenerated.revision, 0);
     await updateSceneWorker(cookie, { triggers: { variantChanged: true } });
     const switched = await select(restored.revision, 1);
     await waitForScene(prompt, variant.text);
     const edited = await save(switched.revision, { ...variant, text: 'В саду.', edited: true });
-    expect((await prompt()).scene).toBeUndefined();
-    expect((await readWorkers(cookie)).scene).toMatchObject({ queued: 0, running: 0 });
+    expect((await prompt()).scenes).toBeUndefined();
+    expect(await firstWorker(cookie)).toMatchObject({ queued: 0, running: 0 });
     await updateSceneWorker(cookie, { triggers: { historyEdited: true } });
-    await save(edited.revision, { ...variant, text: 'В архиве.', edited: true });
+    const updated = await save(edited.revision, { ...variant, text: 'В архиве.', edited: true });
     await waitForScene(prompt, 'В архиве.');
-    expect(calls).toEqual([original.text, variant.text, 'В архиве.']);
+    const pending = { id: 3, role: 'user', text: 'Подхожу к двери.', time: 4 } satisfies ChatMessage;
+    const updateHistory = async (revision: number, messages: ChatMessage[]) => {
+      const response = await request(path, { method: 'PUT', cookie, body: { revision, messages } });
+      expect(response.status).toBe(200);
+      return response.json() as Promise<SavedChat>;
+    };
+    const appended = await updateHistory(updated.revision, [...updated.messages, pending]);
+    expect(await firstWorker(cookie)).toMatchObject({ queued: 0, running: 0 });
+    const revised = { ...pending, text: 'Пробую открыть дверь.', edited: true };
+    const pendingEdit = await updateHistory(appended.revision, [...updated.messages, revised]);
+    expect(await waitForScene(prompt, revised.text)).toMatchObject({ throughMessageId: 3 });
+    await updateHistory(pendingEdit.revision, [player]);
+    expect(await waitForScene(prompt, player.text)).toMatchObject({ throughMessageId: 1 });
+    expect(calls).toEqual([
+      { text: original.text, awaitingReply: false },
+      { text: variant.text, awaitingReply: false },
+      { text: 'В архиве.', awaitingReply: false },
+      { text: revised.text, awaitingReply: true },
+      { text: player.text, awaitingReply: true },
+    ]);
+  } finally {
+    mock.mockRestore();
+  }
+}, 10_000);
+
+test('keeps legacy trigger behavior and runs regeneration separately from new replies', async () => {
+  await restartWithSceneWorker();
+  const cookie = createTestSession('worker-regeneration-owner');
+  await saveGenerationPreset(cookie, 'openai', 'worker-regeneration-key');
+  await updateSceneWorker(cookie, { enabled: true });
+  const worker = await firstWorker(cookie);
+  db.query('UPDATE workers SET triggers_json = ? WHERE id = ?').run(
+    JSON.stringify({ beforeReply: true, afterReply: false, regenerate: true, variantChanged: false }), worker.id);
+  expect((await firstWorker(cookie)).triggers).toEqual({
+    beforeReply: true, afterReply: false, beforeRegenerate: true, afterRegenerate: false, variantChanged: false, historyEdited: true,
+  });
+  expect((await updateFirstWorker(cookie, { triggers: { regenerate: true, beforeRegenerate: false } })).status).toBe(400);
+  expect((await updateSceneWorker(cookie, {
+    triggers: { beforeReply: false, afterRegenerate: true, historyEdited: false },
+  })).workers[0]?.triggers).toEqual({
+    beforeReply: false, afterReply: false, beforeRegenerate: true, afterRegenerate: true, variantChanged: false, historyEdited: false,
+  });
+
+  const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const path = `/chats/${chat.id}`;
+  const player = { id: 1, role: 'user', text: 'Ищу Иру.', time: 1 } satisfies ChatMessage;
+  const original = { id: 2, role: 'assistant', text: 'Ира ждёт у причала.', time: 2 } satisfies ChatMessage;
+  const variant = { ...original, text: 'Ира ждёт на башне.', time: 3 };
+  const save = async (revision: number, messages: ChatMessage[], replaceId?: number) => {
+    const response = await request(path, { method: 'PUT', cookie, body: { revision, messages, replaceId } });
+    expect(response.status).toBe(200);
+    return response.json() as Promise<SavedChat>;
+  };
+  const prompt = async (revision: number, replaceId?: number) => {
+    const response = await request(`${path}/reply-prompt`, { method: 'POST', cookie, body: { revision, replaceId } });
+    expect(response.status).toBe(200);
+    return response.json() as Promise<ActiveChatInstruction>;
+  };
+  const called: string[] = [];
+  const mock = mockGeneration((_url, init) => {
+    const { messages } = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+    const text = JSON.parse(messages[1]!.content).dialogue.at(-1).text as string;
+    called.push(text);
+    return sceneCompletion({ ...harborScene, location: text });
+  });
+  try {
+    const pending = await save(chat.revision, [player]);
+    expect((await prompt(pending.revision)).scenes).toBeUndefined();
+    const replied = await save(pending.revision, [player, original]);
+    expect(await firstWorker(cookie)).toMatchObject({ queued: 0, running: 0 });
+    expect(called).toEqual([]);
+    expect((await prompt(replied.revision, original.id)).scenes?.[0]).toMatchObject({ throughMessageId: player.id });
+    await save(replied.revision, [player, variant], original.id);
+    const preview = async () => (await request(`/settings/instructions/active?chat=${chat.id}`, { cookie })).json() as Promise<ActiveChatInstruction>;
+    expect(await waitForScene(preview, variant.text)).toMatchObject({ throughMessageId: variant.id });
+    expect(called).toEqual([player.text, variant.text]);
   } finally {
     mock.mockRestore();
   }
@@ -1677,16 +1774,107 @@ test('continues the reply when the before-worker wait expires and lets the queue
     budget.abort();
     const response = await pending;
     expect(response.status).toBe(200);
-    expect((await response.json() as ActiveChatInstruction).scene).toBeUndefined();
+    expect((await response.json() as ActiveChatInstruction).scenes).toBeUndefined();
     release.resolve();
     const prompt = async () => (await request(`/settings/instructions/active?chat=${chat.id}`, { cookie })).json() as Promise<ActiveChatInstruction>;
-    expect(await waitForScene(prompt, 'Гавань')).toEqual({ throughMessageId: 1, state: harborScene });
+    expect(await waitForScene(prompt, 'Гавань')).toMatchObject({ throughMessageId: 1, state: harborScene });
   } finally {
     release.resolve();
     clock.mockRestore();
     mock.mockRestore();
   }
 });
+
+test('runs three independent workers within one before-reply budget and isolates edits and deletion', async () => {
+  await restartWithSceneWorker();
+  const cookie = createTestSession('worker-library-owner');
+  const other = createTestSession('worker-library-other');
+  const nameAndFields = [
+    { name: 'Инвентарь', key: 'inventory' },
+    { name: 'Обещания', key: 'promises' },
+    { name: 'Отношения', key: 'relationships' },
+  ];
+  await saveGenerationPreset(cookie, 'openai', 'worker-library-key');
+  for (const { name, key } of nameAndFields) {
+    const response = await createWorker(cookie, {
+      name, enabled: true, mode: 'custom', instruction: `Track only ${key}.`,
+      triggers: { beforeReply: true, afterReply: key === 'inventory' },
+    });
+    expect(response.status).toBe(201);
+  }
+  const { workers } = await readWorkers(cookie);
+  expect(new Set(workers.map(({ id }) => id)).size).toBe(3);
+  const [inventory, promises, relationships] = workers as [typeof workers[number], typeof workers[number], typeof workers[number]];
+  expect((await mutateWorker(other, promises.id, promises.revision, { name: 'Чужой' })).status).toBe(404);
+  expect((await mutateWorker(cookie, promises.id, promises.revision + 1, { name: 'Старая версия' })).status).toBe(409);
+  const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const path = `/chats/${chat.id}`;
+  const player = { id: 1, role: 'user', text: 'Проверяю снаряжение.', time: 1 };
+  const saved = await (await request(path, { method: 'PUT', cookie, body: { revision: chat.revision, messages: [player] } })).json() as SavedChat;
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const runs: string[] = [];
+  const mock = mockGeneration(async (_url, init) => {
+    const { messages } = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+    const worker = nameAndFields.find(({ key }) => messages[0]!.content.includes(`Track only ${key}.`));
+    if (!worker) throw new Error('Expected an independent worker instruction');
+    runs.push(worker.key);
+    if (runs.length === 3) started.resolve();
+    if (worker.key === 'relationships') await release.promise;
+    return sceneCompletion({ [worker.key]: worker.name });
+  });
+  let waits = 0;
+  const budget = new AbortController();
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  const clock = spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+    if (ms !== sceneWorkerBeforeWaitSeconds * 1000) return timeout(ms);
+    waits++;
+    return budget.signal;
+  });
+  const preview = async () => (await request(`/settings/instructions/active?chat=${chat.id}`, { cookie })).json() as Promise<ActiveChatInstruction>;
+  try {
+    const pending = request(`${path}/reply-prompt`, { method: 'POST', cookie, body: { revision: saved.revision } });
+    await Promise.race([started.promise, Bun.sleep(2000).then(() => { throw new Error('Three workers did not run concurrently'); })]);
+    await waitForScene(preview, (state) => sceneSnapshotData(state).promises === 'Обещания');
+    budget.abort();
+    const response = await pending;
+    expect(response.status).toBe(200);
+    expect(waits).toBe(1);
+    expect((await response.json() as ActiveChatInstruction).scenes).toEqual(nameAndFields.slice(0, 2).map(({ name, key }, index) => ({
+      workerId: workers[index]!.id, workerName: name, state: { fields: { [key]: name } }, throughMessageId: 1,
+    })));
+    release.resolve();
+    await waitForScene(preview, (state) => sceneSnapshotData(state).relationships === 'Отношения');
+    const details = await request(`${path}/workers?details=1`, { cookie });
+    expect(await details.json()).toMatchObject({ workers: nameAndFields.map(({ name, key }, index) => ({
+      id: workers[index]!.id, name, type: 'scene', phase: 'idle', snapshot: { state: { fields: { [key]: name } } },
+    })) });
+
+    const after = await request(path, { method: 'PUT', cookie, body: { revision: saved.revision, messages: [
+      player, { id: 2, role: 'assistant', text: 'В сумке ключ.', time: 2 },
+    ] } });
+    expect(after.status).toBe(200);
+    for (let attempt = 0; attempt < 40 && (await preview()).scenes?.[0]?.throughMessageId !== 2; attempt++) await Bun.sleep(50);
+    expect((await preview()).scenes?.map(({ throughMessageId }) => throughMessageId)).toEqual([2, 1, 1]);
+    expect(runs.slice(3)).toEqual(['inventory']);
+
+    expect((await mutateWorker(cookie, inventory.id, inventory.revision, { enabled: false })).status).toBe(200);
+    expect((await mutateWorker(cookie, promises.id, promises.revision, { name: 'Договорённости' })).status).toBe(200);
+    expect((await mutateWorker(cookie, relationships.id, relationships.revision, {}, 'DELETE')).status).toBe(200);
+    expect((await preview()).scenes).toEqual([{
+      workerId: promises.id, workerName: 'Договорённости', throughMessageId: 1, state: { fields: { promises: 'Обещания' } },
+    }]);
+    expect((await readWorkers(cookie)).workers.map(({ name, enabled }) => ({ name, enabled }))).toEqual([
+      { name: 'Инвентарь', enabled: false }, { name: 'Договорённости', enabled: true },
+    ]);
+    expect(db.query('SELECT count(*) AS count FROM worker_results WHERE worker_id = ?').get(relationships.id)).toEqual({ count: 0 });
+  } finally {
+    budget.abort();
+    release.resolve();
+    clock.mockRestore();
+    mock.mockRestore();
+  }
+}, 10_000);
 
 test('counts the rendered chat draft with OpenRouter and falls back for a custom model alias', async () => {
   const cookie = createTestSession('token-count-owner');

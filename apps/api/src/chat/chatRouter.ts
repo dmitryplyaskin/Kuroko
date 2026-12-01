@@ -18,15 +18,15 @@ import { isToolCallId, isToolName } from '../llm/readLlmRequest';
 import type { createChatStore } from './chatStore';
 import type { createChatStatus } from './chatStatus';
 import { GmReplyError, type createGmReply } from './gmReply';
-import type { createSceneWorker } from './sceneWorker';
+import type { createWorkerRuntime } from './workerRuntime';
 
 export function createChatRouter(
   store: ReturnType<typeof createChatStore>, gmReply: ReturnType<typeof createGmReply>, status: ReturnType<typeof createChatStatus>,
   countTokens: (userId: number, chat: SavedChat, draft: string, signal: AbortSignal) => Promise<ChatTokenCount>,
   archivedTokens: (userId: number, chat: SavedChat, signal: AbortSignal) => Promise<ChatLogTokenBreakdowns>,
   preparePrompt: ReturnType<typeof createChatPrompt>,
-  beforeReply: ReturnType<typeof createSceneWorker>['beforeReply'],
-  workerStatus: ReturnType<typeof createSceneWorker>['statusForChat'],
+  beforeReply: ReturnType<typeof createWorkerRuntime>['beforeReply'],
+  workerStatus: ReturnType<typeof createWorkerRuntime>['statusForChat'],
 ) {
   const router = Router();
   const activeGmTurns = new Set<string>();

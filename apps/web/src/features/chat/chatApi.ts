@@ -7,7 +7,7 @@ import { readSubagentResultName, type DelegateTaskApiRequest, type DelegateTaskE
 import type { ChatWorkersStatus } from '@kuroko/contracts/workers';
 import { createSubagentBatch, runToolCall, toolDeclarations } from '@kuroko/tool-runtime';
 import { chatInstructionActivity, chatSceneActivity, createChatActivity, recordModelRequest } from '@kuroko/tool-runtime/chatActivity';
-import { toLlmMessages, withChatInstruction, withChatScene } from '@kuroko/tool-runtime/chatHistory';
+import { toLlmMessages, withChatInstruction, withChatScenes } from '@kuroko/tool-runtime/chatHistory';
 import type { ActiveSession } from '../../platform/session/model';
 import { sessionRequest, sessionResponse } from '../../platform/session/request';
 import { ApiError, errorCode } from '../../shared/http/api';
@@ -58,8 +58,8 @@ export function readChatPrompt(session: ActiveSession, chatId: string, signal: A
   return sessionRequest<ActiveChatInstruction>(session, `/settings/instructions/active?${query}`, { signal });
 }
 
-export function chatPromptMessages({ text, messages, scene }: ActiveChatInstruction, fallback: ChatSnapshot['messages']): LlmMessage[] {
-  return withChatInstruction(text, withChatScene(scene, messages ?? toLlmMessages(fallback)));
+export function chatPromptMessages({ text, messages, scenes }: ActiveChatInstruction, fallback: ChatSnapshot['messages']): LlmMessage[] {
+  return withChatInstruction(text, withChatScenes(scenes, messages ?? toLlmMessages(fallback)));
 }
 
 const maxToolRounds = 16;
@@ -90,7 +90,7 @@ export async function streamChatReply(
   const prompt = await chatApi.replyPrompt(session, chatId, { revision, replaceId }, signal);
   const history = chatPromptMessages(prompt, messages);
   if (prompt.text) onActivity(chatInstructionActivity(prompt.text));
-  if (prompt.scene) onActivity(chatSceneActivity(prompt.scene));
+  prompt.scenes?.forEach((scene, index) => onActivity(chatSceneActivity(scene, index)));
   const savedCalls = messages.flatMap(({ toolCalls }) => toolCalls ?? []);
   const toolCalls: ChatToolCall[] = [];
   const recordedIds = new Set(savedCalls.map(({ id }) => id));

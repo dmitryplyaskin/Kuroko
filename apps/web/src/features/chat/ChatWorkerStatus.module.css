@@ -1,9 +1,16 @@
 .worker { display: grid; gap: 8px; min-inline-size: 0; padding: 12px; }
 .worker + .worker { border-block-start: 1px solid var(--kr-border); }
-.workerHeading, .snapshotHeading { display: grid; gap: 4px; }
+.workerHeading { display: grid; gap: 4px; }
+.workerHeading h3 { overflow-wrap: anywhere; }
 .phase, .snapshotHeading time { color: var(--kr-muted); }
 .phase[data-failed], .worker .error { color: var(--kr-danger); }
-.snapshot { display: grid; gap: 12px; padding-block-start: 8px; border-block-start: 1px solid var(--kr-border); }
-.snapshotHeading span { font-weight: 600; }
+.snapshot { min-inline-size: 0; border: 1px solid var(--kr-border); border-radius: var(--kr-radius-control); }
+.snapshotHeading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 8px; list-style: none; cursor: pointer; }
+.snapshotHeading:hover { background: var(--kr-hover); }
+.snapshotHeading::-webkit-details-marker { display: none; }
+.snapshotHeading svg { flex: none; color: var(--kr-muted); }
+.snapshot[open] .snapshotHeading svg { rotate: 180deg; }
+.snapshotHeading time { margin-inline-start: auto; }
+.snapshotBody { padding: 8px; border-block-start: 1px solid var(--kr-border); }
 .footer { padding: 10px 12px; border-block-start: 1px solid var(--kr-border); }
 .footer a { color: var(--kr-accent); }

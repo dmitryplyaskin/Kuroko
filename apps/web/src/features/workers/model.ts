@@ -1,26 +1,33 @@
-import { sceneWorkerInstructionLimit, type SceneTrackingMode, type SceneWorkerUpdate, type WorkersState } from '@kuroko/contracts/workers';
-import { combine, createEffect, createEvent, createStore, merge, sample } from 'effector';
+import { defaultSceneWorkerTriggers, type SavedWorker, type WorkerDraft, type WorkerUpdate, type WorkersState } from '@kuroko/contracts/workers';
+import { createEffect, createEvent, createStore, merge, sample } from 'effector';
 import { $activeSession, inActiveSession, protectedRequestFailed, sessionEnded, sessionStarted, type ActiveSession } from '../../platform/session/model';
 import { sessionRequest } from '../../platform/session/request';
 import { errorCode, type ErrorCode } from '../../shared/http/api';
 
 const path = '/settings/workers';
-type Action = { kind: 'load'; foreground: boolean } | { kind: 'update'; change: SceneWorkerUpdate } | { kind: 'retry' };
+type Action = { kind: 'load'; foreground: boolean } |
+  { kind: 'create'; draft: WorkerDraft } |
+  { kind: 'update'; id: string; revision: number; change: WorkerUpdate; closeEditor?: boolean } |
+  { kind: 'remove'; id: string; revision: number } |
+  { kind: 'retry'; id: string };
+export type WorkerMutation = Exclude<Action, { kind: 'load' }>;
 type Request = { session: ActiveSession; action: Action };
 
 export const workersOpened = createEvent();
 export const workersPollRequested = createEvent();
-export const sceneWorkerChanged = createEvent<SceneWorkerUpdate>();
-export const sceneWorkerRetryRequested = createEvent();
-export const sceneInstructionEdited = createEvent<string>();
-export const sceneTrackingModeEdited = createEvent<SceneTrackingMode>();
-export const sceneInstructionDiscarded = createEvent();
-export const sceneInstructionSaveRequested = createEvent();
+export const workerEditorOpened = createEvent<SavedWorker | undefined>();
+export const workerEditorClosed = createEvent();
+export const workerDraftChanged = createEvent<Partial<WorkerDraft>>();
+export const workerDraftDiscarded = createEvent();
+export const workerActionRequested = createEvent<WorkerMutation>();
 
 const requestFx = createEffect(({ session, action }: Request) => {
-  if (action.kind === 'update') return sessionRequest<WorkersState>(session, `${path}/scene`, { method: 'PUT', body: action.change });
-  if (action.kind === 'retry') return sessionRequest<WorkersState>(session, `${path}/scene/retry`, { method: 'POST' });
-  return sessionRequest<WorkersState>(session, path);
+  if (action.kind === 'load') return sessionRequest<WorkersState>(session, path);
+  if (action.kind === 'create') return sessionRequest<WorkersState>(session, path, { method: 'POST', body: action.draft });
+  const endpoint = `${path}/${encodeURIComponent(action.id)}`;
+  if (action.kind === 'retry') return sessionRequest<WorkersState>(session, `${endpoint}/retry`, { method: 'POST' });
+  if (action.kind === 'remove') return sessionRequest<WorkersState>(session, endpoint, { method: 'DELETE', body: { revision: action.revision } });
+  return sessionRequest<WorkersState>(session, endpoint, { method: 'PUT', body: { ...action.change, revision: action.revision } });
 });
 
 const sessions = [sessionStarted, sessionEnded];
@@ -35,43 +42,29 @@ export const $workersState = createStore<WorkersState | null>(null).on(done, (_,
 export const $workersError = createStore<ErrorCode | null>(null)
   .on(requestFx, (error, { action }) => action.kind === 'load' && !action.foreground ? error : null)
   .on(failed, (error, { params: { action }, error: failure }) => action.kind === 'load' && !action.foreground ? error : errorCode(failure))
-  .reset(...sessions);
-export const $workersBusy = $request.map((request) => {
-  const action = request?.action;
-  if (action?.kind === 'update') return action.change.instruction === undefined && action.change.mode === undefined ? 'update' : 'instruction';
-  return action?.kind === 'retry' ? 'retry' : null;
-});
+  .reset(workerEditorOpened, workerEditorClosed, workerDraftDiscarded, ...sessions);
+export const $workersBusy = $request.map((request) => request?.action.kind === 'load' ? null : request?.action.kind ?? null);
 
-const instructionSaved = done.filter({ fn: ({ params: { action } }) => action.kind === 'update' &&
-  (action.change.instruction !== undefined || action.change.mode !== undefined) });
-const $instructionEdit = createStore<string | null>(null)
-  .on(sceneInstructionEdited, (_, text) => text)
-  .on(instructionSaved, (edit, { result }) => edit?.trim() === result.scene.instruction ? null : edit)
-  .reset(sceneInstructionDiscarded, ...sessions);
-export const $sceneInstruction = combine($workersState, $instructionEdit, (state, edit) => edit ?? state?.scene.instruction ?? '');
-const $modeEdit = createStore<SceneTrackingMode | null>(null)
-  .on(sceneTrackingModeEdited, (_, mode) => mode)
-  .on(instructionSaved, (edit, { result }) => edit === result.scene.mode ? null : edit)
-  .reset(sceneInstructionDiscarded, ...sessions);
-const $savedMode = $workersState.map((state): SceneTrackingMode => state?.scene.mode ?? (state?.scene.instruction ? 'custom' : 'standard'));
-export const $sceneTrackingMode = combine($savedMode, $modeEdit, (saved, edit) => edit ?? saved);
-export const $sceneInstructionDirty = combine($workersState, $savedMode, $sceneTrackingMode, $sceneInstruction,
-  (state, savedMode, mode, draft) => Boolean(state && (mode !== savedMode || draft.trim() !== state.scene.instruction)));
-export const $sceneTrackingValid = combine($sceneTrackingMode, $sceneInstruction, (mode, instruction) =>
-  (mode === 'standard' || Boolean(instruction.trim())) && instruction.length <= sceneWorkerInstructionLimit && instruction.isWellFormed());
-export const $sceneInstructionSaved = createStore(false).on(instructionSaved, () => true)
-  .reset(sceneInstructionEdited, sceneTrackingModeEdited, sceneInstructionDiscarded, workersOpened, ...sessions);
-
-const submitInstruction = sample({ clock: sceneInstructionSaveRequested,
-  source: { draft: $sceneInstruction, mode: $sceneTrackingMode, dirty: $sceneInstructionDirty, valid: $sceneTrackingValid },
-  filter: ({ dirty, valid }) => dirty && valid,
-  fn: ({ draft, mode }): SceneWorkerUpdate => ({ mode, instruction: draft.trim() }) });
+const finishedEditing = done.filter({ fn: ({ params: { action } }) => action.kind === 'create' ||
+  action.kind === 'remove' || (action.kind === 'update' && Boolean(action.closeEditor)) });
+export const $workerEditing = createStore<{ saved?: SavedWorker; initial: WorkerDraft; draft: WorkerDraft } | null>(null)
+  .on(workerEditorOpened, (_, saved) => {
+    const initial: WorkerDraft = saved
+      ? { name: saved.name, type: saved.type, enabled: saved.enabled, presetId: saved.presetId,
+        mode: saved.mode, instruction: saved.instruction, triggers: saved.triggers }
+      : { name: '', type: 'scene', enabled: false, presetId: null, mode: 'standard', instruction: '', triggers: defaultSceneWorkerTriggers };
+    return { saved, initial, draft: initial };
+  })
+  .on(workerDraftChanged, (editing, change) => editing && ({ ...editing, draft: { ...editing.draft, ...change } }))
+  .on(workerDraftDiscarded, (editing) => editing && ({ ...editing, draft: editing.initial }))
+  .reset(workerEditorClosed, finishedEditing, ...sessions);
+export const $workerEditorDirty = $workerEditing.map((editing) =>
+  Boolean(editing && JSON.stringify(editing.initial) !== JSON.stringify(editing.draft)));
 
 const requested = merge<Action>([
   workersOpened.map(() => ({ kind: 'load', foreground: true })),
   workersPollRequested.map(() => ({ kind: 'load', foreground: false })),
-  merge([sceneWorkerChanged, submitInstruction]).map((change) => ({ kind: 'update', change })),
-  sceneWorkerRetryRequested.map(() => ({ kind: 'retry' })),
+  workerActionRequested,
 ]);
 
 sample({ clock: requested, source: { session: $activeSession, request: $request, state: $workersState },

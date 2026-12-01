@@ -13,7 +13,7 @@ import { PromptTemplateError, type createPromptRenderer } from '../instructions/
 import type { createPersonaBindingsStore } from '../personas/personaBindingsStore';
 import type { createPersonaStore } from '../personas/personaStore';
 import { defaultChatTitle, lastMessagePreview } from './chatSummary';
-import type { createSceneWorker } from './sceneWorker';
+import type { createWorkerRuntime } from './workerRuntime';
 
 type SummaryRow = Omit<ChatSummary, 'realmId'> & { realmId: string | null };
 type ListRow = SummaryRow & { realmTitle: string | null; realmHasAvatar: 0 | 1; lastMessage: string };
@@ -31,7 +31,7 @@ export function createChatStore(
   chatTemplate: ReturnType<typeof createChatTemplate>,
   personas: Pick<ReturnType<typeof createPersonaStore>, 'avatar' | 'find' | 'select' | 'selection'>,
   bindings: Pick<ReturnType<typeof createPersonaBindingsStore>, 'forNewChat' | 'forSavedChat'>,
-  scheduleScene: ReturnType<typeof createSceneWorker>['schedule'],
+  scheduleScene: ReturnType<typeof createWorkerRuntime>['schedule'],
 ) {
   const list = db.query<ListRow, [number]>(`
     SELECT chats.id, coalesce(chats.custom_title, chats.title) AS title, chats.created_at AS createdAt,

@@ -6,8 +6,9 @@ export function chatInstructionActivity(instruction: string): ChatActivityEntry 
   return { id: '0', kind: 'instruction', status: 'completed', time: Date.now(), details };
 }
 
-export function chatSceneActivity({ state, throughMessageId }: ChatSceneContext): ChatActivityEntry {
-  return { id: '0/1', kind: 'scene', status: 'completed', time: Date.now(), details: { state: sceneSnapshotData(state), throughMessageId } };
+export function chatSceneActivity({ workerId, workerName, state, throughMessageId }: ChatSceneContext, index: number): ChatActivityEntry {
+  return { id: `0/${index + 1}`, name: workerName, kind: 'scene', status: 'completed', time: Date.now(),
+    details: { workerId, state: sceneSnapshotData(state), throughMessageId } };
 }
 
 export function createChatActivity<T>(report: (entry: ChatActivityEntry) => T) {

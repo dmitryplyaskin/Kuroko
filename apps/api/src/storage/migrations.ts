@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { realmFilterKey, realmTagKeys } from '../realms/realmFilterKeys';
 import { defaultChatTitle, lastMessagePreview } from '../chat/chatSummary';
 
-const latestVersion = 42;
+const latestVersion = 43;
 
 function migrateChatSummaries(db: Database) {
   db.exec(`
@@ -566,6 +566,69 @@ export function migrateDatabase(db: Database, vaultKey: Buffer) {
     if (version < 42) db.exec(`
       ALTER TABLE scene_worker_settings ADD COLUMN tracking_mode TEXT NOT NULL DEFAULT 'standard' CHECK (tracking_mode IN ('standard', 'custom'));
       UPDATE scene_worker_settings SET tracking_mode = 'custom' WHERE instruction <> '';
+    `);
+
+    if (version < 43) db.exec(`
+      CREATE TABLE workers (
+        id TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1,
+        generation INTEGER NOT NULL DEFAULT 0,
+        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+        preset_id TEXT REFERENCES connection_presets(id) ON DELETE SET NULL,
+        tracking_mode TEXT NOT NULL CHECK (tracking_mode IN ('standard', 'custom')),
+        instruction TEXT NOT NULL,
+        triggers_json TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX workers_owner ON workers (user_id);
+      CREATE INDEX workers_preset ON workers (preset_id);
+      CREATE TABLE worker_jobs (
+        worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+        chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+        source_key TEXT NOT NULL,
+        message_count INTEGER NOT NULL,
+        run_at INTEGER NOT NULL,
+        lease TEXT,
+        failures INTEGER NOT NULL DEFAULT 0,
+        failure_code TEXT,
+        job_trigger TEXT NOT NULL,
+        PRIMARY KEY (worker_id, chat_id)
+      ) STRICT;
+      CREATE INDEX worker_jobs_due ON worker_jobs (run_at) WHERE failure_code IS NULL;
+      CREATE INDEX worker_jobs_chat ON worker_jobs (chat_id);
+      CREATE TABLE worker_results (
+        worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+        chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+        source_key TEXT NOT NULL,
+        message_count INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        state_json TEXT NOT NULL,
+        instruction_key TEXT NOT NULL,
+        PRIMARY KEY (worker_id, chat_id, source_key)
+      ) STRICT;
+      CREATE INDEX worker_results_chat ON worker_results (chat_id);
+      INSERT INTO workers (id, user_id, name, type, enabled, preset_id, generation, tracking_mode, instruction, triggers_json)
+      SELECT lower(hex(randomblob(16))), owners.user_id, 'Состояние сцены', 'scene', coalesce(settings.enabled, 0),
+        settings.preset_id, coalesce(settings.generation, 0), coalesce(settings.tracking_mode, 'standard'),
+        coalesce(settings.instruction, ''), coalesce(settings.triggers_json, '{}')
+      FROM (
+        SELECT user_id FROM scene_worker_settings
+        UNION SELECT chat.user_id FROM chats AS chat JOIN chat_scene_jobs AS job ON job.chat_id = chat.id
+        UNION SELECT chat.user_id FROM chats AS chat JOIN chat_scene_states AS result ON result.chat_id = chat.id
+      ) AS owners LEFT JOIN scene_worker_settings AS settings ON settings.user_id = owners.user_id;
+      INSERT INTO worker_jobs (worker_id, chat_id, source_key, message_count, run_at, failures, failure_code, job_trigger)
+      SELECT worker.id, job.chat_id, job.source_key, job.message_count,
+        CASE WHEN job.lease IS NULL THEN job.run_at ELSE 0 END, job.failures, job.failure_code, job.job_trigger
+      FROM chat_scene_jobs AS job JOIN chats AS chat ON chat.id = job.chat_id JOIN workers AS worker ON worker.user_id = chat.user_id;
+      INSERT INTO worker_results (worker_id, chat_id, source_key, message_count, created_at, state_json, instruction_key)
+      SELECT worker.id, result.chat_id, result.source_key, result.message_count, result.created_at, result.state_json, result.instruction_key
+      FROM chat_scene_states AS result JOIN chats AS chat ON chat.id = result.chat_id JOIN workers AS worker ON worker.user_id = chat.user_id
+      ORDER BY result.rowid;
+      DROP TABLE chat_scene_jobs;
+      DROP TABLE chat_scene_states;
+      DROP TABLE scene_worker_settings;
     `);
 
     if (version < latestVersion) db.exec(`PRAGMA user_version = ${latestVersion}`);

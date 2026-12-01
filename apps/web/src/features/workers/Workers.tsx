@@ -1,121 +1,258 @@
-import { isSceneTrackingMode, sceneWorkerBeforeWaitSeconds, sceneWorkerInstructionLimit } from '@kuroko/contracts/workers';
-import { Alert, Button, Checkbox, NativeSelect, Switch, Textarea } from '@mantine/core';
-import { useUnit } from 'effector-react';
-import { useEffect, useId } from 'react';
-import { useI18n } from '../../shared/i18n/i18n';
 import {
-  $sceneInstruction, $sceneInstructionDirty, $sceneInstructionSaved, $sceneTrackingMode, $sceneTrackingValid, $workersBusy, $workersError, $workersState,
-  sceneInstructionDiscarded, sceneInstructionEdited, sceneInstructionSaveRequested, sceneTrackingModeEdited,
-  sceneWorkerChanged, sceneWorkerRetryRequested, workersOpened, workersPollRequested,
+  isSceneTrackingMode, readWorkerName, sceneWorkerBeforeWaitSeconds, sceneWorkerInstructionLimit,
+  workerNameLimit, workerTypes, type SavedWorker, type SceneWorkerTriggers, type WorkerDraft, type WorkersState,
+} from '@kuroko/contracts/workers';
+import { Alert, Button, Checkbox, Modal, NativeSelect, Switch, Tabs, Textarea, TextInput } from '@mantine/core';
+import { useUnit } from 'effector-react';
+import { Plus, Trash2, Workflow } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { $activeSession } from '../../platform/session/model';
+import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
+import type { ErrorCode } from '../../shared/http/api';
+import { useI18n } from '../../shared/i18n/i18n';
+import library from '../../shared/library/Library.module.css';
+import { LibraryBackButton } from '../../shared/library/LibraryControls';
+import {
+  $workerEditing, $workerEditorDirty, $workersBusy, $workersError, $workersState, workerActionRequested, workerDraftChanged,
+  workerDraftDiscarded, workerEditorClosed, workerEditorOpened,
+  workersOpened, workersPollRequested, type WorkerMutation,
 } from './model';
 import { SceneWorkerResults } from './SceneWorkerResults';
 import classes from './Workers.module.css';
 
-const triggers = ['beforeReply', 'afterReply', 'regenerate', 'variantChanged', 'historyEdited'] as const;
+const triggerGroups = [
+  { name: 'reply', events: ['beforeReply', 'afterReply'] },
+  { name: 'regeneration', events: ['beforeRegenerate', 'afterRegenerate'] },
+  { name: 'history', events: ['variantChanged', 'historyEdited'] },
+] as const;
 
 export default function Workers() {
-  const { t } = useI18n();
-  return <>
-    <header className="page-heading">
-      <h1 tabIndex={-1}>{t('workers.label')}</h1>
-      <p>{t('workers.description')}</p>
-    </header>
-    <SceneWorkerPanel />
-  </>;
-}
-
-function SceneWorkerPanel() {
-  const { t, number, date } = useI18n();
-  const { state, error, busy, open, poll, change, retry } = useUnit({
-    state: $workersState, error: $workersError, busy: $workersBusy, open: workersOpened, poll: workersPollRequested,
-    change: sceneWorkerChanged, retry: sceneWorkerRetryRequested,
+  const { t, date, number } = useI18n();
+  const { state, error, busy, editing, session, open, poll, edit, close, changeDraft, request } = useUnit({
+    state: $workersState, error: $workersError, busy: $workersBusy, editing: $workerEditing, session: $activeSession,
+    open: workersOpened, poll: workersPollRequested, edit: workerEditorOpened, close: workerEditorClosed,
+    changeDraft: workerDraftChanged, request: workerActionRequested,
   });
-  const title = useId();
-  const activity = useId();
+  const page = useRef<HTMLElement>(null);
   useEffect(() => {
     open();
     const timer = window.setInterval(() => { if (!document.hidden) poll(); }, 3000);
     return () => window.clearInterval(timer);
-  }, [open, poll]);
+  }, [open, poll, session]);
+  const editorKey = editing ? editing.saved?.id ?? 'new' : null;
+  useEffect(() => { page.current?.querySelector('h1')?.focus(); }, [editorKey]);
 
-  if (!state) return error ? <div className={classes.feedback}>
-    <p role="alert">{t(`error.${error}`)}</p><Button variant="default" onClick={() => open()}>{t('common.retryLoad')}</Button>
-  </div> : <output>{t('workers.loading')}</output>;
+  return <section ref={page} className={classes.page} aria-labelledby="workers-title">
+    {editing && state ? <WorkerEditor key={editorKey} state={state} initial={editing.saved} draft={editing.draft}
+      busy={busy} error={error} close={close} changeDraft={changeDraft} request={request} /> : <>
+      <header className={`page-heading ${classes.libraryHeading}`}>
+        <div>
+          <h1 id="workers-title" tabIndex={-1}>{t('workers.label')}</h1>
+          <p>{t('workers.description')}</p>
+        </div>
+        {state && <Button leftSection={<Plus size={16} aria-hidden="true" />} disabled={Boolean(busy)}
+          onClick={() => edit(undefined)}>{t('workers.create')}</Button>}
+      </header>
+      {error && <div className={classes.feedback}>
+        <p role="alert">{t(`error.${error}`)}</p>
+        <Button variant="default" onClick={() => open()}>{t('common.retryLoad')}</Button>
+      </div>}
+      {state ? <div className={library['library-panel']}>
+        {state.workers.length ? <ul className={library['library-list']} aria-label={t('workers.label')}>
+          {state.workers.map((worker) => <li className={classes.row} key={worker.id}>
+            <div className={classes.rowIcon}><Workflow size={20} aria-hidden="true" /></div>
+            <div className={classes.rowName}>
+              <h2><bdi>{worker.name}</bdi></h2>
+              <div className={classes.rowMeta}>
+                <span>{t(`workers.type.${worker.type}`)}</span>
+                {worker.failed > 0 ? <span className={classes.failed}>{t('workers.failedCount', { count: number.format(worker.failed) })}</span>
+                  : worker.running > 0 ? <span>{t('workers.runningCount', { count: number.format(worker.running) })}</span>
+                  : worker.queued > 0 ? <span>{t('workers.queuedCount', { count: number.format(worker.queued) })}</span>
+                  : worker.enabled && !Object.values(worker.triggers).some(Boolean) ? <span>{t('workers.noEvents')}</span>
+                  : worker.lastCompletedAt === null ? <span>{t('workers.noResultsYet')}</span>
+                  : <time dateTime={new Date(worker.lastCompletedAt).toISOString()}>{date.format(worker.lastCompletedAt)}</time>}
+              </div>
+            </div>
+            <div className={classes.rowActions}>
+              <Switch label={t(worker.enabled ? 'workers.enabled' : 'workers.disabled')} aria-label={t('workers.enabledNamed', { name: worker.name })}
+                checked={worker.enabled} disabled={Boolean(busy)} onChange={({ currentTarget }) =>
+                  request({ kind: 'update', id: worker.id, revision: worker.revision, change: { enabled: currentTarget.checked } })} />
+              <Button variant="default" aria-label={t('workers.editNamed', { name: worker.name })}
+                disabled={Boolean(busy)} onClick={() => edit(worker)}>{t('workers.edit')}</Button>
+            </div>
+          </li>)}
+        </ul> : <p className={`${library['library-message']} ${classes.empty}`}>{t('workers.empty')}</p>}
+      </div> : !error && <output>{t('workers.loading')}</output>}
+    </>}
+  </section>;
+}
 
-  const { scene } = state;
+function WorkerEditor({ state, initial, draft, busy, error, close, changeDraft, request }: {
+  state: WorkersState; initial?: SavedWorker; draft: WorkerDraft; busy: 'create' | 'update' | 'remove' | 'retry' | null; error: ErrorCode | null;
+  close: () => void; changeDraft: (change: Partial<WorkerDraft>) => void; request: (action: WorkerMutation) => void;
+}) {
+  const { t } = useI18n();
+  const { dirty, discard } = useUnit({ dirty: $workerEditorDirty, discard: workerDraftDiscarded });
+  const [dialog, setDialog] = useState<'leave' | 'discard' | 'delete' | null>(null);
+  const [view, setView] = useState<string | null>('settings');
+  const formId = useId();
+  const overview = useId();
+  const worker = state.workers.find(({ id }) => id === initial?.id);
   const active = state.presets.find(({ id }) => id === state.activePresetId);
-  const needsPreset = !scene.presetId && !active;
   const presetOptions = [
     { value: '', label: active ? t('workers.activePresetNamed', { name: active.name }) : t('workers.activePreset') },
     ...state.presets.map(({ id, name, model }) => ({ value: id, label: `${name} · ${model}` })),
   ];
+  const name = readWorkerName(draft.name);
+  const valid = name && (draft.mode === 'standard' || draft.instruction.trim());
+  const stale = initial && worker?.revision !== initial.revision;
+  const deleting = busy === 'remove';
 
-  return <article className={classes.worker} aria-labelledby={title}>
-    <div className={classes.settings}>
-      <header className={classes.heading}>
-        <div>
-          <h2 id={title}>{t('workers.scene')}</h2>
-          <p>{t('workers.sceneDescription')}</p>
-        </div>
-        <Switch checked={scene.enabled} disabled={Boolean(busy)} label={t('workers.enableScene')}
-          onChange={({ currentTarget }) => change({ enabled: currentTarget.checked })} />
-      </header>
-      <SceneWorkerResults results={state.recentSceneResults ?? []} />
-      <div className={classes.preset}>
-        <NativeSelect label={t('workers.modelPreset')} value={scene.presetId ?? ''} data={presetOptions}
-          description={t('workers.modelPresetHelp')} disabled={Boolean(busy)}
-          onChange={({ currentTarget }) => change({ presetId: currentTarget.value || null })} />
-        {needsPreset && <p>{t('workers.missingPreset')} <a href="#settings/connection">{t('workers.openConnection')}</a></p>}
-      </div>
-      <fieldset className={classes.triggers}>
-        <legend>{t('workers.triggers')}</legend>
-        <div className={classes.triggerOptions}>
-          {triggers.map((trigger) => <Checkbox key={trigger} color="var(--kr-accent)" label={t(`workers.trigger.${trigger}`)}
-            description={t(`workers.triggerHelp.${trigger}`, { seconds: sceneWorkerBeforeWaitSeconds })}
-            checked={scene.triggers[trigger]} disabled={Boolean(busy)}
-            onChange={({ currentTarget }) => change({ triggers: { [trigger]: currentTarget.checked } })} />)}
-        </div>
-      </fieldset>
-      <SceneInstructionEditor />
-      {error && <Alert color="red" role="alert">{t(`error.${error}`)}</Alert>}
+  const settings = <>
+    {(error || stale) && <Alert className={classes.editorError} color="red" role="alert">
+      {t(`error.${error ?? (worker ? 'worker_conflict' : 'worker_not_found')}`)}
+    </Alert>}
+      <form id={formId} className={classes.settings} onSubmit={(event) => {
+        event.preventDefault();
+        if (!name || !valid || stale || busy || dialog || (initial && !dirty)) return;
+        const { type, ...change } = { ...draft, name };
+        if (initial) request({ kind: 'update', id: initial.id, revision: initial.revision, change, closeEditor: true });
+        else request({ kind: 'create', draft: { ...change, type } });
+      }}>
+        <fieldset className={classes.fields} disabled={Boolean(busy)}>
+          <section className={`${classes.surface} ${classes.overview}`} aria-labelledby={overview}>
+            <div className={classes.sectionHead}>
+              <h2 id={overview}>{t('workers.overview')}</h2>
+              <Switch label={t('workers.enableScene')} checked={draft.enabled} onChange={({ currentTarget: { checked } }) =>
+                changeDraft({ enabled: checked })} />
+            </div>
+            <div className={classes.connectionFields}>
+              <TextInput label={t('workers.name')} value={draft.name} maxLength={workerNameLimit} required
+                onChange={({ currentTarget: { value } }) => changeDraft({ name: value })} />
+              <div className={classes.preset}>
+                <NativeSelect label={t('workers.modelPreset')} value={draft.presetId ?? ''} data={presetOptions}
+                  onChange={({ currentTarget: { value } }) => changeDraft({ presetId: value || null })} />
+                {!draft.presetId && !active && <p>{t('workers.missingPreset')} <a href="#settings/connection">{t('workers.openConnection')}</a></p>}
+              </div>
+            </div>
+            {!initial && <NativeSelect className={classes.workerType} label={t('workers.type')} value={draft.type}
+              data={workerTypes.map((type) => ({ value: type, label: t(`workers.type.${type}`) }))}
+              onChange={({ currentTarget: { value } }) => {
+                const type = workerTypes.find((type) => type === value);
+                if (type) changeDraft({ type });
+              }} />}
+          </section>
+          <WorkerTriggers enabled={draft.enabled} triggers={draft.triggers} onChange={(triggers) => changeDraft({ triggers })} />
+          <WorkerTracking draft={draft} onChange={changeDraft} />
+        </fieldset>
+      </form>
+  </>;
+
+  return <>
+    <div className={classes.editorNav}>
+      <LibraryBackButton label={t('workers.back')} disabled={Boolean(busy)} onClick={() => dirty ? setDialog('leave') : close()} />
     </div>
-    <section className={classes.activity} aria-labelledby={activity}>
-      <h3 id={activity}>{t('workers.activity')}</h3>
-      <dl className={classes.status}>
-        <div><dt>{t('workers.queued')}</dt><dd>{number.format(scene.queued)}</dd></div>
-        <div><dt>{t('workers.running')}</dt><dd>{number.format(scene.running)}</dd></div>
-        <div><dt>{t('workers.failed')}</dt><dd>{number.format(scene.failed)}</dd></div>
-        <div><dt>{t('workers.lastSnapshot')}</dt><dd>{scene.lastCompletedAt === null ? t('workers.noSnapshot') : date.format(scene.lastCompletedAt)}</dd></div>
-      </dl>
-      {scene.lastError && <div className={classes.failure}>
-        <p>{t(`error.${scene.lastError}`)}</p>
-        <Button variant="default" loading={busy === 'retry'} disabled={!scene.enabled || Boolean(busy)}
-          onClick={() => retry()}>{t('workers.retryJobs')}</Button>
+    <header className={`page-heading ${library['library-heading']} ${classes.editorHeading}`}>
+      <div className={classes.editorTitle}>
+        <h1 id="workers-title" tabIndex={-1}>{initial ? <bdi>{initial.name}</bdi> : t('workers.create')}</h1>
+        {initial && <p>{t(`workers.type.${initial.type}`)}</p>}
+      </div>
+      {view === 'settings' && <div className={classes.headingActions}>
+        {initial && <Button type="button" variant="subtle" color="red" disabled={Boolean(stale || busy)}
+          leftSection={<Trash2 size={16} aria-hidden="true" />} onClick={() => setDialog('delete')}>{t('common.delete')}</Button>}
+        <Button type="button" variant="default" disabled={!dirty || Boolean(busy)} onClick={() => setDialog('discard')}>{t('common.cancel')}</Button>
+        <Button type="submit" form={formId} disabled={!valid || Boolean(stale || busy) || Boolean(initial && !dirty)}
+          loading={busy === 'create' || busy === 'update'}>{t('common.save')}</Button>
       </div>}
-    </section>
-  </article>;
+    </header>
+    {initial ? <Tabs value={view} onChange={setView} keepMounted={false} className={classes.tabs}>
+      <Tabs.List aria-label={t('workers.label')}>
+        <Tabs.Tab value="settings" disabled={Boolean(busy)}>{t('workers.settingsTab')}</Tabs.Tab>
+        <Tabs.Tab value="results" disabled={Boolean(busy)}>{t('workers.resultsTab')}</Tabs.Tab>
+      </Tabs.List>
+      <Tabs.Panel value="settings">{settings}</Tabs.Panel>
+      <Tabs.Panel value="results">
+        {worker ? <WorkerActivity worker={worker} busy={busy} error={error} retry={() => request({ kind: 'retry', id: worker.id })} />
+          : <Alert color="red" role="alert">{t('error.worker_not_found')}</Alert>}
+      </Tabs.Panel>
+    </Tabs> : settings}
+    <DiscardChangesDialog opened={dialog === 'leave' || dialog === 'discard'} onClose={() => setDialog(null)} onDiscard={() => {
+      if (dialog === 'leave') close();
+      else {
+        discard();
+        setDialog(null);
+      }
+    }} />
+    {initial && <Modal title={t('workers.deleteTitle')} opened={dialog === 'delete'} onClose={() => { if (!deleting) setDialog(null); }}
+      closeOnEscape={!deleting} closeOnClickOutside={!deleting} withCloseButton={!deleting}>
+      <p className={classes.deleteDescription}>{t('workers.deleteDescription', { name: initial.name })}</p>
+      {error && <Alert color="red" role="alert">{t(`error.${error}`)}</Alert>}
+      <div className={classes.actions}>
+        <Button variant="default" disabled={deleting} data-autofocus onClick={() => setDialog(null)}>{t('common.cancel')}</Button>
+        <Button color="red" loading={deleting} disabled={Boolean(stale)}
+          onClick={() => request({ kind: 'remove', id: initial.id, revision: initial.revision })}>{t('common.delete')}</Button>
+      </div>
+    </Modal>}
+  </>;
 }
 
-function SceneInstructionEditor() {
+function WorkerTriggers({ enabled, triggers, onChange }: {
+  enabled: boolean; triggers: SceneWorkerTriggers; onChange: (triggers: SceneWorkerTriggers) => void;
+}) {
   const { t } = useI18n();
-  const { instruction, mode, valid, dirty, saved, busy, edit, chooseMode, discard, save } = useUnit({
-    instruction: $sceneInstruction, dirty: $sceneInstructionDirty, saved: $sceneInstructionSaved, busy: $workersBusy,
-    mode: $sceneTrackingMode, valid: $sceneTrackingValid, edit: sceneInstructionEdited, chooseMode: sceneTrackingModeEdited,
-    discard: sceneInstructionDiscarded, save: sceneInstructionSaveRequested,
-  });
-
-  return <form className={classes.instruction} onSubmit={(event) => { event.preventDefault(); save(); }}>
-    <NativeSelect className={classes.preset} label={t('workers.trackingMode')} value={mode} disabled={Boolean(busy)}
-      description={t(`workers.trackingHelp.${mode}`)}
-      data={[{ value: 'standard', label: t('workers.trackingMode.standard') }, { value: 'custom', label: t('workers.trackingMode.custom') }]}
-      onChange={({ currentTarget }) => { if (isSceneTrackingMode(currentTarget.value)) chooseMode(currentTarget.value); }} />
-    {mode === 'custom' && <Textarea label={t('workers.instruction')} description={t('workers.instructionHelp')} placeholder={t('workers.instructionExample')}
-      value={instruction} minRows={4} maxRows={12} autosize maxLength={sceneWorkerInstructionLimit} required readOnly={busy === 'instruction'}
-      onChange={({ currentTarget }) => edit(currentTarget.value)} />}
-    <div className={classes.instructionActions}>
-      <Button type="submit" disabled={!valid || !dirty || Boolean(busy)} loading={busy === 'instruction'}>{t('workers.saveInstruction')}</Button>
-      {dirty && <Button type="button" variant="default" disabled={Boolean(busy)} onClick={() => discard()}>{t('common.cancel')}</Button>}
-      <output>{saved && t('workers.instructionSaved')}</output>
+  const title = useId();
+  const help = useId();
+  return <section className={classes.surface} aria-labelledby={title} aria-describedby={help}>
+    <div className={classes.sectionIntro}>
+      <h2 id={title}>{t('workers.triggers')}</h2>
+      <p id={help}>{t('workers.triggerTiming', { seconds: sceneWorkerBeforeWaitSeconds })}</p>
     </div>
-  </form>;
+    <div className={classes.triggerGroups}>
+      {triggerGroups.map(({ name, events }) => <fieldset key={name} className={classes.triggerGroup}>
+        <legend>{t(`workers.triggerGroup.${name}`)}</legend>
+        {events.map((event) => <Checkbox key={event} color="var(--kr-accent)" label={t(`workers.trigger.${event}`)}
+          checked={triggers[event]} onChange={({ currentTarget: { checked } }) => onChange({ ...triggers, [event]: checked })} />)}
+      </fieldset>)}
+    </div>
+    <p className={classes.triggerHint}>{t('workers.triggerReuse')}</p>
+    {enabled && !Object.values(triggers).some(Boolean) && <output className={classes.triggerWarning}>{t('workers.noEventsHelp')}</output>}
+  </section>;
+}
+
+function WorkerTracking({ draft, onChange }: { draft: WorkerDraft; onChange: (change: Partial<WorkerDraft>) => void }) {
+  const { t } = useI18n();
+  const title = useId();
+  return <section className={`${classes.surface} ${classes.tracking}`} aria-labelledby={title}>
+    <h2 id={title}>{t('workers.tracking')}</h2>
+    <NativeSelect label={t('workers.trackingMode')} value={draft.mode} description={t(`workers.trackingHelp.${draft.mode}`)}
+      data={[{ value: 'standard', label: t('workers.trackingMode.standard') }, { value: 'custom', label: t('workers.trackingMode.custom') }]}
+      onChange={({ currentTarget: { value } }) => { if (isSceneTrackingMode(value)) onChange({ mode: value }); }} />
+    {draft.mode === 'custom' && <Textarea label={t('workers.instruction')} description={t('workers.instructionHelp')}
+      placeholder={t('workers.instructionExample')} value={draft.instruction} minRows={6} maxRows={14}
+      autosize maxLength={sceneWorkerInstructionLimit} required
+      onChange={({ currentTarget: { value } }) => onChange({ instruction: value })} />}
+  </section>;
+}
+
+function WorkerActivity({ worker, busy, error, retry }: { worker: SavedWorker; busy: string | null; error: ErrorCode | null; retry: () => void }) {
+  const { t, date, number } = useI18n();
+  const activity = useId();
+  return <div className={classes.activity}>
+    {error && <Alert color="red" role="alert">{t(`error.${error}`)}</Alert>}
+    <section className={classes.surface} aria-labelledby={activity}>
+      <h2 id={activity}>{t('workers.activity')}</h2>
+      <dl className={classes.status}>
+        <div><dt>{t('workers.queued')}</dt><dd>{number.format(worker.queued)}</dd></div>
+        <div><dt>{t('workers.running')}</dt><dd>{number.format(worker.running)}</dd></div>
+        <div className={worker.failed ? classes.failed : undefined}><dt>{t('workers.failed')}</dt><dd>{number.format(worker.failed)}</dd></div>
+        <div><dt>{t('workers.lastSnapshot')}</dt><dd>{worker.lastCompletedAt === null ? t('workers.noSnapshot') : date.format(worker.lastCompletedAt)}</dd></div>
+      </dl>
+      {worker.lastError && <div className={classes.failure}>
+        <p>{t(`error.${worker.lastError}`)}</p>
+        <Button variant="default" loading={busy === 'retry'} disabled={!worker.enabled || Boolean(busy)}
+          onClick={retry}>{t('workers.retryJobs')}</Button>
+      </div>}
+    </section>
+    <SceneWorkerResults results={worker.recentResults} />
+  </div>;
 }

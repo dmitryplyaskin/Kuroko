@@ -4,7 +4,7 @@ import type { SavedChat } from '@kuroko/contracts/chat';
 import { personaRequestByteLimit } from '@kuroko/contracts/personas';
 import { realmRequestByteLimit } from '@kuroko/contracts/realms';
 import { toolDeclarations } from '@kuroko/tool-runtime';
-import { withChatInstruction, withChatScene } from '@kuroko/tool-runtime/chatHistory';
+import { withChatInstruction, withChatScenes } from '@kuroko/tool-runtime/chatHistory';
 import type { Database } from 'bun:sqlite';
 import { json, Router } from 'express';
 import { createAgentsRouter } from '../agents/agentsRouter';
@@ -17,7 +17,7 @@ import { createChatRouter } from '../chat/chatRouter';
 import { createChatStatus } from '../chat/chatStatus';
 import { createChatStore } from '../chat/chatStore';
 import { createGmReply } from '../chat/gmReply';
-import { createSceneWorker } from '../chat/sceneWorker';
+import { createWorkerRuntime } from '../chat/workerRuntime';
 import { createWorkerSettingsRouter } from '../chat/workerSettingsRouter';
 import { createConnectionStore } from '../connection/connectionStore';
 import { createConnectionRouter } from '../connection/connectionRouter';
@@ -60,9 +60,9 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   const personaBindings = createPersonaBindingsStore(db);
   const renderPrompt = createPromptRenderer(realms.find, personas.find, personas.active);
   const chatTemplate = createChatTemplate(instructions, renderPrompt, realms.instructions);
-  const sceneWorker = createSceneWorker(db, llm, sceneWorkerSignal);
-  const chats = createChatStore(db, realms.find, renderPrompt, chatTemplate, personas, personaBindings, sceneWorker.schedule);
-  const preparePrompt = createChatPrompt(chatTemplate, personas.selection, sceneWorker.read);
+  const workers = createWorkerRuntime(db, llm, sceneWorkerSignal);
+  const chats = createChatStore(db, realms.find, renderPrompt, chatTemplate, personas, personaBindings, workers.schedule);
+  const preparePrompt = createChatPrompt(chatTemplate, personas.selection, workers.read);
   const worldExists = (userId: number, id: string) => realms.find(userId, id) !== null;
   const tools = createToolsStore(db);
   const agents = createAgentsStore(db);
@@ -81,7 +81,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
     }] } : chat;
     const { messages, tools: declarations } = chat.gmMode ? gmReply.prepare(userId, preview) : (() => {
       const prompt = preparePrompt(userId, preview, preview.messages);
-      return { messages: withChatInstruction(prompt.text, withChatScene(prompt.scene, prompt.messages)), tools: toolDeclarations(tools.list(userId)) };
+      return { messages: withChatInstruction(prompt.text, withChatScenes(prompt.scenes, prompt.messages)), tools: toolDeclarations(tools.list(userId)) };
     })();
     const last = messages.at(-1);
     return tokenCounter.count(userId, {
@@ -108,7 +108,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   router.use('/llm', requireUser, json({ limit: '4mb' }), createLlmRouter(llm, delegateTask, describeTools, chats.find));
   router.use('/chats', requireUser, json({ limit: '8mb' }), createChatRouter(chats, gmReply,
     createChatStatus(chats.replyActivity, presets, personas, chatTemplate, tools, agents), countChatTokens, countLoggedTokens,
-    preparePrompt, sceneWorker.beforeReply, sceneWorker.statusForChat));
+    preparePrompt, workers.beforeReply, workers.statusForChat));
   router.use('/realms', requireUser, json({ limit: realmRequestByteLimit }), createRealmRouter(realms, personas.find, semantic));
   router.use('/personas', requireUser, json({ limit: personaRequestByteLimit }), createPersonaRouter(personas, personaBindings, renderPrompt));
   router.use('/frontend-plugins', json({ limit: '3mb' }), createFrontendPluginRouter(db, pluginPolicy, requireUser));
@@ -121,7 +121,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   router.use('/settings/chat', requireUser, createChatSettingsRouter(createChatSettingsStore(db)));
   router.use('/settings/instructions', requireUser, createInstructionRouter(instructions, chats.find, worldExists, renderPrompt, preparePrompt));
   router.use('/settings/tools', requireUser, createToolsRouter(tools, presets.listPresets));
-  router.use('/settings/workers', requireUser, createWorkerSettingsRouter(sceneWorker, presets));
+  router.use('/settings/workers', requireUser, createWorkerSettingsRouter(workers, presets));
   router.use('/settings/connection', requireUser, createConnectionRouter(presets, keys, connections));
   router.use('/settings/embeddings', requireUser, createWorldSearchSettingsRouter(worldSearchSettings, semantic, keys));
 

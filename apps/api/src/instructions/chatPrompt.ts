@@ -1,7 +1,7 @@
 import type { ChatMessage, SavedChat } from '@kuroko/contracts/chat';
 import { toLlmMessages } from '@kuroko/tool-runtime/chatHistory';
 import { createHash } from 'node:crypto';
-import type { createSceneWorker } from '../chat/sceneWorker';
+import type { createWorkerRuntime } from '../chat/workerRuntime';
 import type { createPersonaStore } from '../personas/personaStore';
 import type { createRealmStore } from '../realms/realmStore';
 import type { createInstructionStore } from './instructionStore';
@@ -42,7 +42,7 @@ export function renderChatOpening(history: ChatMessage[], render: (text: string)
 }
 
 export function createChatPrompt(chatTemplate: ReturnType<typeof createChatTemplate>, selection: ReturnType<typeof createPersonaStore>['selection'],
-  readScene: ReturnType<typeof createSceneWorker>['read']) {
+  readScene: ReturnType<typeof createWorkerRuntime>['read']) {
   return (userId: number, chat: SavedChat, history: ChatMessage[], notes?: ReadonlyMap<number, string>) => {
     const { instructions, version, render } = chatTemplate(userId, chat);
     const rendered = new Map<string, string>();
@@ -60,8 +60,8 @@ export function createChatPrompt(chatTemplate: ReturnType<typeof createChatTempl
     const opening = renderChatOpening(history, renderText, notes);
     const messages = toLlmMessages(hasOpening ? history.slice(1) : history, notes, renderText);
     if (opening) messages.unshift(opening);
-    const scene = readScene(userId, chat.id, history);
-    return { text: instruction || null, messages, ...(opening && { openingMessage: true as const }), ...(scene && { scene }),
+    const scenes = readScene(userId, chat.id, history);
+    return { text: instruction || null, messages, ...(opening && { openingMessage: true as const }), ...(scenes.length && { scenes }),
       replyContext: { personaId: selection(userId).id, instructionVersion: version } };
   };
 }

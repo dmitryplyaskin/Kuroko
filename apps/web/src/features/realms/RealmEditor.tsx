@@ -1,10 +1,11 @@
 import { Button, Modal, TagsInput, TextInput } from '@mantine/core';
 import type { Realm, RealmPlayerRole, RealmStart } from '@kuroko/contracts/realms';
 import { useUnit } from 'effector-react';
-import { ArrowLeft, Download, Trash2 } from 'lucide-react';
+import { Download, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
 import { useI18n, type MessageKey } from '../../shared/i18n/i18n';
+import { LibraryBackButton } from '../../shared/library/LibraryControls';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
 import {
   $realmEditorDirty, $realmExportPending, $realmFavoriteError, newRealmId, realmEditorActionRequested, realmEditorClosed, realmEditorDeleteErrorCleared,
@@ -80,9 +81,7 @@ export function RealmEditor({ editor }: { editor: RealmEditorState }) {
       if (!busy && !dialog) action('save');
     }} noValidate>
       <div className={classes['realms-editor-nav']}>
-        <button type="button" className={classes['realms-back']} disabled={busy} onClick={() => dirty || unsavedImport ? setDialog('leave') : close()}>
-          <ArrowLeft size={16} aria-hidden="true" />{t('realms.back')}
-        </button>
+        <LibraryBackButton label={t('realms.back')} disabled={busy} onClick={() => dirty || unsavedImport ? setDialog('leave') : close()} />
         <div className={classes['realms-actions']}>
           {saved && <RealmFavoriteButton id={saved.id} title={saved.realm.title} favorite={Boolean(saved.favorite)} disabled={busy} />}
           <Button type="button" variant="default" disabled={busy} loading={exporting} onClick={() => action('export')}
