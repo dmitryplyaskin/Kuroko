@@ -15,9 +15,11 @@ import { defaultSceneWorkerTriggers, sceneWorkerBeforeWaitSeconds, sceneWorkerIn
 import type { DelegateTaskResult, ToolsResponse } from '@kuroko/contracts/tools';
 import { createSubagentBatch, runToolCall, toolDeclarations } from '@kuroko/tool-runtime';
 import { createApp } from './app';
+import { createAccountStore } from './auth/accountStore';
 import { openDatabase } from './storage/database';
 
 let db: ReturnType<typeof openDatabase>;
+let accounts: ReturnType<typeof createAccountStore>;
 let server: Server;
 let baseUrl: string;
 let vaultKey: Buffer;
@@ -26,6 +28,7 @@ let sceneWorker: AbortController | undefined;
 beforeEach(async () => {
   vaultKey = randomBytes(32);
   db = openDatabase(':memory:', vaultKey);
+  accounts = createAccountStore(db);
   await startTestServer();
 });
 
@@ -66,6 +69,21 @@ function request(path: string, { method = 'GET', body, cookie, account, withHead
 
 const password = 'example-long-passphrase';
 
+function createTestSession(username: string) {
+  if (!accounts.createUser(username, 'fixture-password-hash')) {
+    throw new Error(`Expected to create test account ${username}`);
+  }
+  return issueTestSession(username);
+}
+
+function issueTestSession(username: string) {
+  const account = accounts.findAccount(username.toLowerCase());
+  if (!account) throw new Error(`Expected test account ${username}`);
+  const token = accounts.issueSession(account, Date.now() + 60 * 60 * 1000);
+  if (!token) throw new Error(`Expected a session for test account ${username}`);
+  return `__Host-kuroko_session=${token}`;
+}
+
 function register(username: string) {
   return request('/auth/register', { method: 'POST', body: { username, password } });
 }
@@ -88,10 +106,8 @@ test('publishes instance plugin policy before login without caching', async () =
 });
 
 test('keeps personas private, validates variables, and protects retries and revisions', async () => {
-  await register('persona-owner');
-  await register('persona-other');
-  const cookie = sessionCookie(await login('persona-owner')).token;
-  const other = sessionCookie(await login('persona-other')).token;
+  const cookie = createTestSession('persona-owner');
+  const other = createTestSession('persona-other');
   const id = '1'.repeat(32);
   const path = `/personas/${id}`;
   const avatar = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mMAAQAABQABoIJXOAAAAABJRU5ErkJggg==';
@@ -144,8 +160,7 @@ test('keeps personas private, validates variables, and protects retries and revi
 });
 
 test('sorts and paginates personas and corrects an offset after the last page is removed', async () => {
-  await register('persona-library');
-  const cookie = sessionCookie(await login('persona-library')).token;
+  const cookie = createTestSession('persona-library');
   const ids = Array.from({ length: personaPageSize + 1 }, (_, index) => index.toString(16).padStart(32, '0'));
   for (const [index, id] of ids.entries()) {
     const response = await request('/personas', { cookie, method: 'POST', body: {
@@ -164,10 +179,8 @@ test('sorts and paginates personas and corrects an offset after the last page is
 });
 
 test('persists an account’s selected persona and renders it only where prompts reference it', async () => {
-  await register('active-persona-owner');
-  await register('active-persona-other');
-  const cookie = sessionCookie(await login('active-persona-owner')).token;
-  const other = sessionCookie(await login('active-persona-other')).token;
+  const cookie = createTestSession('active-persona-owner');
+  const other = createTestSession('active-persona-other');
   const persona: CreatePersona = {
     id: '5'.repeat(32), name: 'Лина', description: 'Ранг {{ persona.vars.rank }}. {{ persona.vars.details.label }}.',
     avatar: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mMAAQAABQABoIJXOAAAAABJRU5ErkJggg==',
@@ -190,7 +203,7 @@ test('persists an account’s selected persona and renders it only where prompts
   expect(await readSelection()).toEqual({ id: null });
   expect(await (await select(persona.id)).json()).toEqual(identity);
   expect((await select(foreign.id)).status).toBe(404);
-  const resumed = sessionCookie(await login('active-persona-owner')).token;
+  const resumed = issueTestSession('active-persona-owner');
   expect(await readSelection(resumed)).toEqual(identity);
   expect(await readSelection(other)).toEqual({ id: null });
 
@@ -254,10 +267,8 @@ test('persists an account’s selected persona and renders it only where prompts
 });
 
 test('keeps the original persona and avatar with each player message and its copies', async () => {
-  await register('message-author-owner');
-  await register('message-author-other');
-  const cookie = sessionCookie(await login('message-author-owner')).token;
-  const other = sessionCookie(await login('message-author-other')).token;
+  const cookie = createTestSession('message-author-owner');
+  const other = createTestSession('message-author-other');
   const avatar = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+rHxoAAAAASUVORK5CYII=';
   const first: CreatePersona = { id: '1'.repeat(32), name: 'Ада', description: '', avatar, variables: [] };
   const second: CreatePersona = { id: '2'.repeat(32), name: 'Борис', description: '', variables: [] };
@@ -310,10 +321,8 @@ test('keeps the original persona and avatar with each player message and its cop
 });
 
 test('applies persona pins at the matching chat entry and allows manual changes', async () => {
-  await register('pins-owner');
-  await register('pins-other');
-  const cookie = sessionCookie(await login('pins-owner')).token;
-  const other = sessionCookie(await login('pins-other')).token;
+  const cookie = createTestSession('pins-owner');
+  const other = createTestSession('pins-other');
   const defaultId = 'a'.repeat(32);
   const worldPersonaId = 'b'.repeat(32);
   const chatPersonaId = 'c'.repeat(32);
@@ -399,10 +408,8 @@ test('applies persona pins at the matching chat entry and allows manual changes'
 });
 
 test('uses world instructions for existing chats and restores a portable preset without activating it', async () => {
-  await register('world-instructions-owner');
-  await register('world-instructions-recipient');
-  const cookie = sessionCookie(await login('world-instructions-owner')).token;
-  const recipient = sessionCookie(await login('world-instructions-recipient')).token;
+  const cookie = createTestSession('world-instructions-owner');
+  const recipient = createTestSession('world-instructions-recipient');
   const path = '/settings/instructions';
   async function addPreset(owner: string, name: string, text: string) {
     const response = await request(`${path}/presets`, { method: 'POST', cookie: owner, body: { name, text } });
@@ -470,10 +477,8 @@ test('uses world instructions for existing chats and restores a portable preset 
 });
 
 test('applies a start’s role to its player persona in realm context and chat instructions', async () => {
-  await register('player-role-owner');
-  await register('player-role-other');
-  const cookie = sessionCookie(await login('player-role-owner')).token;
-  const other = sessionCookie(await login('player-role-other')).token;
+  const cookie = createTestSession('player-role-owner');
+  const other = createTestSession('player-role-other');
   const persona = { id: '3'.repeat(32), name: 'Лина', description: 'Собирает карты.', variables: [] };
   const foreignPersona = { ...persona, id: '4'.repeat(32) };
   expect((await request('/personas', { method: 'POST', cookie, body: persona })).status).toBe(201);
@@ -538,10 +543,8 @@ test('applies a start’s role to its player persona in realm context and chat i
 });
 
 test('validates, searches, sorts and edits private realms without overwriting newer revisions', async () => {
-  await register('realm-owner');
-  await register('realm-other');
-  const cookie = sessionCookie(await login('realm-owner')).token;
-  const other = sessionCookie(await login('realm-other')).token;
+  const cookie = createTestSession('realm-owner');
+  const other = createTestSession('realm-other');
   const path = '/realms';
   const realm: Realm = {
     specVersion: '0.1.0', id: 'последний поезд / night', title: 'Последний поезд', base: 'Ночная станция',
@@ -610,10 +613,8 @@ test('validates, searches, sorts and edits private realms without overwriting ne
 });
 
 test('stores realm metadata and avatars and serves the library image only to its owner', async () => {
-  await register('avatar-owner');
-  await register('avatar-other');
-  const cookie = sessionCookie(await login('avatar-owner')).token;
-  const other = sessionCookie(await login('avatar-other')).token;
+  const cookie = createTestSession('avatar-owner');
+  const other = createTestSession('avatar-other');
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmXsAAAAASUVORK5CYII=';
   const avatar = `data:image/png;base64,${png}`;
   const realm: Realm = {
@@ -647,10 +648,8 @@ test('stores realm metadata and avatars and serves the library image only to its
 });
 
 test('combines realm filters and keeps favorites separate from the card revision', async () => {
-  await register('filters-owner');
-  await register('filters-other');
-  const cookie = sessionCookie(await login('filters-owner')).token;
-  const other = sessionCookie(await login('filters-other')).token;
+  const cookie = createTestSession('filters-owner');
+  const other = createTestSession('filters-other');
   const create = async (card: Partial<Realm> & Pick<Realm, 'id' | 'title'>, owner = cookie) => {
     const response = await request('/realms', { method: 'POST', cookie: owner, body: { specVersion: '0.1.0', base: 'Море', ...card } });
     expect(response.status).toBe(201);
@@ -699,8 +698,7 @@ test('combines realm filters and keeps favorites separate from the card revision
 });
 
 test('resolves only the selected context entries in global order across realm sections', async () => {
-  await register('context-owner');
-  const cookie = sessionCookie(await login('context-owner')).token;
+  const cookie = createTestSession('context-owner');
   const realm: Realm = {
     specVersion: '0.1.0', id: 'context-card', title: 'Маяк', base: 'Остров',
     characters: [{ id: 'keeper', title: 'Смотритель', content: 'Смотрит на море' },
@@ -734,10 +732,8 @@ test('resolves only the selected context entries in global order across realm se
 });
 
 test('persists independently enabled tools for the signed-in account', async () => {
-  await register('tools-owner');
-  await register('tools-other');
-  const cookie = sessionCookie(await login('tools-owner')).token;
-  const other = sessionCookie(await login('tools-other')).token;
+  const cookie = createTestSession('tools-owner');
+  const other = createTestSession('tools-other');
   const path = '/settings/tools';
   const set = (id: string, enabled: unknown) => request(`${path}/${id}`, { method: 'PUT', cookie, body: { enabled } });
 
@@ -755,10 +751,8 @@ test('persists independently enabled tools for the signed-in account', async () 
 });
 
 test('manages private tool presets and applies or clears enabled tools as a whole', async () => {
-  await register('presets-owner');
-  await register('presets-other');
-  const cookie = sessionCookie(await login('presets-owner')).token;
-  const other = sessionCookie(await login('presets-other')).token;
+  const cookie = createTestSession('presets-owner');
+  const other = createTestSession('presets-other');
   const path = '/settings/tools';
   const create = (name: string, enabled: unknown, owner = cookie) => request(`${path}/presets`, {
     method: 'POST', cookie: owner, body: { name, enabled },
@@ -817,10 +811,8 @@ test('manages private tool presets and applies or clears enabled tools as a whol
 });
 
 test('manages private chat instruction presets and reads the current selection across sessions', async () => {
-  await register('instructions-owner');
-  await register('instructions-other');
-  const cookie = sessionCookie(await login('instructions-owner')).token;
-  const other = sessionCookie(await login('instructions-other')).token;
+  const cookie = createTestSession('instructions-owner');
+  const other = createTestSession('instructions-other');
   const path = '/settings/instructions';
   const create = (name: string, text: string) => request(`${path}/presets`, { method: 'POST', cookie, body: { name, text } });
   const active = async (session = cookie) => (await request(`${path}/active`, { cookie: session })).json();
@@ -854,7 +846,7 @@ test('manages private chat instruction presets and reads the current selection a
   const renamed = await request(`${presetPath}/rename`, { method: 'PUT', cookie, body: { name: 'Сцена' } });
   expect(await renamed.json()).toMatchObject({ activePresetId, presets: expect.arrayContaining([{ ...preset, name: 'Сцена' }]) });
 
-  const second = sessionCookie(await login('instructions-owner')).token;
+  const second = issueTestSession('instructions-owner');
   const copyPath = `${path}/presets/${copy.id}`;
   expect((await request(`${copyPath}/apply`, { method: 'PUT', cookie: second })).status).toBe(200);
   const update = { text: 'Подробно опиши сцену.', revision: copy.revision };
@@ -930,10 +922,8 @@ test('stores chats by account and rejects stale writes without losing the saved 
 });
 
 test('renames an owned chat independently of history and deletes its activity with the chat', async () => {
-  await register('activity-owner');
-  await register('activity-other');
-  const cookie = sessionCookie(await login('activity-owner')).token;
-  const other = sessionCookie(await login('activity-other')).token;
+  const cookie = createTestSession('activity-owner');
+  const other = createTestSession('activity-other');
   const { id } = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
   const path = `/chats/${id}`;
   const rename = (cookie: string, title: string) => request(`${path}/title`, { method: 'PUT', cookie, body: { title } });
@@ -1023,13 +1013,11 @@ function addKey(cookie: string, provider: string, name: string, apiKey: string) 
 }
 
 test('stores provider keys encrypted and returns only metadata even to their owner', async () => {
-  expect((await register('owner')).status).toBe(201);
-  expect((await register('other')).status).toBe(201);
-  const owner = await login('owner');
+  const ownerCookie = createTestSession('owner');
+  const otherCookie = createTestSession('other');
+  const owner = await request('/auth/session', { cookie: ownerCookie });
   expect(owner.status).toBe(200);
   const { id: account } = await owner.json() as { id: number };
-  const ownerCookie = sessionCookie(owner).token;
-  const otherCookie = sessionCookie(await login('other')).token;
   const apiKey = 'secret-api-key-for-test';
   const name = 'Основной ключ';
   const keysPath = `${connectionPath}/keys/openai`;
@@ -1085,10 +1073,9 @@ test('changes the password once, revokes all sessions and preserves the vault', 
 
 test('validates chat settings and stores them for the signed-in account only', async () => {
   const path = '/settings/chat';
-  const { id: account } = await (await register('owner')).json() as { id: number };
-  expect((await register('other')).status).toBe(201);
-  const owner = sessionCookie(await login('owner')).token;
-  const other = sessionCookie(await login('other')).token;
+  const owner = createTestSession('owner');
+  const other = createTestSession('other');
+  const { id: account } = await (await request('/auth/session', { cookie: owner })).json() as { id: number };
   const settings = {
     fontSize: 20, width: 1088, userSide: 'left',
     colors: { light: { speech: '#891d39' }, dark: { text: '#DEDCF6', quote: '#d5abf8' } },
@@ -1112,7 +1099,7 @@ test('validates chat settings and stores them for the signed-in account only', a
     expect((await request(path, { method: 'PUT', cookie: owner, body: invalid })).status).toBe(400);
   }
 
-  const secondSession = sessionCookie(await login('owner')).token;
+  const secondSession = issueTestSession('owner');
   expect(await (await request(path, { cookie: secondSession })).json()).toEqual({ settings: expected });
   expect(await (await request(path, { cookie: other })).json()).toEqual({ settings: null });
   expect((await request(path, { method: 'PUT', cookie: secondSession, body: defaultChatSettings })).status).toBe(200);
@@ -1121,10 +1108,8 @@ test('validates chat settings and stores them for the signed-in account only', a
 
 test('manages and applies connection presets and unlinks a deleted key from all of them', async () => {
   const path = `${connectionPath}/presets`;
-  await register('owner');
-  await register('other');
-  const cookie = sessionCookie(await login('owner')).token;
-  const otherCookie = sessionCookie(await login('other')).token;
+  const cookie = createTestSession('owner');
+  const otherCookie = createTestSession('other');
   const settings = { model: 'model-id', contextTokens: 32768, responseTokens: 2000, temperature: 0.7, topP: 0.95, topK: null };
   const apiKey = 'sk-example-key-for-test';
   const key = await (await addKey(cookie, 'openai', 'Основной', apiKey)).json() as { id: string };
@@ -1170,7 +1155,7 @@ test('manages and applies connection presets and unlinks a deleted key from all 
   expect(await (await applyFirst()).json()).toMatchObject({ activePresetId: firstId });
   expect(await (await request(connectionPath, { cookie })).json()).toMatchObject({ activePresetId: firstId });
   const update = { provider: body.provider, keyId: key.id, settings: { ...settings, model: 'new-model' }, revision: 0 };
-  const secondSession = sessionCookie(await login('owner')).token;
+  const secondSession = issueTestSession('owner');
   expect((await request(`${path}/${firstId}`, { method: 'PUT', cookie: otherCookie, body: update })).status).toBe(404);
   expect((await request(`${path}/${firstId}`, { method: 'DELETE', cookie: otherCookie })).status).toBe(404);
   const updated = await request(`${path}/${firstId}`, {
@@ -1198,8 +1183,7 @@ test('manages and applies connection presets and unlinks a deleted key from all 
 });
 
 test('loads models with the selected provider’s stored key without echoing provider data that contains its value', async () => {
-  await register('model-tester');
-  const cookie = sessionCookie(await login('model-tester')).token;
+  const cookie = createTestSession('model-tester');
   const modelsPath = '/settings/connection/models';
   const apiKey = 'api-key-for-catalog-test';
   const keyIds = new Map<string, string>();
@@ -1331,8 +1315,7 @@ async function waitForScene(read: () => Promise<ActiveChatInstruction>, expected
 
 test('runs the scene worker after saved replies and rejects a snapshot from an inactive reply variant', async () => {
   await restartWithSceneWorker();
-  await register('scene-owner');
-  const cookie = sessionCookie(await login('scene-owner')).token;
+  const cookie = createTestSession('scene-owner');
   await saveGenerationPreset(cookie, 'openai', 'scene-test-key');
   await updateSceneWorker(cookie, { enabled: true });
   const created = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
@@ -1407,8 +1390,7 @@ test('runs the scene worker after saved replies and rejects a snapshot from an i
 
 test('includes a public scene snapshot in the next GM request and persists the exact state in its log', async () => {
   await restartWithSceneWorker();
-  await register('scene-gm');
-  const cookie = sessionCookie(await login('scene-gm')).token;
+  const cookie = createTestSession('scene-gm');
   await saveGenerationPreset(cookie, 'openai', 'scene-gm-key');
   await updateSceneWorker(cookie, { enabled: true });
   const created = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
@@ -1446,10 +1428,8 @@ test('includes a public scene snapshot in the next GM request and persists the e
 
 test('manages scene workers per account, retries with the selected preset, and cancels running work when disabled', async () => {
   await restartWithSceneWorker();
-  await register('workers-owner');
-  await register('workers-other');
-  const owner = sessionCookie(await login('workers-owner')).token;
-  const other = sessionCookie(await login('workers-other')).token;
+  const owner = createTestSession('workers-owner');
+  const other = createTestSession('workers-other');
   expect((await request(workersPath)).status).toBe(401);
   expect((await readWorkers(owner)).scene).toEqual({ enabled: false, presetId: null, mode: 'standard', instruction: '', triggers: defaultSceneWorkerTriggers,
     queued: 0, running: 0, failed: 0, lastError: null, lastCompletedAt: null });
@@ -1527,8 +1507,7 @@ test('manages scene workers per account, retries with the selected preset, and c
 
 test('tracks only custom fields in custom mode and keeps the instruction when switching to standard mode', async () => {
   await restartWithSceneWorker();
-  await register('scene-instruction-owner');
-  const cookie = sessionCookie(await login('scene-instruction-owner')).token;
+  const cookie = createTestSession('scene-instruction-owner');
   await saveGenerationPreset(cookie, 'openai', 'scene-instruction-key');
   await updateSceneWorker(cookie, { enabled: true });
   const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
@@ -1582,8 +1561,7 @@ test('tracks only custom fields in custom mode and keeps the instruction when sw
 
 test.each([false, true])('uses a before-reply scene snapshot when GM mode is %s without running the preview', async (gmMode) => {
   await restartWithSceneWorker();
-  await register('scene-before-owner');
-  const cookie = sessionCookie(await login('scene-before-owner')).token;
+  const cookie = createTestSession('scene-before-owner');
   await saveGenerationPreset(cookie, 'openai', 'scene-before-key');
   expect((await updateSceneWorker(cookie, { enabled: true, triggers: { beforeReply: true, afterReply: false } })).scene.triggers)
     .toEqual({ ...defaultSceneWorkerTriggers, beforeReply: true, afterReply: false });
@@ -1628,8 +1606,7 @@ test.each([false, true])('uses a before-reply scene snapshot when GM mode is %s 
 
 test('applies regeneration, variant selection, and history editing triggers independently', async () => {
   await restartWithSceneWorker();
-  await register('scene-trigger-owner');
-  const cookie = sessionCookie(await login('scene-trigger-owner')).token;
+  const cookie = createTestSession('scene-trigger-owner');
   await saveGenerationPreset(cookie, 'openai', 'scene-trigger-key');
   await updateSceneWorker(cookie, { enabled: true, triggers: { regenerate: false, variantChanged: false, historyEdited: false } });
   expect((await request(`${workersPath}/scene`, { method: 'PUT', cookie, body: { triggers: { regenerate: 'invalid' } } })).status).toBe(400);
@@ -1680,8 +1657,7 @@ test('applies regeneration, variant selection, and history editing triggers inde
 
 test('continues the reply when the before-worker wait expires and lets the queued snapshot finish', async () => {
   await restartWithSceneWorker();
-  await register('scene-wait-owner');
-  const cookie = sessionCookie(await login('scene-wait-owner')).token;
+  const cookie = createTestSession('scene-wait-owner');
   await saveGenerationPreset(cookie, 'openai', 'scene-wait-key');
   await updateSceneWorker(cookie, { enabled: true, triggers: { beforeReply: true } });
   const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
@@ -1713,8 +1689,7 @@ test('continues the reply when the before-worker wait expires and lets the queue
 });
 
 test('counts the rendered chat draft with OpenRouter and falls back for a custom model alias', async () => {
-  await register('token-count-owner');
-  const cookie = sessionCookie(await login('token-count-owner')).token;
+  const cookie = createTestSession('token-count-owner');
   await saveGenerationPreset(cookie, 'openrouter', 'token-count-key', 'qwen/count-fixture');
   const preset = (name: string, tokenizerRepo?: string) => request(`${connectionPath}/presets`, { method: 'POST', cookie, body: {
     name, provider: 'custom', keyId: null,
@@ -1806,8 +1781,7 @@ test('counts the rendered chat draft with OpenRouter and falls back for a custom
 });
 
 test('estimates editor text locally with the selected or subagent tokenizer and a general fallback', async () => {
-  await register('editor-token-owner');
-  const cookie = sessionCookie(await login('editor-token-owner')).token;
+  const cookie = createTestSession('editor-token-owner');
   const path = '/llm/text-tokens';
   const text = 'Добро пожаловать в Остров.';
   const count = async (body: object = { text }) => {
@@ -1835,8 +1809,7 @@ test('estimates editor text locally with the selected or subagent tokenizer and 
 
 test.each(['anthropic', 'gemini'] as const)('counts the next request with the native %s API', async (provider) => {
   const account = `token-count-${provider}`;
-  await register(account);
-  const cookie = sessionCookie(await login(account)).token;
+  const cookie = createTestSession(account);
   const model = provider === 'anthropic' ? 'claude-sonnet-5-5' : 'gemini-4-neon';
   await saveGenerationPreset(cookie, provider, 'native-count-key', model);
   await request('/settings/instructions/presets', { method: 'POST', cookie, body: { name: 'Count context', text: 'Правило' } });
@@ -1884,8 +1857,7 @@ function gmProviderStream(content: string, calls: { name: string; arguments: obj
 }
 
 test('keeps generation available when a saved subagent description cannot render', async () => {
-  await register('invalid-description-owner');
-  const cookie = sessionCookie(await login('invalid-description-owner')).token;
+  const cookie = createTestSession('invalid-description-owner');
   await saveGenerationPreset(cookie, 'openai', 'fixture-description-key');
   await request('/settings/tools/subagent', { method: 'PUT', cookie, body: { enabled: true } });
   const draft = { instructions: 'Summarize the request.', tools: [] };
@@ -1913,8 +1885,7 @@ test('keeps generation available when a saved subagent description cannot render
 });
 
 test('rejects oversized provider requests after serialization', async () => {
-  await register('provider-size-owner');
-  const cookie = sessionCookie(await login('provider-size-owner')).token;
+  const cookie = createTestSession('provider-size-owner');
   await saveGenerationPreset(cookie, 'openai', 'fixture-size-key');
   let called = false;
   const mock = mockGeneration(() => {
@@ -1935,8 +1906,7 @@ test('rejects oversized provider requests after serialization', async () => {
 });
 
 test.each(['models', 'openrouter/endpoints'])('cancels the provider catalog when the browser closes %s', async (route) => {
-  await register('catalog-cancel-owner');
-  const cookie = sessionCookie(await login('catalog-cancel-owner')).token;
+  const cookie = createTestSession('catalog-cancel-owner');
   const { id: keyId } = await (await addKey(cookie, 'openrouter', 'Catalog key', 'fixture-catalog-key')).json() as ProviderKey;
   const started = Promise.withResolvers<AbortSignal>();
   const upstream = Promise.withResolvers<Response>();
@@ -1978,8 +1948,7 @@ function blockSseWrite(prefix: string) {
 }
 
 test('waits for delegation activity to drain before calling the provider', async () => {
-  await register('delegate-drain-owner');
-  const cookie = sessionCookie(await login('delegate-drain-owner')).token;
+  const cookie = createTestSession('delegate-drain-owner');
   const presetId = await saveGenerationPreset(cookie, 'openai', 'fixture-delegate-key');
   await request('/settings/tools/subagent-connection', { method: 'PUT', cookie, body: { presetId } });
   await request('/settings/tools/subagent', { method: 'PUT', cookie, body: { enabled: true } });
@@ -2008,8 +1977,7 @@ test('waits for delegation activity to drain before calling the provider', async
 });
 
 test('applies the generation deadline while waiting to send final tool calls', async () => {
-  await register('generation-drain-owner');
-  const cookie = sessionCookie(await login('generation-drain-owner')).token;
+  const cookie = createTestSession('generation-drain-owner');
   await saveGenerationPreset(cookie, 'openai', 'fixture-generation-drain-key');
   const mock = mockGeneration(() => gmProviderStream('', [{ name: 'test_echo', arguments: { text: 'Done' } }]));
   const deadline = new AbortController();
@@ -2033,8 +2001,7 @@ test('applies the generation deadline while waiting to send final tool calls', a
 });
 
 test('resolves persona, world and chat variables consistently while preserving saved messages and legacy lookups', async () => {
-  await register('variable-owner');
-  const cookie = sessionCookie(await login('variable-owner')).token;
+  const cookie = createTestSession('variable-owner');
   const persona: CreatePersona = {
     id: 'a'.repeat(32), name: 'Таня', description: 'Роль {{ vars.sex }}',
     variables: [{ name: 'sex', value: 'female', options: ['female', 'male'] }],
@@ -2091,10 +2058,8 @@ test('resolves persona, world and chat variables consistently while preserving s
 });
 
 test('uses saved world variables and start context in chat and game master instructions', async () => {
-  await register('template-owner');
-  await register('template-other');
-  const cookie = sessionCookie(await login('template-owner')).token;
-  const other = sessionCookie(await login('template-other')).token;
+  const cookie = createTestSession('template-owner');
+  const other = createTestSession('template-other');
   const realm: Realm = {
     specVersion: '0.1.0', id: 'city', title: 'Город', base: 'Старые башни. {{ vars.label }}. {% raw %}{{ untouched }}{% endraw %}.',
     characters: [{ id: 'guard', title: 'Страж', content: 'Дежурит у лестницы №{{ vars.difficulty }}.' }],
@@ -2188,10 +2153,8 @@ test('uses saved world variables and start context in chat and game master instr
 });
 
 test('discovers account-owned agents and runs saved instructions with only the selected tools', async () => {
-  await register('saved-agent-owner');
-  await register('saved-agent-other');
-  const cookie = sessionCookie(await login('saved-agent-owner')).token;
-  const other = sessionCookie(await login('saved-agent-other')).token;
+  const cookie = createTestSession('saved-agent-owner');
+  const other = createTestSession('saved-agent-other');
   const draft: AgentDraft = {
     name: 'Кубики', description: 'Бросает кубики атаки.', instructions: 'Отвечай результатом атаки.', tools: ['roll_dice'],
   };
@@ -2285,7 +2248,7 @@ test('discovers account-owned agents and runs saved instructions with only the s
     expect(upstream.at(-1)!.messages.slice(1)).toEqual([
       { role: 'user', content: 'Брось кубик.' }, { role: 'assistant', content: 'Выпало 3.' }, { role: 'user', content: followUp },
     ]);
-    const secondSession = sessionCookie(await login('saved-agent-owner')).token;
+    const secondSession = issueTestSession('saved-agent-owner');
     expect((await rename(secondSession)).status).toBe(200);
     const setEnabled = (enabled: boolean, revision: number, actor = cookie) =>
       request(`${path}/enabled`, { method: 'PUT', cookie: actor, body: { enabled, revision } });
@@ -2326,10 +2289,8 @@ test('discovers account-owned agents and runs saved instructions with only the s
 });
 
 test('delegates a task using the active connection preset when it is selected for the subagent', async () => {
-  await register('subagent-owner');
-  await register('subagent-other');
-  const cookie = sessionCookie(await login('subagent-owner')).token;
-  const other = sessionCookie(await login('subagent-other')).token;
+  const cookie = createTestSession('subagent-owner');
+  const other = createTestSession('subagent-other');
   const otherPresetId = await saveGenerationPreset(cookie, 'openai', 'other-preset-test-key', 'other-model');
   const presetId = await saveGenerationPreset(cookie, 'openrouter', 'worker-test-key', 'author/worker');
   const foreignPresetId = await saveGenerationPreset(other, 'openai', 'other-test-key');
@@ -2387,8 +2348,7 @@ test('delegates a task using the active connection preset when it is selected fo
 });
 
 test('configures tools for temporary agents independently from the chat', async () => {
-  await register('temporary-agent-owner');
-  const cookie = sessionCookie(await login('temporary-agent-owner')).token;
+  const cookie = createTestSession('temporary-agent-owner');
   const presetId = await saveGenerationPreset(cookie, 'openai', 'temporary-agent-key');
   await request('/settings/tools/subagent-connection', { method: 'PUT', cookie, body: { presetId } });
   await request('/settings/tools/subagent', { method: 'PUT', cookie, body: { enabled: true } });
@@ -2428,8 +2388,7 @@ test('configures tools for temporary agents independently from the chat', async 
 });
 
 test('cancels subagent generation when the calling chat disconnects', async () => {
-  await register('subagent-cancel');
-  const cookie = sessionCookie(await login('subagent-cancel')).token;
+  const cookie = createTestSession('subagent-cancel');
   const presetId = await saveGenerationPreset(cookie, 'openrouter', 'worker-test-key');
   await request('/settings/tools/subagent-connection', { method: 'PUT', cookie, body: { presetId } });
   await request('/settings/tools/subagent', { method: 'PUT', cookie, body: { enabled: true } });
@@ -2459,8 +2418,7 @@ test('cancels subagent generation when the calling chat disconnects', async () =
 });
 
 test('a subagent can roll dice, read the actual faces and save the trace for the calling model', async () => {
-  await register('subagent-dice');
-  const cookie = sessionCookie(await login('subagent-dice')).token;
+  const cookie = createTestSession('subagent-dice');
   const presetId = await saveGenerationPreset(cookie, 'openai', 'worker-test-key');
   await request('/settings/tools/subagent-connection', { method: 'PUT', cookie, body: { presetId } });
   for (const tool of ['subagent', 'roll_dice', 'getRollDetails']) {
@@ -2535,8 +2493,7 @@ test('a subagent can roll dice, read the actual faces and save the trace for the
 });
 
 test('restores a named GM subagent’s private history across published scenes', async () => {
-  await register('gm-subagent-owner');
-  const cookie = sessionCookie(await login('gm-subagent-owner')).token;
+  const cookie = createTestSession('gm-subagent-owner');
   const presetId = await saveGenerationPreset(cookie, 'openrouter', 'gm-worker-test-key', 'author/worker');
   await saveGenerationPreset(cookie, 'openai', 'gm-main-test-key', 'main-model');
   const instruction = 'Описывай сцену в настоящем времени.';
@@ -2609,10 +2566,8 @@ test('restores a named GM subagent’s private history across published scenes',
 });
 
 test('opens chats from owned realms and keeps the selected start with the conversation', async () => {
-  await register('realm-chat-owner');
-  await register('realm-chat-other');
-  const cookie = sessionCookie(await login('realm-chat-owner')).token;
-  const other = sessionCookie(await login('realm-chat-other')).token;
+  const cookie = createTestSession('realm-chat-owner');
+  const other = createTestSession('realm-chat-other');
   await saveGenerationPreset(cookie, 'openai', 'realm-start-test-key', 'gpt-5.4');
   const storm = 'Волны бьют о берег. Гремит гром.';
   const realm: Realm = {
@@ -2735,10 +2690,8 @@ test('opens chats from owned realms and keeps the selected start with the conver
 });
 
 test('manages embedding presets per account and uses only owned OpenRouter keys', async () => {
-  await register('embedding-settings-owner');
-  await register('embedding-settings-other');
-  const cookie = sessionCookie(await login('embedding-settings-owner')).token;
-  const other = sessionCookie(await login('embedding-settings-other')).token;
+  const cookie = createTestSession('embedding-settings-owner');
+  const other = createTestSession('embedding-settings-other');
   const path = '/settings/embeddings';
   const presets = `${path}/presets`;
   const key = await (await addKey(cookie, 'openrouter', 'Embeddings', 'fixture-router-key')).json() as ProviderKey;
@@ -2800,8 +2753,7 @@ test('manages embedding presets per account and uses only owned OpenRouter keys'
 });
 
 test('detects settings changed since the selected chat reply and checks world search availability', async () => {
-  await register('chat-status-owner');
-  const cookie = sessionCookie(await login('chat-status-owner')).token;
+  const cookie = createTestSession('chat-status-owner');
   const personaId = '1'.repeat(32);
   const selectPersona = (id: string | null) => request('/personas/active', { method: 'PUT', cookie, body: { id } });
   const instructions = (name: string, text: string) => request('/settings/instructions/presets', { method: 'POST', cookie, body: { name, text } });
@@ -2863,10 +2815,8 @@ test('detects settings changed since the selected chat reply and checks world se
 });
 
 test('lets a saved subagent inherit an owned ordinary chat world and search it', async () => {
-  await register('ordinary-world-owner');
-  await register('ordinary-world-other');
-  const cookie = sessionCookie(await login('ordinary-world-owner')).token;
-  const other = sessionCookie(await login('ordinary-world-other')).token;
+  const cookie = createTestSession('ordinary-world-owner');
+  const other = createTestSession('ordinary-world-other');
   const presetId = await saveGenerationPreset(cookie, 'openai', 'ordinary-world-key');
   await request('/settings/tools/subagent-connection', { method: 'PUT', cookie, body: { presetId } });
   await request('/settings/tools/subagent', { method: 'PUT', cookie, body: { enabled: true } });
@@ -2919,8 +2869,7 @@ test('lets a saved subagent inherit an owned ordinary chat world and search it',
 });
 
 test('searches the GM world for short excerpts and lets its subagent read full entries', async () => {
-  await register('world-lookup-owner');
-  const cookie = sessionCookie(await login('world-lookup-owner')).token;
+  const cookie = createTestSession('world-lookup-owner');
   const presetId = await saveGenerationPreset(cookie, 'openai', 'world-lookup-key');
   await request('/settings/tools/subagent-connection', { method: 'PUT', cookie, body: { presetId } });
   for (const tool of ['searchWorld', 'getWorldEntries', 'subagent']) {
@@ -3020,10 +2969,8 @@ test('searches the GM world for short excerpts and lets its subagent read full e
 });
 
 test('publishes only the player scene and can retrieve a private roll in a later GM turn', async () => {
-  await register('gm-owner');
-  await register('gm-other');
-  const cookie = sessionCookie(await login('gm-owner')).token;
-  const other = sessionCookie(await login('gm-other')).token;
+  const cookie = createTestSession('gm-owner');
+  const other = createTestSession('gm-other');
   await saveGenerationPreset(cookie, 'openai', 'gm-test-key');
   for (const tool of ['roll_dice', 'getRollDetails', 'scratchpad']) {
     expect((await request(`/settings/tools/${tool}`, { method: 'PUT', cookie, body: { enabled: true } })).status).toBe(200);
@@ -3137,10 +3084,8 @@ test('publishes only the player scene and can retrieve a private roll in a later
 });
 
 test('keeps chat reply variants in order and restores their tools and activity', async () => {
-  await register('variants-owner');
-  await register('variants-other');
-  const cookie = sessionCookie(await login('variants-owner')).token;
-  const other = sessionCookie(await login('variants-other')).token;
+  const cookie = createTestSession('variants-owner');
+  const other = createTestSession('variants-other');
   const created = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
   const path = `/chats/${created.id}`;
   const prompt: ChatMessage = { id: 1, role: 'user', text: 'Что у двери?', time: 1 };
@@ -3197,8 +3142,7 @@ test('keeps chat reply variants in order and restores their tools and activity',
 });
 
 test('regenerates only the latest GM reply and restores its instructions and private notes when switching variants', async () => {
-  await register('gm-regenerate-owner');
-  const cookie = sessionCookie(await login('gm-regenerate-owner')).token;
+  const cookie = createTestSession('gm-regenerate-owner');
   await saveGenerationPreset(cookie, 'openai', 'gm-regenerate-test-key');
   const created = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
   const path = `/chats/${created.id}`;
@@ -3303,8 +3247,7 @@ test('regenerates only the latest GM reply and restores its instructions and pri
 
 test.each(['openai', 'anthropic'] as const)('never exposes unpublished GM text with %s', async (provider) => {
   const username = `gm-no-scene-${provider}`;
-  await register(username);
-  const cookie = sessionCookie(await login(username)).token;
+  const cookie = createTestSession(username);
   await saveGenerationPreset(cookie, provider, 'gm-test-key', provider === 'anthropic' ? 'claude-sonnet-5-5' : undefined);
   const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
   const path = `/chats/${chat.id}`;
@@ -3344,8 +3287,7 @@ test.each(['openai', 'anthropic'] as const)('never exposes unpublished GM text w
 });
 
 test('uses the selected OpenRouter model endpoint without provider fallbacks', async () => {
-  await register('route-owner');
-  const cookie = sessionCookie(await login('route-owner')).token;
+  const cookie = createTestSession('route-owner');
   const { id: keyId } = await (await addKey(cookie, 'openrouter', 'Routing key', 'route-test-key')).json() as ProviderKey;
   const model = 'author/selected:free';
   const tag = 'provider/turbo';
@@ -3380,8 +3322,7 @@ test('uses the selected OpenRouter model endpoint without provider fallbacks', a
 });
 
 test('supports an OpenAI-compatible custom base URL without a key and blocks unapproved private addresses', async () => {
-  await register('custom-owner');
-  const cookie = sessionCookie(await login('custom-owner')).token;
+  const cookie = createTestSession('custom-owner');
   const preset = (baseUrl: string) => request(`${connectionPath}/presets`, { method: 'POST', cookie, body: {
     name: baseUrl, provider: 'custom', keyId: null,
     settings: { ...defaultConnectionSettings, model: 'local-model', responseTokens: 256, baseUrl },
@@ -3421,10 +3362,8 @@ test('supports an OpenAI-compatible custom base URL without a key and blocks una
 });
 
 test('generates JSON with the active or selected owned preset and applies per-request parameters', async () => {
-  await register('llm-owner');
-  await register('llm-other');
-  const cookie = sessionCookie(await login('llm-owner')).token;
-  const other = sessionCookie(await login('llm-other')).token;
+  const cookie = createTestSession('llm-owner');
+  const other = createTestSession('llm-other');
   const body: LlmRequest = { messages: greeting, parameters: { temperature: null, responseTokens: 80, topP: 0 } };
   const post = (cookie?: string, content = body) => request(generatePath, { method: 'POST', cookie, body: content });
   expect((await post()).status).toBe(401);
@@ -3475,8 +3414,7 @@ test('generates JSON with the active or selected owned preset and applies per-re
 });
 
 test('streams OpenRouter text and reasoning separately and replays tool calls', async () => {
-  await register('stream-owner');
-  const cookie = sessionCookie(await login('stream-owner')).token;
+  const cookie = createTestSession('stream-owner');
   await saveGenerationPreset(cookie, 'openrouter', 'stream-key');
   const tools = [{ name: 'weather', parameters: { type: 'object', properties: { city: { type: 'string' } } } }];
   const encoder = new TextEncoder();
@@ -3557,8 +3495,7 @@ test('streams OpenRouter text and reasoning separately and replays tool calls', 
 });
 
 test('maps upstream HTTP and streaming failures without exposing provider payloads', async () => {
-  await register('error-owner');
-  const cookie = sessionCookie(await login('error-owner')).token;
+  const cookie = createTestSession('error-owner');
   const key = 'do-not-echo-this-key';
   await saveGenerationPreset(cookie, 'openai', key);
   const mock = mockGeneration((_url, init) => {
@@ -3588,8 +3525,7 @@ test('maps upstream HTTP and streaming failures without exposing provider payloa
 });
 
 test('cancels the upstream stream when the client disconnects', async () => {
-  await register('cancel-owner');
-  const cookie = sessionCookie(await login('cancel-owner')).token;
+  const cookie = createTestSession('cancel-owner');
   await saveGenerationPreset(cookie, 'openai', 'key-for-cancellation');
   const cancelled = Promise.withResolvers<void>();
   const release = new AbortController();

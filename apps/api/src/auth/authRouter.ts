@@ -9,12 +9,13 @@ const day = 24 * 60 * 60 * 1000;
 const usernamePattern = /^[\p{L}\p{N}._-]{3,32}$/u;
 const argon2id = { algorithm: 'argon2id', memoryCost: 65_536, timeCost: 2 } as const;
 const signedOut = errorBody('auth_required');
+let fallbackPasswordHash: string | undefined;
 
 export function createAuthRouter(accounts: ReturnType<typeof createAccountStore>, secureCookie: boolean, onAccountDeleted: () => void = () => {}) {
   const router = Router();
   const cookieName = secureCookie ? '__Host-kuroko_session' : 'kuroko_session';
   const cookieOptions: CookieOptions = { httpOnly: true, sameSite: 'strict', secure: secureCookie, path: '/' };
-  const fallbackHash = Bun.password.hashSync(randomBytes(32), argon2id);
+  const fallbackHash = fallbackPasswordHash ??= Bun.password.hashSync(randomBytes(32), argon2id);
   const limitAttempts = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 20,
