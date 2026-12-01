@@ -1,4 +1,4 @@
-import { readFrontendPluginPackage, type InstalledFrontendPlugin } from '@kuroko/contracts/frontendPlugin';
+import { readBrowserPluginManifest, type InstalledFrontendPlugin } from '@kuroko/contracts/frontendPlugin';
 import { externalPluginDefinition } from './modules/externalPlugin';
 import { isPluginPolicy, type PluginPolicy } from '@kuroko/contracts/pluginPolicy';
 import type { ServerPluginCatalog, ServerPluginStatus } from '@kuroko/contracts/serverPlugin';
@@ -24,7 +24,7 @@ import { browserStorageChanged } from './shared/browser/preferences';
 import { App } from './app/App';
 import { NotificationAnnouncements } from './shared/notifications/notifications';
 import { KurokoThemeProvider } from './shared/theme/theme';
-import { i18n, isLocale } from './shared/i18n/i18n';
+import { i18n, isBuiltinLocale } from './shared/i18n/i18n';
 import type { PluginDefinition } from './modules/contracts';
 import { readBrowserStorage } from './shared/browser/storage';
 
@@ -69,9 +69,9 @@ async function bootstrap() {
     installed = catalog.plugins.map((entry: unknown) => {
       if (!entry || typeof entry !== 'object') throw new CodedError('plugin_catalog_invalid');
       const item = entry as Record<string, unknown>;
-      const plugin = readFrontendPluginPackage({ manifest: item.manifest, code: 'x' });
-      if (!plugin || typeof item.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(item.sha256)) throw new CodedError('plugin_catalog_invalid');
-      return { manifest: plugin.manifest, sha256: item.sha256, ...(item.managedByServer === true && { managedByServer: true as const }) };
+      const manifest = readBrowserPluginManifest(item.manifest);
+      if (!manifest || typeof item.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(item.sha256)) throw new CodedError('plugin_catalog_invalid');
+      return { manifest, sha256: item.sha256, ...(item.managedByServer === true && { managedByServer: true as const }) };
     });
   } catch (error) { console.error('Plugin catalog unavailable; starting without external plugins', error); }
   const statuses = await serverStatus;
@@ -141,7 +141,7 @@ void bootstrap().catch((error: unknown) => {
   appRoot.unmount();
   console.error('Application startup failed', error);
   const savedLocale = readBrowserStorage('kuroko-locale-v1');
-  const { t } = i18n[isLocale(savedLocale) ? savedLocale : 'ru'];
+  const { t } = i18n[isBuiltinLocale(savedLocale) ? savedLocale : 'ru'];
   const message = document.createElement('p');
   message.setAttribute('role', 'alert');
   message.textContent = t('plugins.startupFailed');

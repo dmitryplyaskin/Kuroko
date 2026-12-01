@@ -3,7 +3,7 @@ import { combine, createEffect, createEvent, createStore, sample, type EventPayl
 import { $activeSession, inActiveSession, protectedRequestFailed, sessionEnded, type ActiveSession } from '../../../platform/session/model';
 import { abortFx } from '../../../shared/async/abort';
 import { errorCode, type ErrorCode } from '../../../shared/http/api';
-import { $locale, i18n } from '../../../shared/i18n/i18n';
+import { $i18n } from '../../../shared/i18n/i18n';
 import { chatApi } from '../chatApi';
 import { $chatManager, chatListChanged, chatManagementDialogClosed } from '../model';
 
@@ -94,9 +94,8 @@ const $offset = createStore(0)
   .on(historyPageChanged, (_, offset) => offset)
   .reset($historyCriteria.updates, sessionEnded);
 
-const $historyResults = combine($historyState, $historyCriteria, $locale, (state, { q, sort, realm }, locale) => {
+const $historyResults = combine($historyState, $historyCriteria, $i18n, (state, { q, sort, realm }, { locale, t }) => {
   if (state.status !== 'ready') return null;
-  const { t } = i18n[locale];
   const untitled = t('chat.untitled');
   const collator = new Intl.Collator(locale, { numeric: true, sensitivity: 'base' });
   const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase(locale);

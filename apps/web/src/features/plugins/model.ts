@@ -1,5 +1,5 @@
 import { createEffect, createEvent, createStore, sample } from 'effector';
-import { readFrontendPluginPackage, frontendPluginPackageByteLimit, type FrontendPluginPackage } from '@kuroko/contracts/frontendPlugin';
+import { browserPluginPayload, readBrowserPluginPackage, frontendPluginPackageByteLimit, type BrowserPluginPackage } from '@kuroko/contracts/frontendPlugin';
 import { CodedError } from '@kuroko/contracts/errors';
 import { $activeSession, inActiveSession, protectedRequestFailed, sessionEnded, type ActiveSession } from '../../platform/session/model';
 import { sessionRequest } from '../../platform/session/request';
@@ -55,9 +55,9 @@ export const pluginRemoveRequested = createEvent<{ id: string; sha256: string; h
 const readPluginFileFx = createEffect(async ({ file }: { file: File; session: ActiveSession }) => {
   if (file.size > frontendPluginPackageByteLimit * 1.5) throw new CodedError('plugin_package_invalid');
   const input: unknown = JSON.parse(await file.text());
-  const pkg = readFrontendPluginPackage(input);
+  const pkg = readBrowserPluginPackage(input);
   if (!pkg) throw new CodedError('plugin_package_invalid');
-  const data = new TextEncoder().encode(`${JSON.stringify(pkg.manifest)}\0${pkg.code}`);
+  const data = new TextEncoder().encode(`${JSON.stringify(pkg.manifest)}\0${browserPluginPayload(pkg)}`);
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
   return { pkg, sha256: Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('') };
 });
@@ -66,14 +66,14 @@ const fileRead = inActiveSession(readPluginFileFx.done, ({ session }) => session
 const fileReadFailed = inActiveSession(readPluginFileFx.fail, ({ session }) => session);
 const currentFileRead = sample({ clock: fileRead, source: $selectedFile, filter: (file, { params }) => file === params.file, fn: (_, { result }) => result });
 const currentFileFailed = sample({ clock: fileReadFailed, source: $selectedFile, filter: (file, { params }) => file === params.file });
-export const $pluginPackage = createStore<{ pkg: FrontendPluginPackage; sha256: string } | null>(null)
+export const $pluginPackage = createStore<{ pkg: BrowserPluginPackage; sha256: string } | null>(null)
   .on(currentFileRead, (_, value) => value)
   .reset(pluginFileSelected, pluginInstallCancelled, sessionEnded);
 export const $pluginFileError = createStore(false).on(currentFileFailed, () => true)
   .reset(pluginFileSelected, pluginInstallCancelled, sessionEnded);
 
 const changeInstalledPluginFx = createEffect(async (input: {
-  session: ActiveSession; action: { kind: 'install'; pkg: FrontendPluginPackage; previousSha256?: string } | { kind: 'remove'; id: string; sha256: string };
+  session: ActiveSession; action: { kind: 'install'; pkg: BrowserPluginPackage; previousSha256?: string } | { kind: 'remove'; id: string; sha256: string };
   hasUnsavedChanges: boolean; confirmMessage: string;
 }) => {
   const { session, action } = input;

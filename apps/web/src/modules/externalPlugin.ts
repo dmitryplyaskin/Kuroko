@@ -5,8 +5,9 @@ import type { ChatInputMode } from '../features/chat/extensions';
 import { notifications } from '@mantine/notifications';
 import { Button, TextInput, Textarea, Switch, Select, Stack, Group, Alert, Modal } from '@mantine/core';
 import { useUnit } from 'effector-react';
-import { $locale } from '../shared/i18n/i18n';
-import type { InstalledFrontendPlugin, PluginLocalizedText } from '@kuroko/contracts/frontendPlugin';
+import { $builtinLocale, $interfaceLocale } from '../shared/i18n/i18n';
+import { readLocaleMessages, type InstalledFrontendPlugin, type PluginLocalizedText } from '@kuroko/contracts/frontendPlugin';
+import { api } from '../shared/http/api';
 import { $activeSession, sessionStarted, sessionEnded, protectedRequestFailed, type ActiveSession } from '../platform/session/model';
 import { sessionRequest } from '../platform/session/request';
 import type { PluginDefinition, ViewLoader, WebModule, WebPlugin } from './contracts';
@@ -28,6 +29,13 @@ export function externalPluginDefinition(installed: InstalledFrontendPlugin, sco
     id: manifest.id, name: manifest.name, description: manifest.description, details: manifest.details, source: 'external', installed,
     dependsOn: manifest.dependencies,
     async load() {
+      if (manifest.manifestVersion === 3) {
+        const messages = readLocaleMessages(await api(`/frontend-plugins/${encodeURIComponent(manifest.id)}/locale/${sha256}`, { timeoutMs: 5000 }));
+        if (!messages) throw new Error('Invalid locale pack dictionary');
+        return { id: manifest.id, name: manifest.name, description: manifest.description, modules: [{ id: `${manifest.id}.module`, contributions: [{
+          kind: 'i18n.locale', id: `i18n.locale.${manifest.locale.code}`, order: 100, locale: manifest.locale, messages,
+        }] }] } satisfies WebPlugin;
+      }
       const url = `/api/frontend-plugins/${encodeURIComponent(manifest.id)}/code/${sha256}`;
       const localDisposers: Array<() => void> = [];
       let cancelled = false;
@@ -45,7 +53,8 @@ export function externalPluginDefinition(installed: InstalledFrontendPlugin, sco
       const host: FrontendPluginHost = {
         react: React,
         ui: { Button, TextInput, Textarea, Switch, Select, Stack, Group, Alert, Modal },
-        useLocale: () => useUnit($locale),
+        useLocale: () => useUnit($builtinLocale),
+        useInterfaceLocale: () => useUnit($interfaceLocale),
         async request(path, options) {
           if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//')) throw new Error('Invalid API path');
           const session = scope.getState($activeSession);

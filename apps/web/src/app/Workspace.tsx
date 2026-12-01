@@ -1,4 +1,4 @@
-import { translatePluginText, useI18n } from '../shared/i18n/i18n';
+import { useI18n } from '../shared/i18n/i18n';
 import { Activity, useCallback, useEffect, useMemo, useRef, type ReactElement } from 'react';
 import { Tooltip } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
@@ -37,7 +37,7 @@ export function Workspace({ user, registry, model }: {
   registry: ModuleRegistry;
   model: WorkspaceModel;
 }) {
-  const { t, locale } = useI18n();
+  const { t, pluginText } = useI18n();
   const [screen, retainedScreens, selectedKey, selectTab, menuCollapsed, toggleMenu, hasUnsavedChanges] = useUnit([
     model.$screen, model.$retainedScreens, model.$settingsTab, model.settingsTabChanged, $menuCollapsed, menuToggled, model.$hasUnsavedChanges,
   ]);
@@ -52,7 +52,7 @@ export function Workspace({ user, registry, model }: {
   const renderedScreens = registry.screens.includes(screen) ? registry.screens : [...registry.screens, screen];
 
   for (const { id, icon, label, route } of registry.screens) {
-    const text = translatePluginText(label, locale);
+    const text = pluginText(label);
     const links = id === 'kuroko.settings.index' || id === 'kuroko.plugins.index' ? footerLinks : mainLinks;
     links.push(
       <Tooltip key={id} label={text} disabled={!menuCollapsed} interactive openDelay={150}
@@ -66,8 +66,8 @@ export function Workspace({ user, registry, model }: {
   }
 
   useEffect(() => {
-    document.title = t('common.documentTitle', { title: translatePluginText(screen.title ?? screen.label, locale) });
-  }, [screen, t, locale]);
+    document.title = t('common.documentTitle', { title: pluginText(screen.title ?? screen.label) });
+  }, [screen, t, pluginText]);
 
   useEffect(() => {
     if (!hasUnsavedChanges) return;

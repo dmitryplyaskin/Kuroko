@@ -1,4 +1,4 @@
-import { translatePluginText, useI18n } from '../../shared/i18n/i18n';
+import { useI18n } from '../../shared/i18n/i18n';
 import { Button, Textarea } from '@mantine/core';
 import { ArrowUp, Square, Undo2 } from 'lucide-react';
 import { useUnit } from 'effector-react';
@@ -13,7 +13,7 @@ import {
 import chatClasses from './Chat.module.css';
 
 export function ChatComposer({ menu }: { menu: ReactNode }) {
-  const { t, number, locale } = useI18n();
+  const { t, number, pluginText } = useI18n();
   const { automatic, preview, loading, unavailable } = useChatInputTransforms();
   const { draft, error, canSend, canTranslateDraft, countState, replyId, preparing, previewing, draftTranslation, previewError,
     preparationError, toolsLoadFailed, retryTools, setDraft, send, prepare, translateDraft, restoreDraft, stop } = useUnit({
@@ -70,7 +70,7 @@ export function ChatComposer({ menu }: { menu: ReactNode }) {
               </button>
             ) : preview && (
               <button type="button" className={['icon-button', chatClasses['chat-draft-action']].join(' ')} disabled={!canTranslateDraft}
-                aria-label={translatePluginText(preview.label, locale)} title={translatePluginText(preview.label, locale)}
+                aria-label={pluginText(preview.label)} title={pluginText(preview.label)}
                 onClick={() => { translateDraft(preview); textarea.current?.focus({ preventScroll: true }); }}>
                 <preview.Icon size={18} aria-hidden />
               </button>

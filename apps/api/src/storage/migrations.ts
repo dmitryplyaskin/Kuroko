@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { realmFilterKey, realmTagKeys } from '../realms/realmFilterKeys';
 import { defaultChatTitle, lastMessagePreview } from '../chat/chatSummary';
 
-const latestVersion = 47;
+const latestVersion = 48;
 
 function migrateChatSummaries(db: Database) {
   db.exec(`
@@ -711,6 +711,11 @@ export function migrateDatabase(db: Database, vaultKey: Buffer) {
             THEN json_extract(package_json, '$.manifest.version') ELSE version END
           ELSE version END;
       `);
+    }
+    if (version < 48) {
+      const columns = db.query<{ name: string }, []>('PRAGMA table_info(frontend_plugins)').all();
+      if (!columns.some(({ name }) => name === 'locale')) db.exec('ALTER TABLE frontend_plugins ADD COLUMN locale TEXT');
+      db.exec('CREATE UNIQUE INDEX IF NOT EXISTS frontend_plugins_locale ON frontend_plugins(locale) WHERE locale IS NOT NULL');
     }
     if (version < latestVersion) db.exec(`PRAGMA user_version = ${latestVersion}`);
   }).immediate();

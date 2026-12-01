@@ -1,4 +1,4 @@
-import { $locale, i18n, type MessageKey } from '../../shared/i18n/i18n';
+import { $i18n, type MessageKey } from '../../shared/i18n/i18n';
 import { notifications } from '@mantine/notifications';
 import { combine, createEffect, createEvent, createStore, merge, sample, scopeBind, type StoreValue } from 'effector';
 import {
@@ -433,9 +433,8 @@ const $copyRetries = createStore<ReadonlyMap<string, ChatCopyRequest>>(new Map()
   .reset(sessionEnded);
 sample({
   clock: chatCopyRequested,
-  source: { retries: $copyRetries, locale: $locale },
-  fn: ({ retries, locale }, { id, title }): ChatManagement => {
-    const { t } = i18n[locale];
+  source: { retries: $copyRetries, language: $i18n },
+  fn: ({ retries, language: { t } }, { id, title }): ChatManagement => {
     const name = Array.from(t('chat.copyTitle', { name: title || t('chat.untitled') })).slice(0, chatTitleLimit).join('').trimEnd();
     return { id, action: 'copy', request: retries.get(id) ?? { id: newLocalId(), title: name } };
   },

@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useI18n } from '../shared/i18n/i18n';
-import { Button, Loader, Stack, Text } from '@mantine/core';
+import { Button, Loader, Stack, Text, useDirection } from '@mantine/core';
 import { useUnit } from 'effector-react';
 import type { ModuleRegistry } from '../modules/registry';
 import { $session, sessionRetryRequested } from '../platform/session/model';
@@ -10,10 +10,14 @@ import { Workspace } from './Workspace';
 import type { WorkspaceModel } from './workspaceModel';
 
 export function App({ registry, workspace }: { registry: ModuleRegistry; workspace: WorkspaceModel }) {
-  const { locale, t } = useI18n();
+  const { locale, direction, t } = useI18n();
+  const { setDirection } = useDirection();
   const [session, retry] = useUnit([$session, sessionRetryRequested]);
 
-  useEffect(() => { document.documentElement.lang = locale; }, [locale]);
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    setDirection(direction);
+  }, [locale, direction, setDirection]);
   useEffect(() => {
     if (session.status === 'loading' || session.status === 'unavailable') {
       document.title = t('common.documentTitle', { title: t('auth.loginPage') });

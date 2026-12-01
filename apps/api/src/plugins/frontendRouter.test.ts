@@ -62,3 +62,47 @@ test('owner policy blocks installation, removal and serving unapproved plugin co
   const deny = await start({ mode: 'allowlist', allowlist: [] });
   expect((await fetch(`${deny}/example.notes/code/${sha256}`)).status).toBe(404);
 });
+
+test('locale packs use the public data endpoint, keep their language on update and follow plugin policy', async () => {
+  const url = await start({ mode: 'enabled', allowlist: [] });
+  const localePack = {
+    manifest: { ...pkg.manifest, manifestVersion: 3, id: 'example.de', locale: { code: 'DE', label: 'Deutsch', fallback: 'en' } },
+    messages: { 'auth.login': 'Anmelden' },
+  };
+  expect((await install(url, localePack, false)).status).toBe(401);
+  expect((await install(url, { ...localePack, code: pkg.code })).status).toBe(400);
+  expect((await install(url, { ...localePack, manifest: { ...localePack.manifest, locale: { code: 'EN', label: 'English' } } })).status).toBe(400);
+  const installed = await install(url, localePack);
+  expect(installed.status).toBe(201);
+  const { sha256 } = await installed.json() as { sha256: string };
+  const listing = await (await fetch(url)).json() as { plugins: { manifest: { locale: { code: string } }; messages?: object }[] };
+  expect(listing.plugins[0]?.manifest.locale.code).toBe('de');
+  expect(listing.plugins[0]?.messages).toBeUndefined();
+  const duplicate = await install(url, { ...localePack, manifest: { ...localePack.manifest, id: 'example.duplicate' } });
+  expect(duplicate.status).toBe(409);
+  expect(await duplicate.json()).toEqual({ code: 'plugin_locale_taken' });
+  const path = `/example.de/locale/${sha256}`;
+  const dictionary = await fetch(url + path);
+  expect(dictionary.headers.get('Content-Type')).toStartWith('application/json');
+  expect(await dictionary.json()).toEqual(localePack.messages);
+  expect((await fetch(`${url}/example.de/code/${sha256}`)).status).toBe(404);
+  const allowed = await start({ mode: 'allowlist', allowlist: ['example.de'] });
+  const blocked = await start({ mode: 'disabled', allowlist: [] });
+  expect((await fetch(allowed + path)).status).toBe(200);
+  expect((await fetch(blocked + path)).status).toBe(404);
+
+  const replace = (value: unknown) => fetch(`${url}/example.de`, { method: 'PUT', headers: { 'content-type': 'application/json', 'x-test-user': 'yes' },
+    body: JSON.stringify({ package: value, sha256 }) });
+  expect((await replace({ ...pkg, manifest: { ...pkg.manifest, id: 'example.de' } })).status).toBe(409);
+  expect((await replace({ ...localePack, manifest: { ...localePack.manifest, locale: { code: 'fr', label: 'Français' } } })).status).toBe(409);
+  const replacement = { ...localePack, manifest: { ...localePack.manifest, version: '2.0.0' }, messages: { 'auth.login': 'Einloggen' } };
+  const updated = await replace(replacement);
+  expect(updated.status).toBe(200);
+  const { sha256: updatedHash } = await updated.json() as { sha256: string };
+  expect((await fetch(url + path)).status).toBe(404);
+  expect(await (await fetch(`${url}/example.de/locale/${updatedHash}`)).json()).toEqual(replacement.messages);
+  const removed = await fetch(`${url}/example.de`, { method: 'DELETE', headers: { 'content-type': 'application/json', 'x-test-user': 'yes' },
+    body: JSON.stringify({ sha256: updatedHash }) });
+  expect(removed.status).toBe(204);
+  expect((await fetch(`${url}/example.de/locale/${updatedHash}`)).status).toBe(404);
+});

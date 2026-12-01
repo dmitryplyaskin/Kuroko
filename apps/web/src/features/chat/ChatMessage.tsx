@@ -1,4 +1,4 @@
-import { translatePluginText, useI18n } from '../../shared/i18n/i18n';
+import { useI18n } from '../../shared/i18n/i18n';
 import { chatMessageText, type ChatRealm, type ChatReplyVariants, type ChatReplyVariantSelection, type ChatToolCall } from '@kuroko/contracts/chat';
 import { isSubagentTool, readSubagentName, readSubagentResultName, scratchpadToolId } from '@kuroko/contracts/tools';
 import { Button, Menu, VisuallyHidden } from '@mantine/core';
@@ -186,7 +186,7 @@ function ChatMessageBody({
   onEdit, onDraftChange, onSaveEdit, onSaveOriginalEdit, onCancelEdit, onRegenerate, variants, onSelectVariant, onDelete, onPreview, activePortrait, onAvatarToggle,
   blocks: sourceBlocks, displayedTexts, control,
 }: Props & { blocks: ReturnType<typeof displayMessageBlocks>; displayedTexts?: readonly string[]; control?: MessagePresentationControl }) {
-  const { t, number, locale } = useI18n();
+  const { t, number, pluginText } = useI18n();
   const { id, time, image, edited } = message;
   const text = chatMessageText(message);
   const assistant = message.role === 'assistant';
@@ -299,7 +299,7 @@ function ChatMessageBody({
       </div>
     );
   }
-  const copyLabel = translatePluginText(copyAction?.label ?? 'chat.copy', locale);
+  const copyLabel = pluginText(copyAction?.label ?? 'chat.copy');
   const ellipsis = <Ellipsis size={17} aria-hidden="true" />;
 
   return (
@@ -363,7 +363,7 @@ function ChatMessageBody({
                   className={chatClasses['chat-presentation-menu']} disabled={menuControl.disabled} title={menuControl.title} onChange={menuControl.run}>
                   {menuControl.label}
                 </Menu.CheckboxItem>}
-                {menuActions.map((action) => <Menu.Item key={action.id} onClick={() => void runAction(action)}>{translatePluginText(action.label, locale)}</Menu.Item>)}
+                {menuActions.map((action) => <Menu.Item key={action.id} onClick={() => void runAction(action)}>{pluginText(action.label)}</Menu.Item>)}
               </Menu.Dropdown>
             </Menu>
           ) : <button type="button" className="icon-button" aria-label={t('chat.moreActions')} title={t('chat.moreActions')} disabled>{ellipsis}</button>}

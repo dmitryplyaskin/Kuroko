@@ -4,7 +4,7 @@ import type { PluginLocalizedText } from '@kuroko/contracts/frontendPlugin';
 import type { User } from '@kuroko/contracts/auth';
 import type { ChatMessage } from '@kuroko/contracts/chat';
 
-export type { FrontendPluginManifest, FrontendPluginPackage, PluginLocalizedText } from '@kuroko/contracts/frontendPlugin';
+export type { FrontendPluginManifest, FrontendPluginPackage, PluginLocalizedText, LocalePack } from '@kuroko/contracts/frontendPlugin';
 export type FrontendPluginEvents = {
   'session.started': { user: User };
   'session.ended': undefined;
@@ -14,6 +14,7 @@ export type FrontendPluginHost = {
   react: typeof React;
   ui: { Button: typeof Button; TextInput: typeof TextInput; Textarea: typeof Textarea; Switch: typeof Switch; Select: typeof Select; Stack: typeof Stack; Group: typeof Group; Alert: typeof Alert; Modal: typeof Modal };
   useLocale: () => 'ru' | 'en';
+  useInterfaceLocale?: () => string;
   request: (path: string, options?: { method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; body?: object }) => Promise<unknown>;
   notify: (message: string) => void;
   on: <Event extends keyof FrontendPluginEvents>(event: Event, listener: (value: FrontendPluginEvents[Event]) => void) => () => void;

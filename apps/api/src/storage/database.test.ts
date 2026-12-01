@@ -53,7 +53,7 @@ test.each(['trigger', 'job_trigger'])('keeps scene jobs when migrating the versi
     }
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 47 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 48 });
       expect(migrated.query('SELECT chat_id, source_key, message_count, run_at, job_trigger FROM worker_jobs').all())
         .toEqual([{ chat_id: 'chat', source_key: 'source', message_count: 1, run_at: 123, job_trigger: 'beforeReply' }]);
     } finally {
@@ -100,7 +100,7 @@ test.each(['legacy', 'current'] as const)('upgrades the %s version 44 translatio
 
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 47 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 48 });
       expect(migrated.query('SELECT chat_id, source_key FROM translation_cache').all())
         .toEqual(layout === 'legacy' ? [] : [{ chat_id: 'chat', source_key: 'linked' }]);
       expect(migrated.query("SELECT json_extract(messages_json, '$[0].modelText') AS text FROM chats").get()).toEqual({ text: 'I open the door' });
@@ -142,7 +142,7 @@ test.each(['early', 'current'] as const)('upgrades the %s version 46 server plug
     db.exec('PRAGMA user_version = 46');
 
     migrateDatabase(db, vaultKey);
-    expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 47 });
+    expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 48 });
     const catalog = createServerPluginCatalog(db);
     expect(catalog.list()).toMatchObject([{ id, digest: current.digest, version: current.version, previous_digest: previous.digest,
       last_good_digest: previous.digest, enabled: 0 }]);
@@ -152,6 +152,26 @@ test.each(['early', 'current'] as const)('upgrades the %s version 46 server plug
     expect(db.query('PRAGMA foreign_key_check').all()).toEqual([]);
     migrateDatabase(db, vaultKey);
     expect(catalog.list()).toHaveLength(1);
+  } finally {
+    db.close();
+  }
+});
+
+test('upgrades a version 47 database with an installed JavaScript plugin', () => {
+  const vaultKey = randomBytes(32);
+  const db = openDatabase(':memory:', vaultKey);
+  try {
+    db.exec(`
+      DROP INDEX frontend_plugins_locale;
+      ALTER TABLE frontend_plugins DROP COLUMN locale;
+      INSERT INTO frontend_plugins (id, manifest_json, code, sha256, installed_at)
+        VALUES ('example.legacy', '{}', 'export {}', 'checksum', 1);
+      PRAGMA user_version = 47;
+    `);
+    migrateDatabase(db, vaultKey);
+    expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 48 });
+    expect(db.query('SELECT id, code, sha256, locale FROM frontend_plugins').get())
+      .toEqual({ id: 'example.legacy', code: 'export {}', sha256: 'checksum', locale: null });
   } finally {
     db.close();
   }
@@ -355,7 +375,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
 
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 47 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 48 });
       expect(migrated.query('SELECT * FROM chat_author_avatars').all()).toEqual([]);
       const personas = createPersonaStore(migrated);
       expect(personas.selection(1)).toEqual({ id: null });

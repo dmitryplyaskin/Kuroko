@@ -1,5 +1,5 @@
 import {
-  Button, Checkbox, Input, MantineProvider, Menu, Modal, createTheme, defaultVariantColorsResolver,
+  Button, Checkbox, DirectionProvider, Input, MantineProvider, Menu, Modal, createTheme, defaultVariantColorsResolver,
   type CSSVariablesResolver, type VariantColorsResolver,
 } from '@mantine/core';
 import { useMemo, type ReactNode } from 'react';
@@ -115,8 +115,10 @@ export function KurokoThemeProvider({ children }: { children: ReactNode }) {
   }), [theme]);
 
   return (
-    <MantineProvider theme={mantineTheme} cssVariablesResolver={cssVariablesResolver} defaultColorScheme="auto">
-      {children}
-    </MantineProvider>
+    <DirectionProvider detectDirection={false}>
+      <MantineProvider theme={mantineTheme} cssVariablesResolver={cssVariablesResolver} defaultColorScheme="auto">
+        {children}
+      </MantineProvider>
+    </DirectionProvider>
   );
 }
