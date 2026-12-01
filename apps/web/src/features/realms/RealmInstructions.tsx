@@ -47,7 +47,7 @@ export function RealmInstructions({ value, issue, onChange }: {
       description={t(`realms.instructions.${mode}Hint`)}
       data={realmInstructionModes.map((option) => ({ value: option, label: t(`realms.instructions.${option}`) }))}
       onChange={(event) => onChange({ ...value, mode: event.currentTarget.value === 'replace' ? 'replace' : 'append' })} />
-    <PromptTextarea scope="chat" label={t('realms.instructions.text')}
+    <PromptTextarea scope="worldInstruction" label={t('realms.instructions.text')}
       value={value?.text ?? ''} autosize minRows={8} maxRows={24} maxLength={instructionTextLimit} error={issue === '/instructions/text'}
       onChange={(event) => onChange({ ...value, mode, text: event.currentTarget.value || undefined })} />
   </div>;
