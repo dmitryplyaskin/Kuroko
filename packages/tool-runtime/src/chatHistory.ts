@@ -46,7 +46,7 @@ export function toLlmMessages(
     const { role, text } = message;
     if (!hasMessageContent(message)) continue;
     if (role === 'user') {
-      const content = message.renderedText ?? render(text);
+      const content = message.modelText ?? message.renderedText ?? render(text);
       if (content.trim()) history.push({ role, content });
     } else {
       // Earlier calls travel as text so the conversation can continue with a different provider or with tools disabled.

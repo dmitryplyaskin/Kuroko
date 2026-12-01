@@ -7,6 +7,15 @@ import { errorCode, type ErrorCode } from '../../shared/http/api';
 import { reloadWithConfirmation } from '../../platform/browser/reload';
 
 const storageKey = 'kuroko-disabled-plugins-v1';
+export const pluginSearchChanged = createEvent<string>();
+export const pluginDetailsToggled = createEvent<string>();
+export const $pluginSearch = createStore('').on(pluginSearchChanged, (_, query) => query).reset(sessionEnded);
+export const $expandedPluginDetails = createStore<ReadonlySet<string>>(new Set()).on(pluginDetailsToggled, (current, id) => {
+  const next = new Set(current);
+  if (next.has(id)) next.delete(id); else next.add(id);
+  return next;
+}).reset(sessionEnded);
+
 export function parseDisabledPlugins(value: string | null): string[] {
   try {
     const parsed: unknown = value === null ? [] : JSON.parse(value);

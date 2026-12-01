@@ -1,4 +1,6 @@
 import type { PluginPolicy } from '@kuroko/contracts/pluginPolicy';
+import { createTranslationPlugin } from '../plugins/translation/plugin';
+import { createTranslator } from '../plugins/translation/providers';
 import { createFrontendPluginRouter } from '../plugins/frontendRouter';
 import type { SavedChat } from '@kuroko/contracts/chat';
 import { personaRequestByteLimit } from '@kuroko/contracts/personas';
@@ -62,6 +64,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   const chatTemplate = createChatTemplate(instructions, renderPrompt, realms.instructions);
   const workers = createWorkerRuntime(db, llm, sceneWorkerSignal);
   const chats = createChatStore(db, realms.find, renderPrompt, chatTemplate, personas, personaBindings, workers.schedule);
+  const translation = createTranslationPlugin(db, vaultKey, presets, chats, createTranslator(llm));
   const preparePrompt = createChatPrompt(chatTemplate, personas.selection, workers.read);
   const worldExists = (userId: number, id: string) => realms.find(userId, id) !== null;
   const tools = createToolsStore(db);
@@ -108,7 +111,8 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   router.use('/llm', requireUser, json({ limit: '4mb' }), createLlmRouter(llm, delegateTask, describeTools, chats.find));
   router.use('/chats', requireUser, json({ limit: '8mb' }), createChatRouter(chats, gmReply,
     createChatStatus(chats.replyActivity, presets, personas, chatTemplate, tools, agents), countChatTokens, countLoggedTokens,
-    preparePrompt, workers.beforeReply, workers.statusForChat));
+    preparePrompt, workers.beforeReply, workers.statusForChat, chatTemplate, translation.transforms));
+  router.use('/plugins/translation', requireUser, json({ limit: '256kb' }), translation.router);
   router.use('/realms', requireUser, json({ limit: realmRequestByteLimit }), createRealmRouter(realms, personas.find, semantic));
   router.use('/personas', requireUser, json({ limit: personaRequestByteLimit }), createPersonaRouter(personas, personaBindings, renderPrompt));
   router.use('/frontend-plugins', json({ limit: '3mb' }), createFrontendPluginRouter(db, pluginPolicy, requireUser));

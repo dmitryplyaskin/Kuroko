@@ -23,6 +23,11 @@ export function reloadSettingsTab(key: string) {
   window.location.reload();
 }
 
+export function readReloadedSettingsTab() {
+  const key: unknown = typeof window === 'undefined' ? undefined : window.history.state?.kurokoReloadedSettingsTab;
+  return typeof key === 'string' ? key : undefined;
+}
+
 export function takeReloadedSettingsTab() {
   const { kurokoReloadedSettingsTab, ...state } = window.history.state ?? {};
   if (typeof kurokoReloadedSettingsTab !== 'string') return;

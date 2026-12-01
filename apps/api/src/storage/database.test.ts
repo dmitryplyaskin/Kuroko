@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase } from './database';
 import { migrateDatabase } from './migrations';
-import { createProviderKeyStore } from '../connection/providerKeyStore';
+import { createProviderKeyStore, encryptSecret } from '../connection/providerKeyStore';
 import { createPersonaStore } from '../personas/personaStore';
 import { createWorldSearchSettingsStore } from '../realms/semantic/settingsStore';
 
@@ -52,9 +52,63 @@ test.each(['trigger', 'job_trigger'])('keeps scene jobs when migrating the versi
     }
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 43 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 45 });
       expect(migrated.query('SELECT chat_id, source_key, message_count, run_at, job_trigger FROM worker_jobs').all())
         .toEqual([{ chat_id: 'chat', source_key: 'source', message_count: 1, run_at: 123, job_trigger: 'beforeReply' }]);
+    } finally {
+      migrated.close();
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test.each(['legacy', 'current'] as const)('upgrades the %s version 44 translation cache without losing saved translations or keys', (layout) => {
+  const directory = mkdtempSync(join(tmpdir(), 'kuroko-translation-migration-'));
+  const path = join(directory, 'test.sqlite');
+  const vaultKey = randomBytes(32);
+  const key = encryptSecret(vaultKey, 1, 'translation:deepl', 'fixture-key');
+  try {
+    const old = openDatabase(path, vaultKey);
+    try {
+      old.exec(`
+        INSERT INTO users (id, username, username_key, password_hash) VALUES (1, 'owner', 'owner', 'hash');
+        INSERT INTO chats (id, user_id, title, updated_at, revision, messages_json)
+          VALUES ('chat', 1, 'Scene', 1, 1, '[{"id":1,"role":"user","text":"Открываю дверь","modelText":"I open the door","time":1}]');
+        INSERT INTO translation_settings (user_id, settings_json, revision) VALUES (1, '{"test":true}', 2);
+      `);
+      old.run("INSERT INTO translation_keys (user_id, provider, encrypted_value) VALUES (1, 'deepl', ?)", [key]);
+      if (layout === 'legacy') {
+        old.exec(`
+          DROP TABLE translation_cache;
+          CREATE TABLE translation_cache (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, source_key TEXT NOT NULL,
+            result_json TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, source_key)
+          ) STRICT;
+          CREATE INDEX translation_cache_owner_recent ON translation_cache (user_id, updated_at DESC, source_key);
+          INSERT INTO translation_cache VALUES (1, 'unlinked', '["Disposable"]', 1);
+        `);
+      } else {
+        old.exec(`INSERT INTO translation_cache (user_id, chat_id, source_key, result_json, updated_at)
+          VALUES (1, 'chat', 'linked', '["Cached"]', 1)`);
+      }
+      old.exec('PRAGMA user_version = 44');
+    } finally {
+      old.close();
+    }
+
+    const migrated = openDatabase(path, vaultKey);
+    try {
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 45 });
+      expect(migrated.query('SELECT chat_id, source_key FROM translation_cache').all())
+        .toEqual(layout === 'legacy' ? [] : [{ chat_id: 'chat', source_key: 'linked' }]);
+      expect(migrated.query("SELECT json_extract(messages_json, '$[0].modelText') AS text FROM chats").get()).toEqual({ text: 'I open the door' });
+      expect(migrated.query('SELECT settings_json, revision FROM translation_settings').get()).toEqual({ settings_json: '{"test":true}', revision: 2 });
+      expect(migrated.query('SELECT hex(encrypted_value) AS key FROM translation_keys').get()).toEqual({ key: key.toString('hex').toUpperCase() });
+      migrated.exec(`INSERT INTO translation_cache (user_id, chat_id, source_key, result_json, updated_at)
+        VALUES (1, 'chat', 'new', '["Fresh"]', 2);
+        DELETE FROM chats WHERE id = 'chat';`);
+      expect(migrated.query('SELECT * FROM translation_cache').all()).toEqual([]);
     } finally {
       migrated.close();
     }
@@ -261,7 +315,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
 
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 43 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 45 });
       expect(migrated.query('SELECT * FROM chat_author_avatars').all()).toEqual([]);
       const personas = createPersonaStore(migrated);
       expect(personas.selection(1)).toEqual({ id: null });

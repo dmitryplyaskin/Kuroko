@@ -1,7 +1,9 @@
 import { combine, createEffect, createEvent, createStore, sample } from 'effector';
-import type { ModuleRegistry, RegisteredScreen } from '../modules/registry';
+import type { ModuleRegistry, RegisteredScreen, RegisteredTab } from '../modules/registry';
 import { $activeSession, sessionEnded, sessionStarted } from '../platform/session/model';
 import { createBrowserPreference } from '../shared/browser/preferences';
+
+const noSettingsTabs: readonly RegisteredTab[] = [];
 
 function visitScreen(visited: ReadonlySet<string>, screen: RegisteredScreen): ReadonlySet<string> {
   return screen.retainAfterVisit && !visited.has(screen.id) ? new Set([...visited, screen.id]) : visited;
@@ -15,19 +17,18 @@ export function createWorkspaceModel(registry: ModuleRegistry) {
   const $screen = $route.map(({ screen }) => screen);
   const workspaceOpened = sample({ clock: sessionStarted, source: $route });
 
-  const $settingsOpen = combine($activeSession, $screen, (session, screen) => session !== null && screen.route === '#settings');
-  const settingsOpened = $settingsOpen.updates.filter({ fn: (open) => open }).map(() => undefined);
-  const settingsClosed = $settingsOpen.updates.filter({ fn: (open) => !open }).map(() => undefined);
-  const preloadTabsFx = createEffect(() => Promise.allSettled(registry.settingsTabs.map(({ preload, resetFailedLoad }) => {
+  const $openSettingsTabs = combine($activeSession, $route, (session, route) => session
+    ? route.pluginSettingsTabs ?? (route.screen.route === '#settings' ? registry.settingsTabs : noSettingsTabs) : noSettingsTabs);
+  const preloadTabsFx = createEffect((tabs: readonly RegisteredTab[]) => Promise.allSettled(tabs.map(({ preload, resetFailedLoad }) => {
     resetFailedLoad();
     return preload();
   })));
-  sample({ clock: settingsOpened, target: preloadTabsFx });
-  for (const { settingsLifecycle } of registry.settingsTabs) {
-    if (settingsLifecycle) {
-      sample({ clock: settingsOpened, target: settingsLifecycle.opened });
-      sample({ clock: settingsClosed, target: settingsLifecycle.closed });
-    }
+  sample({ clock: $openSettingsTabs.updates, filter: (tabs) => tabs.length > 0, target: preloadTabsFx });
+  for (const tab of registry.settingsTabs) {
+    if (!tab.settingsLifecycle) continue;
+    const visibilityChanged = $openSettingsTabs.map((tabs) => tabs.includes(tab)).updates;
+    sample({ clock: visibilityChanged, filter: (open) => open, fn: () => undefined, target: tab.settingsLifecycle.opened });
+    sample({ clock: visibilityChanged, filter: (open) => !open, fn: () => undefined, target: tab.settingsLifecycle.closed });
   }
 
   const $retainedScreens = createStore<ReadonlySet<string>>(new Set())

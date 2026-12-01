@@ -31,9 +31,9 @@ type Reply = {
 export type ChatEntry = { id: string; tab: 'chat' | 'log' };
 type Navigation = { session: ActiveSession; action: 'initial' | 'create' | 'open'; id?: string; tab?: ChatEntry['tab']; keepDraft?: boolean; loadList?: boolean; realm?: ChatCreateRequest };
 type Save = { session: ActiveSession; id: string; revision: number } & (
-  (Omit<ChatSnapshot, 'revision'> & { reply?: Reply; draftToRecover?: string; selection?: never; variable?: never }) |
-  { reply?: never; selection: ChatReplyVariantSelection; variable?: never } |
-  { reply?: never; selection?: never; variable: ChatVariableChange }
+  (Omit<ChatSnapshot, 'revision'> & { reply?: Reply; draftToRecover?: string; preparation?: AbortController; selection?: never; variable?: never }) |
+  { reply?: never; selection: ChatReplyVariantSelection; variable?: never; preparation?: never } |
+  { reply?: never; selection?: never; variable: ChatVariableChange; preparation?: never }
 );
 type ChatManagement = { id: string; action: 'rename'; title: string } | { id: string; action: 'delete'; revision: number } | { id: string; action: 'export' } |
   { id: string; action: 'copy'; request: ChatCopyRequest };
@@ -42,6 +42,7 @@ export const chatShown = createEvent();
 export const chatHidden = createEvent();
 export const chatDraftChanged = createEvent<string>();
 export const chatSendRequested = createEvent();
+export const chatPreparedSendRequested = createEvent<string>();
 export const chatStopRequested = createEvent();
 export const chatCreateRequested = createEvent();
 export const realmChatCreateRequested = createEvent<string>();
@@ -66,6 +67,7 @@ export const messageEditRequested = createEvent<number>();
 export const messageEditChanged = createEvent<{ id: number; text: string; index?: number }>();
 export const messageEditCancelled = createEvent();
 export const messageEditSubmitted = createEvent<number>();
+export const preparedMessageEditSubmitted = createEvent<{ id: number; transform: string }>();
 export const messageDeleteRequested = createEvent<number>();
 export const messageRegenerateRequested = createEvent<number>();
 export const replyVariantRequested = createEvent<ChatReplyVariantSelection>();
@@ -83,8 +85,8 @@ const saveChatFx = createEffect((change: Save) => {
   const { session, id, revision } = change;
   if (change.selection) return chatApi.selectVariant(session, id, { revision, ...change.selection });
   if (change.variable) return chatApi.setVariable(session, id, { revision, ...change.variable });
-  const { messages, gmMode, activity, replaceId } = change;
-  return chatApi.save(session, id, { revision, messages, gmMode, activity, replaceId });
+  const { messages, gmMode, activity, replaceId, inputTransform, preparation } = change;
+  return chatApi.save(session, id, { revision, messages, gmMode, activity, replaceId, inputTransform }, preparation?.signal);
 });
 const manageChatFx = createEffect(async ({ session, change }: { session: ActiveSession; current: string; change: ChatManagement }) => {
   if (change.action === 'rename') return { summary: await chatApi.rename(session, change.id, change.title) };
@@ -110,6 +112,10 @@ const openFailed = inActiveSession(navigateFx.fail, ({ session }) => session);
 const saveSucceeded = inActiveSession(saveChatFx.done, ({ session }) => session);
 const variantSelected = saveSucceeded.filter({ fn: ({ params }) => params.selection !== undefined });
 const saveFailed = inActiveSession(saveChatFx.fail, ({ session }) => session);
+const preparedSendStarted = sample({ clock: saveChatFx, filter: ({ preparation, reply }) => Boolean(preparation && reply) });
+const preparedInputSaved = saveSucceeded.filter({ fn: ({ params }) => Boolean(params.preparation) });
+const preparedSendSaved = preparedInputSaved.filter({ fn: ({ params }) => Boolean(params.reply) });
+const preparationFailed = saveFailed.filter({ fn: ({ params }) => Boolean(params.preparation && !params.preparation.signal.aborted) });
 const variableRejected = saveFailed.filter({ fn: ({ params, error }) => Boolean(params.variable && errorCode(error) === 'chat_variable_invalid') });
 const chatMissing = createEvent<{ id: string; draft?: string }>();
 sample({
@@ -195,7 +201,11 @@ const $loadError = createStore<{ code: ErrorCode; params: Navigation } | null>(n
   .on(openFailed, (_, { params, error }) => ({ params, code: errorCode(error) }))
   .reset(navigateFx, activeChatDeleted, sessionEnded);
 const $saveError = createStore<{ code: ErrorCode; params: Save } | null>(null)
-  .on(saveFailed, (_, { params, error }) => params.variable && errorCode(error) === 'chat_variable_invalid' ? null : { params, code: errorCode(error) })
+  .on(saveFailed, (_, { params, error }) => {
+    const code = errorCode(error);
+    if (params.preparation && (params.preparation.signal.aborted || code !== 'chat_conflict')) return null;
+    return params.variable && code === 'chat_variable_invalid' ? null : { params, code };
+  })
   .reset(chatMissing)
   .reset(saveChatFx, chatOpened, sessionEnded);
 
@@ -206,6 +216,14 @@ export const $chatMissing = createStore(false).on(chatMissing, () => true).reset
 export const $chatSaveError = $saveError.map((failure) => failure?.code ?? null);
 export const $chatLoading = createStore(false).on(navigateFx, () => true).reset(chatOpened, openFailed, sessionEnded);
 const $saving = createStore(false).on(saveChatFx, () => true).reset(saveSucceeded, saveFailed, sessionEnded);
+const $preparation = createStore<{ controller: AbortController; editing: boolean } | null>(null)
+  .on(saveChatFx, (_, { preparation, reply }) => preparation ? { controller: preparation, editing: !reply } : null)
+  .reset(saveSucceeded, saveFailed, sessionEnded);
+export const $chatPreparingInput = $preparation.map(Boolean);
+sample({ clock: [chatStopRequested, chatHidden], source: $preparation, filter: (work) => work !== null,
+  fn: (work) => work!.controller, target: abortFx });
+sample({ clock: messageEditCancelled, source: $preparation, filter: (work) => work?.editing === true,
+  fn: (work) => work!.controller, target: abortFx });
 
 const $navigation = combine({ session: $activeSession, busy: $chatLoading, current: $chatId });
 sample({
@@ -233,7 +251,7 @@ sample({
   clock: chatSaveRetryRequested,
   source: $saveError,
   filter: (failure) => failure?.code === 'chat_conflict',
-  fn: (failure): Navigation => ({ session: failure!.params.session, action: 'open', id: failure!.params.id }),
+  fn: (failure): Navigation => ({ session: failure!.params.session, action: 'open', id: failure!.params.id, keepDraft: Boolean(failure!.params.preparation) }),
   target: navigateFx,
 });
 
@@ -460,6 +478,7 @@ sample({
 
 export const $chatDraft = createStore('')
   .on(chatDraftChanged, (_, draft) => draft)
+  .on(preparedSendSaved, (draft, { params }) => 'draftToRecover' in params && params.draftToRecover === draft ? '' : draft)
   .on(chatOpened, (draft, { params }) => params.action === 'initial' || params.keepDraft ? draft : '')
   .on(chatMissing, (draft, recovery) => recovery.draft && recovery.draft !== draft
     ? [recovery.draft, draft].filter(Boolean).join('\n\n') : draft)
@@ -469,6 +488,9 @@ const $composer = combine({
   session: $activeSession, visible: $chatVisible, draft: $chatDraft, locked: $chatLocked, chatId: $chatId, nextId: $nextId,
   enabledTools: $enabledTools, toolSettingsReady: $toolSettingsReady,
 });
+export const $chatPreparationError = createStore<ErrorCode | null>(null)
+  .on(preparationFailed.filter({ fn: ({ params, error }) => Boolean(params.reply) && errorCode(error) !== 'chat_conflict' }), (_, { error }) => errorCode(error))
+  .reset(chatDraftChanged, saveChatFx, chatOpened, chatMissing, sessionEnded);
 function canGenerate({ session, visible, locked, chatId, toolSettingsReady }: StoreValue<typeof $composer>) {
   return session !== null && visible && !locked && toolSettingsReady && Boolean(chatId);
 }
@@ -580,9 +602,25 @@ export const messageSent = sample({
     return { user, reply, draftToRecover: draft };
   },
 });
+export const preparedMessageSent = preparedSendSaved.map(() => undefined);
 $messages.on(messageSent, (messages, { user }) => [...messages, user]);
 $nextId.on(messageSent, (_, { reply }) => reply.message.id + 1);
+$nextId.on(preparedSendSaved, (next, { params }) => Math.max(next, params.reply!.message.id + 1));
 $chatDraft.reset(messageSent);
+
+sample({
+  clock: chatPreparedSendRequested,
+  source: { composer: $composer, chat: $saved, messages: $messages },
+  filter: ({ composer, chat }) => chat !== null && canSend(composer),
+  fn: ({ composer: { session, draft, nextId, enabledTools }, chat, messages }, id): Save => {
+    const time = Date.now();
+    const reply = createReply(session!, enabledTools, nextId + 1, time);
+    return { session: session!, id: chat!.id, revision: chat!.revision,
+      messages: [...messages, { id: nextId, role: 'user', text: draft.trim(), time }],
+      reply, draftToRecover: draft, inputTransform: { id, messageId: nextId }, preparation: reply.generation.controller };
+  },
+  target: saveChatFx,
+});
 
 const $regeneration = combine($saved, $composer, (chat, composer) => {
   if (!chat || !canGenerate(composer)) return null;
@@ -677,7 +715,8 @@ const replySubagentUpdated = sample({
 });
 $reply.on(replySubagentUpdated, (_, reply) => reply);
 
-const replyPrepared = saveSucceeded.filterMap(({ params, result }) => params.reply && { reply: params.reply, chat: result });
+const replyPrepared = saveSucceeded.filterMap(({ params, result }) => params.reply && !params.reply.generation.controller.signal.aborted
+  ? { reply: params.reply, chat: result } : undefined);
 sample({
   clock: replyPrepared,
   filter: $chatVisible,
@@ -804,7 +843,7 @@ export const $chatActivity = combine($activityWithTokenCounts, $replyId, $liveAc
 
 export const $chatError = createStore<ErrorCode | null>(null)
   .on(replyFailed, (_, { error }) => errorCode(error))
-  .reset(messageSent, replyRegenerated, variantSelected, chatOpened, chatMissing, sessionEnded);
+  .reset(messageSent, preparedSendStarted, replyRegenerated, variantSelected, chatOpened, chatMissing, sessionEnded);
 
 type Editor = { id: number; texts: string[] };
 const editOpened = sample({
@@ -820,6 +859,9 @@ const $editor = createStore<Editor | null>(null)
     ? { id, texts: editor.texts.map((value, part) => part === index ? text : value) }
     : editor)
   .reset(messageEditCancelled, chatOpened, chatMissing, sessionEnded);
+const $editPreparationError = createStore<ErrorCode | null>(null)
+  .on(preparationFailed.filter({ fn: ({ params }) => !params.reply }), (_, { error }) => errorCode(error))
+  .reset(editOpened, messageEditChanged, messageEditCancelled, saveChatFx, chatOpened, sessionEnded);
 
 const $editorCandidate = combine($editor, $messages, $chatLocked, (editor, messages, locked) => {
   if (!editor) return null;
@@ -830,9 +872,18 @@ const $editorCandidate = combine($editor, $messages, $chatLocked, (editor, messa
     (draft.text !== original.text || draft.toolCalls !== original.toolCalls || draft.reasoningBlocks !== original.reasoningBlocks);
   return { ...editor, update: changed ? draft : undefined };
 });
-export const $messageEditor = $editorCandidate.map((editor) => editor && ({
-  id: editor.id, texts: editor.texts, canSave: Boolean(editor.update),
+export const $messageEditor = combine($editorCandidate, $editPreparationError, (editor, error) => editor && ({
+  id: editor.id, texts: editor.texts, canSave: Boolean(editor.update), error,
 }));
+sample({
+  clock: preparedMessageEditSubmitted,
+  source: { editor: $editorCandidate, session: $activeSession, chat: $saved, messages: $messages },
+  filter: ({ editor, session, chat }, { id }) => Boolean(session && chat && editor?.id === id && editor.update?.role === 'user'),
+  fn: ({ editor, session, chat, messages }, { id, transform }): Save => ({ session: session!, id: chat!.id, revision: chat!.revision,
+    messages: messages.map((message) => message.id === id ? editor!.update! : message),
+    inputTransform: { id: transform, messageId: id }, preparation: new AbortController() }),
+  target: saveChatFx,
+});
 const messageEdited = sample({
   clock: messageEditSubmitted,
   source: $editorCandidate,
@@ -851,7 +902,7 @@ $messages
   .on(messageDeleted, (messages, { id }) => messages.filter((message) => message.id !== id));
 $activity.on(messageDeleted, (turns, { id, role }) => turns.filter(({ promptId }) => promptId !== (role === 'user' ? id : id - 1)));
 $editor
-  .reset(messageEdited)
+  .reset(messageEdited, preparedInputSaved)
   .on(messageDeleted, (editor, { id }) => editor?.id === id ? null : editor)
   .reset(activeChatDeleted);
 

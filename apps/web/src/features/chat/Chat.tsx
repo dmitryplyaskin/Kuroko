@@ -21,13 +21,15 @@ import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog'
 import { personaSelectionOpened } from '../personas/selectionModel';
 import { useRealmNavigation } from '../realms/useRealmNavigation';
 import { chatDisplayStyle } from './chatDisplayStyle';
+import { useChatInputTransforms } from './extensions';
 import type { ChatImage, Message } from './message';
 import {
   $activeSubagents, $chatAnnouncement, $chatRows, $chatVisible, $expandedReasoning, $messageEditor, $replyId, $replyPhase,
   $chatActivity, $chatEntry, $chatGmMode, $chatId, $chatLoadError, $chatLoading, $chatLocked, $chatMissing, $chatMessages, $chatRealm, $chatRegenerateId, $chatReplyVariants, $chatSaveError, $chatSummary,
   chatLoadRetryRequested, chatLogOpenRequested, chatSaveRetryRequested, type ChatEntry,
   chatHidden, chatShown, keepHistoryAtEndRequested, messageDeleteRequested, messageEditCancelled,
-  chatTokenViewChanged, messageEditChanged, messageEditRequested, messageEditSubmitted, messageRegenerateRequested, messageSent, reasoningToggled, replyVariantRequested,
+  chatTokenViewChanged, messageEditChanged, messageEditRequested, messageEditSubmitted, preparedMessageEditSubmitted, messageRegenerateRequested,
+  messageSent, preparedMessageSent, reasoningToggled, replyVariantRequested,
 } from './model';
 import { $appliedChatSettings } from './settings/model';
 import chatClasses from './Chat.module.css';
@@ -43,17 +45,20 @@ export default function Chat() {
   const [selectedTab, setSelectedTab] = useState<{ entry: ChatEntry | null; value: string | null }>();
   const [agentView, setAgentView] = useState<{ entry: ChatEntry | null; key: string }>();
   const scope = useProvidedScope();
+  const { automatic, manual } = useChatInputTransforms();
+  const outgoingTransform = automatic?.id;
+  const availableTransform = manual[0]?.id;
   const realms = useRealmNavigation();
   const {
     session, settings, rows, replyId, replyPhase, activeSubagents, announcement, editor, expandedReasoning, show, hide, openEditor,
-    changeDraft, closeEditor, saveEdit, remove, regenerateId, requestRegeneration, variants, selectVariant, toggleReasoning,
+    changeDraft, closeEditor, saveEdit, prepareEdit, remove, regenerateId, requestRegeneration, variants, selectVariant, toggleReasoning,
     activity, messages, chatId, chat, entry, openLog, realm, readPersona, gmMode, loading, locked, loadError, saveError, missing, visible, retryLoad, retrySave,
   } = useUnit({
     session: $activeSession, settings: $appliedChatSettings,
     rows: $chatRows, replyId: $replyId, replyPhase: $replyPhase, activeSubagents: $activeSubagents, announcement: $chatAnnouncement,
     editor: $messageEditor, expandedReasoning: $expandedReasoning, show: chatShown, hide: chatHidden,
     openEditor: messageEditRequested, changeDraft: messageEditChanged, closeEditor: messageEditCancelled,
-    saveEdit: messageEditSubmitted, remove: messageDeleteRequested, toggleReasoning: reasoningToggled,
+    saveEdit: messageEditSubmitted, prepareEdit: preparedMessageEditSubmitted, remove: messageDeleteRequested, toggleReasoning: reasoningToggled,
     regenerateId: $chatRegenerateId, requestRegeneration: messageRegenerateRequested,
     variants: $chatReplyVariants, selectVariant: replyVariantRequested,
     activity: $chatActivity, messages: $chatMessages, chatId: $chatId, chat: $chatSummary, entry: $chatEntry, openLog: chatLogOpenRequested,
@@ -77,6 +82,7 @@ export default function Chat() {
   const activeTab = tab === 'agents' && !agents.length ? 'chat' : tab;
   const currentAgentView = agentView?.entry === entry ? agentView : undefined;
   const agent = currentAgentView && agents.find(({ key }) => key === currentAgentView.key);
+  const conversationVisible = visible && activeTab === 'chat' && !agent;
   const logVisible = visible && activeTab === 'log';
   const setTokenView = useUnit(chatTokenViewChanged);
   const tokenView = !visible ? 'hidden' : logVisible || agent ? 'log' : activeTab === 'chat' ? 'chat' : 'hidden';
@@ -119,27 +125,35 @@ export default function Chat() {
     requestRegeneration(id);
   }, [requestRegeneration]);
   const renderMessage = useCallback((message: Message) => (
-    <ChatMessage message={message} username={username} realm={realm ?? undefined}
+    <ChatMessage chatId={chatId} message={message} username={username} realm={realm ?? undefined}
+      presentationActive={conversationVisible}
       userAvatar={message.author?.avatarId ? `/api/chats/${encodeURIComponent(chatId)}/author-avatars/${message.author.avatarId}` : undefined}
       onAvatarToggle={togglePortrait} activePortrait={portraits[message.role]}
       phase={message.id === replyId && replyPhase ? replyPhase : undefined} locked={locked}
       activeSubagents={message.id === replyId ? activeSubagents : undefined}
       editor={editor?.id === message.id ? editor : undefined}
       expandedReasoning={expandedReasoning.get(message.id)} onToggleReasoning={setReasoningOpen}
-      onEdit={openEditor} onDraftChange={updateMessageDraft} onCancelEdit={closeEditor} onSaveEdit={saveEdit}
+      onEdit={openEditor} onDraftChange={updateMessageDraft} onCancelEdit={closeEditor} onSaveEdit={(id) => {
+        const transform = message.role === 'user' ? outgoingTransform ?? (message.modelText ? availableTransform : undefined) : undefined;
+        if (transform) prepareEdit({ id, transform });
+        else saveEdit(id);
+      }} onSaveOriginalEdit={saveEdit}
       onRegenerate={message.id === regenerateId ? regenerate : undefined} variants={variants[message.id]} onSelectVariant={selectVariant}
       onDelete={openDelete} onPreview={openPreview} />
   ), [username, chatId, realm, togglePortrait, portraits, replyId, replyPhase, activeSubagents, locked, editor, expandedReasoning, setReasoningOpen, openEditor, updateMessageDraft,
-    closeEditor, saveEdit, regenerateId, regenerate, variants, selectVariant, openDelete, openPreview]);
+    closeEditor, saveEdit, prepareEdit, outgoingTransform, availableTransform, regenerateId, regenerate, variants, selectVariant, openDelete, openPreview,
+    conversationVisible]);
 
   useEffect(() => {
     if (!scope) return;
     const unwatchScroll = createWatch({ unit: keepHistoryAtEndRequested, scope, fn: () => history.current?.keepEndInView() });
     const unwatchSend = createWatch({ unit: messageSent, scope, fn: () => { jumpOnSend.current = true; } });
+    const unwatchPreparedSend = createWatch({ unit: preparedMessageSent, scope, fn: () => { jumpOnSend.current = true; } });
     show();
     return () => {
       unwatchScroll();
       unwatchSend();
+      unwatchPreparedSend();
       hide();
     };
   }, [scope, show, hide]);
@@ -202,7 +216,7 @@ export default function Chat() {
           {rows.length ? (
             <ChatHistory key={chatId} ref={history} messages={rows} renderMessage={renderMessage} />
           ) : <p className={chatClasses['chat-empty']}>{loading ? t('chat.loading') : chatId && t('chat.empty')}</p>}
-          <ChatComposer menu={<ChatMenu hasMessages={Boolean(rows.length)} scrollToStart={() => history.current?.scrollToStart()}
+          <ChatComposer menu={conversationVisible && <ChatMenu key={chatId} hasMessages={Boolean(rows.length)} scrollToStart={() => history.current?.scrollToStart()}
             scrollToEnd={() => history.current?.scrollToEnd()} />} />
           <ChatPortraits side={side} portraits={portraits} onClose={closePortrait} />
         </div>

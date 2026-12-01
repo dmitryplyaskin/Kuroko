@@ -56,7 +56,7 @@ async function runScene(config: Pick<SceneWorkerSettings, 'presetId' | 'mode' | 
   previous: ChatSceneState | null, processedCount: number, generate: (request: LlmRequest) => Promise<LlmCompletion>) {
   const dialogue = history.slice(Math.max(processedCount, history.length - 16)).map((message) => ({
     role: message.role, author: message.author?.name,
-    text: chatMessageText(message).slice(-3000).toWellFormed(),
+    text: (message.modelText ?? chatMessageText(message)).slice(-3000).toWellFormed(),
   }));
   const completion = await generate({ presetId: config.presetId ?? undefined, messages: [
     { role: 'system', content: workerPrompt(config, before) },

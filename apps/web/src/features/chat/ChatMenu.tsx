@@ -24,7 +24,7 @@ export function ChatMenu({ hasMessages, scrollToStart, scrollToEnd }: {
   });
   return (
     <>
-      <Menu position="top-start" shadow="sm" width={248} withinPortal>
+      <Menu position="top-start" shadow="sm" width={248} withinPortal transitionProps={{ duration: 0 }}>
         <Menu.Target>
           <button ref={trigger} type="button" className={['icon-button', chatClasses['chat-menu-button']].join(' ')} aria-label={t('chat.menu')} title={t('chat.menu')}>
             <List size={20} aria-hidden="true" />

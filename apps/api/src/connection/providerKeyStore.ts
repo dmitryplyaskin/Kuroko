@@ -38,7 +38,7 @@ export function createProviderKeyStore(db: Database, vaultKey: Buffer) {
   const create = db.transaction((userId: number, provider: Provider, name: string, value: string): ProviderKey | null => {
     if (findByName.get(provider, userId, name)) return null;
     const id = randomUUID();
-    insert.run(id, userId, name, encrypt(vaultKey, userId, id, value), Date.now());
+    insert.run(id, userId, name, encryptSecret(vaultKey, userId, id, value), Date.now());
     insertLink.run(id, id, provider);
     return { id, name, provider };
   });
@@ -55,7 +55,7 @@ export function createProviderKeyStore(db: Database, vaultKey: Buffer) {
     has: (userId: number, provider: Provider, id: string) => exists.get(id, provider, userId) !== null,
     getForProvider(userId: number, provider: Provider, id: string) {
       const secret = find.get(id, provider, userId);
-      return secret && decrypt(vaultKey, userId, secret.id, secret.encrypted_value);
+      return secret && decryptSecret(vaultKey, userId, secret.id, secret.encrypted_value);
     },
     create: create.immediate,
     remove: remove.immediate,
@@ -64,7 +64,7 @@ export function createProviderKeyStore(db: Database, vaultKey: Buffer) {
 
 export type ProviderKeyStore = ReturnType<typeof createProviderKeyStore>;
 
-function encrypt(key: Buffer, userId: number, id: string, value: string) {
+export function encryptSecret(key: Buffer, userId: number, id: string, value: string) {
   const nonce = randomBytes(nonceLength);
   const cipher = createCipheriv('aes-256-gcm', key, nonce);
   cipher.setAAD(Buffer.from(`${userId}:${id}`));
@@ -72,7 +72,7 @@ function encrypt(key: Buffer, userId: number, id: string, value: string) {
   return Buffer.concat([nonce, cipher.getAuthTag(), ciphertext]);
 }
 
-function decrypt(key: Buffer, userId: number, id: string, encrypted: Uint8Array) {
+export function decryptSecret(key: Buffer, userId: number, id: string, encrypted: Uint8Array) {
   const nonce = encrypted.subarray(0, nonceLength);
   const tag = encrypted.subarray(nonceLength, nonceLength + tagLength);
   const ciphertext = encrypted.subarray(nonceLength + tagLength);

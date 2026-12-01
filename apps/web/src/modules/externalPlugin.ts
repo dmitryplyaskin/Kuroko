@@ -23,7 +23,7 @@ const validId = (value: unknown): value is string => typeof value === 'string' &
 export function externalPluginDefinition(installed: InstalledFrontendPlugin, scope: Scope, disposers: Map<string, () => void>): PluginDefinition {
   const { manifest, sha256 } = installed;
   return {
-    id: manifest.id, name: manifest.name, description: manifest.description, source: 'external', installed,
+    id: manifest.id, name: manifest.name, description: manifest.description, details: manifest.details, source: 'external', installed,
     dependsOn: manifest.dependencies,
     async load() {
       const url = `/api/frontend-plugins/${encodeURIComponent(manifest.id)}/code/${sha256}`;

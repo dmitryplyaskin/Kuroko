@@ -21,6 +21,7 @@
     "./realmContext": "./src/realmContext.ts",
     "./realms": "./src/realms.ts",
     "./tools": "./src/tools.ts",
+    "./translation": "./src/translation.ts",
     "./variables": "./src/variables.ts",
     "./workers": "./src/workers.ts",
     "./worldSearchSettings": "./src/worldSearchSettings.ts"

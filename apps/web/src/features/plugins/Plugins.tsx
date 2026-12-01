@@ -1,10 +1,90 @@
-import { Button, FileButton, Modal, Switch } from '@mantine/core';
+import { Button, FileButton, Modal, Switch, TextInput } from '@mantine/core';
+import { ChevronDown, Search, Settings, Upload } from 'lucide-react';
+import type { FrontendPluginManifest } from '@kuroko/contracts/frontendPlugin';
 import { useUnit } from 'effector-react';
-import { useRef, useState } from 'react';
-import { $pluginChangeFailed, pluginChangeRequested, $pluginFileError, $pluginOperationError, $pluginOperationPending, $pluginPackage, pluginFileSelected, pluginInstallCancelled, pluginInstallRequested, pluginRemoveRequested } from './model';
+import { useId, useRef, useState } from 'react';
+import { $expandedPluginDetails, $pluginChangeFailed, $pluginFileError, $pluginOperationError, $pluginOperationPending, $pluginPackage, $pluginSearch,
+  pluginChangeRequested, pluginDetailsToggled, pluginFileSelected, pluginInstallCancelled, pluginInstallRequested, pluginRemoveRequested, pluginSearchChanged } from './model';
 import { usePlugins } from '../../modules/ModuleExtensions';
 import { translatePluginText, useI18n } from '../../shared/i18n/i18n';
+import library from '../../shared/library/Library.module.css';
 import classes from './Plugins.module.css';
+
+type Plugin = ReturnType<typeof usePlugins>['plugins'][number];
+
+function PackageFields({ manifest, sha256 }: { manifest: FrontendPluginManifest; sha256: string }) {
+  const { t } = useI18n();
+  return <>
+    <div><dt>{t('plugins.version')}</dt><dd>{manifest.version}</dd></div>
+    <div><dt>{t('plugins.author')}</dt><dd>{manifest.author}</dd></div>
+    <div><dt>{t('plugins.apiVersion')}</dt><dd>{manifest.apiVersion}</dd></div>
+    <div><dt>{t('plugins.manifestVersion')}</dt><dd>{manifest.manifestVersion}</dd></div>
+    <div><dt>{t('plugins.source')}</dt><dd>{manifest.source
+      ? <a href={manifest.source} target="_blank" rel="noopener noreferrer">{manifest.source}</a> : t('plugins.sourceUnknown')}</dd></div>
+    {manifest.documentation && <div><dt>{t('plugins.documentation')}</dt><dd>
+      <a href={manifest.documentation} target="_blank" rel="noopener noreferrer">{t('plugins.openDocumentation')}</a>
+    </dd></div>}
+    <div><dt>{t('plugins.capabilities')}</dt><dd>{manifest.capabilities.join(', ') || t('plugins.noCapabilities')}</dd></div>
+    <div><dt>{t('plugins.packageHash')}</dt><dd><code>{sha256}</code></dd></div>
+  </>;
+}
+
+function PluginItem({ plugin, expanded, installationEnabled, pluginName, onDetails, onToggle, onRemove }: {
+  plugin: Plugin;
+  expanded: boolean;
+  installationEnabled: boolean;
+  pluginName: (id: string) => string;
+  onDetails: () => void;
+  onToggle: (enabled: boolean) => void;
+  onRemove: () => void;
+}) {
+  const { t, locale } = useI18n();
+  const detailsId = useId();
+  const name = translatePluginText(plugin.name, locale);
+  const unmet = plugin.unavailableDependencies;
+  const available = !plugin.blockedByPolicy && unmet.length === 0;
+  const status = !available || plugin.failed ? 'plugins.unavailable' : plugin.enabled ? 'plugins.enabled' : 'plugins.disabled';
+  return <li className={classes.item}>
+    <div className={classes.summary}>
+      <div className={classes.identity}>
+        <h2 dir="auto">{name}</h2>
+        <p dir="auto">{translatePluginText(plugin.description, locale)}</p>
+        <code dir="ltr">{plugin.id}</code>
+      </div>
+      <div className={classes.actions}>
+        {plugin.configurationRoute && <Button component="a" href={plugin.configurationRoute} variant="default" size="compact-sm"
+          aria-label={t('plugins.configureLabel', { name })} leftSection={<Settings size={16} aria-hidden="true" />}>
+          {t('plugins.configure')}
+        </Button>}
+        <Button type="button" variant="subtle" size="compact-sm" aria-label={t('plugins.detailsLabel', { name })}
+          aria-expanded={expanded} aria-controls={detailsId} onClick={onDetails} rightSection={<ChevronDown size={16} aria-hidden="true" />}>
+          {t('plugins.details')}
+        </Button>
+      </div>
+    </div>
+    <div id={detailsId} className={classes.expanded} hidden={!expanded}>
+      <p className={classes.longDescription} dir="auto">{translatePluginText(plugin.details ?? plugin.description, locale)}</p>
+      <dl className={classes.metadata}>
+        <div><dt>{t('plugins.status')}</dt><dd>{t(status)}{plugin.required && ` · ${t('plugins.required')}`}</dd></div>
+        <div><dt>{t('plugins.origin')}</dt><dd>{t(plugin.source === 'builtin' ? 'plugins.builtin' : 'plugins.external')}</dd></div>
+        <div><dt>{t('plugins.dependencies')}</dt><dd>{plugin.dependencies.length ? plugin.dependencies.map(pluginName).join(', ') : t('plugins.noDependencies')}</dd></div>
+        {plugin.installed && <PackageFields manifest={plugin.installed.manifest} sha256={plugin.installed.sha256} />}
+      </dl>
+      {plugin.failed && <p role="alert" className={classes.problem}>{t('plugins.loadFailed')}</p>}
+      {plugin.blockedByPolicy && <p className={classes.note}>{t('plugins.blockedByPolicy')}</p>}
+      {unmet.length > 0 && <p className={classes.note}>{t('plugins.dependencyUnavailable', { ids: unmet.map(pluginName).join(', ') })}</p>}
+      {plugin.installed && <p className={classes.note}>{t('plugins.capabilitiesHint')}</p>}
+      {(!plugin.required || (plugin.installed && installationEnabled)) && <div className={classes.management}>
+        {!plugin.required && <Switch checked={plugin.enabled || plugin.failed} disabled={!available}
+          label={t('plugins.enable')} aria-label={t('plugins.switchLabel', { name })}
+          onChange={(event) => onToggle(event.currentTarget.checked)} />}
+        {plugin.installed && installationEnabled && <Button type="button" variant="subtle" color="red" size="compact-sm" onClick={onRemove}>
+          {t('plugins.remove')}
+        </Button>}
+      </div>}
+    </div>
+  </li>;
+}
 
 export default function PluginsPage() {
   const { t, locale } = useI18n();
@@ -17,8 +97,13 @@ export default function PluginsPage() {
   const previous = pkg ? plugins.find((item) => item.id === pkg.pkg.manifest.id)?.installed : undefined;
   const [removeId, setRemoveId] = useState<string | null>(null);
   const removing = plugins.find(({ id }) => id === removeId);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = plugins.find(({ id }) => id === selectedId);
+  const [query, expanded, setQuery, toggleDetails] = useUnit([$pluginSearch, $expandedPluginDetails, pluginSearchChanged, pluginDetailsToggled]);
+  const search = useRef<HTMLInputElement>(null);
+  const terms = query.trim().normalize().toLocaleLowerCase(locale).split(/\s+/).filter(Boolean);
+  const visiblePlugins = plugins.filter(({ id, name, description }) => {
+    const matches = [id, translatePluginText(name, locale), translatePluginText(description, locale)].join(' ').normalize().toLocaleLowerCase(locale);
+    return terms.every((term) => matches.includes(term));
+  });
   const pluginName = (id: string) => {
     const plugin = plugins.find((entry) => entry.id === id);
     return plugin ? translatePluginText(plugin.name, locale) : id;
@@ -27,77 +112,45 @@ export default function PluginsPage() {
     <>
       <header className="page-heading">
         <h1 tabIndex={-1}>{t('plugins.label')}</h1>
-        <p>{t('plugins.description')}</p>
       </header>
-      {installationEnabled ? <FileButton accept=".json,application/json" resetRef={fileReset} onChange={(file) => { fileReset.current?.(); if (file) selectFile(file); }}>
-        {(props) => <Button {...props} mb="md" variant="default" disabled={pending}>{t('plugins.install')}</Button>}
-      </FileButton> : <p>{t('plugins.installDisabled')}</p>}
+      <div className={library['library-panel']}>
+        <div className={library['library-toolbar']}>
+          <TextInput ref={search} type="search" aria-label={t('plugins.search')} placeholder={t('plugins.search')}
+            leftSection={<Search size={16} aria-hidden="true" />} value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
+          {installationEnabled && <FileButton accept=".json,application/json" resetRef={fileReset} onChange={(file) => { fileReset.current?.(); if (file) selectFile(file); }}>
+            {(props) => <Button {...props} variant="default" disabled={pending}
+              leftSection={<Upload size={16} aria-hidden="true" />}>{t('plugins.install')}</Button>}
+          </FileButton>}
+        </div>
+        {visiblePlugins.length ? <ul className={library['library-list']} aria-label={t('plugins.label')}>
+          {visiblePlugins.map((plugin) => <PluginItem key={plugin.id} plugin={plugin} expanded={expanded.has(plugin.id)}
+            installationEnabled={installationEnabled} pluginName={pluginName}
+            onDetails={() => toggleDetails(plugin.id)}
+            onToggle={(enabled) => changePlugin({ id: plugin.id, required: plugin.required, enabled, hasUnsavedChanges, confirmMessage: t('plugins.unsavedConfirm') })}
+            onRemove={() => setRemoveId(plugin.id)} />)}
+        </ul> : <div className={[library['library-message'], library['library-state']].join(' ')}>
+          <output>{t(terms.length ? 'plugins.noResults' : 'plugins.empty')}</output>
+          {terms.length > 0 && <Button type="button" variant="default" onClick={() => { setQuery(''); search.current?.focus(); }}>
+            {t('plugins.clearSearch')}
+          </Button>}
+        </div>}
+      </div>
+      {!installationEnabled && <p className={classes.catalogNote}>{t('plugins.installDisabled')}</p>}
       {fileError && <p role="alert">{t('plugins.fileInvalid')}</p>}
       {operationError && <p role="alert">{t(`error.${operationError}`)}</p>}
       {pending && <output>{t('plugins.operationPending')}</output>}
       {failed && <p role="alert">{t('plugins.saveFailed')}</p>}
-      <ul className={classes.list}>
-        {plugins.map((plugin) => (
-          <li key={plugin.id} className={classes.item}>
-            <div className={classes.heading}>
-              <div className={classes.name}>
-                <h2>{translatePluginText(plugin.name, locale)}</h2>
-                {plugin.required && <span>{t('plugins.builtin')}</span>}
-              </div>
-              <Switch className={classes.toggle} checked={plugin.enabled || plugin.failed} disabled={plugin.required || plugin.blockedByPolicy || plugin.unavailableDependencies.length > 0}
-                label={t(plugin.enabled ? 'plugins.enabled' : 'plugins.disabled')}
-                aria-label={t('plugins.switchLabel', { name: translatePluginText(plugin.name, locale) })}
-                onChange={(event) => changePlugin({ id: plugin.id, required: plugin.required, enabled: event.currentTarget.checked, hasUnsavedChanges, confirmMessage: t('plugins.unsavedConfirm') })} />
-            </div>
-            <p>{translatePluginText(plugin.description, locale)}</p>
-            {plugin.failed && <p role="alert">{t('plugins.loadFailed')}</p>}
-            {plugin.blockedByPolicy && <p>{t('plugins.blockedByPolicy')}</p>}
-            {plugin.unavailableDependencies.length > 0 && <p>{t('plugins.dependencyUnavailable', { ids: plugin.unavailableDependencies.map(pluginName).join(', ') })}</p>}
-            <div className={classes.footer}>
-              <code>{plugin.id}</code>
-              {plugin.installed && installationEnabled && <Button variant="subtle" color="red" size="compact-sm" onClick={() => setRemoveId(plugin.id)}>{t('plugins.remove')}</Button>}
-              <Button variant="subtle" size="compact-sm" aria-label={t('plugins.detailsLabel', { name: translatePluginText(plugin.name, locale) })}
-                onClick={() => setSelectedId(plugin.id)}>{t('plugins.details')}</Button>
-            </div>
-          </li>
-        ))}
-      </ul>
-      <Modal opened={selected !== undefined} onClose={() => setSelectedId(null)}
-        title={selected ? translatePluginText(selected.name, locale) : ''} closeButtonProps={{ 'aria-label': t('common.close') }} centered>
-        {selected && <div className={classes.details}>
-          <p>{translatePluginText(selected.details ?? selected.description, locale)}</p>
-          <dl>
-            <div><dt>{t('plugins.status')}</dt><dd>{t(selected.failed || selected.blockedByPolicy || selected.unavailableDependencies.length > 0 ? 'plugins.unavailable' : selected.enabled ? 'plugins.enabled' : 'plugins.disabled')}</dd></div>
-            <div><dt>{t('plugins.pluginId')}</dt><dd><code>{selected.id}</code></dd></div>
-            {selected.installed && <>
-              <div><dt>{t('plugins.version')}</dt><dd>{selected.installed.manifest.version}</dd></div>
-              <div><dt>{t('plugins.author')}</dt><dd>{selected.installed.manifest.author}</dd></div>
-              <div><dt>{t('plugins.source')}</dt><dd>{selected.installed.manifest.source ?? t('plugins.sourceUnknown')}</dd></div>
-              <div><dt>{t('plugins.capabilities')}</dt><dd>{selected.installed.manifest.capabilities.join(', ') || t('plugins.noCapabilities')}</dd></div>
-              <div><dt>{t('plugins.packageHash')}</dt><dd><code>{selected.installed.sha256}</code></dd></div>
-            </>}
-            <div><dt>{t('plugins.dependencies')}</dt><dd>{selected.dependencies.length ? selected.dependencies.map(pluginName).join(', ') : t('plugins.noDependencies')}</dd></div>
-          </dl>
-          {selected.failed && <p role="alert">{t('plugins.loadFailed')}</p>}
-          {selected.blockedByPolicy && <p>{t('plugins.blockedByPolicy')}</p>}
-          {selected.installed && <p>{t('plugins.capabilitiesHint')}</p>}
-          {selected.unavailableDependencies.length > 0 && <p>{t('plugins.dependencyUnavailable', { ids: selected.unavailableDependencies.map(pluginName).join(', ') })}</p>}
-        </div>}
-      </Modal>
       <Modal opened={pkg !== null} onClose={cancelInstall} title={t(previous ? 'plugins.updateTitle' : 'plugins.installTitle')} closeButtonProps={{ 'aria-label': t('common.close') }} centered>
         {pkg && <div className={classes.details}>
           {operationError && <p role="alert">{t(`error.${operationError}`)}</p>}
           <p>{t('plugins.installWarning')}</p>
+          {pkg.pkg.manifest.details && <p className={classes.longDescription} dir="auto">{pkg.pkg.manifest.details[locale]}</p>}
           {previous && <p>{t('plugins.updateFrom', { version: previous.manifest.version, hash: previous.sha256 })}</p>}
           <dl>
             <div><dt>{t('plugins.label')}</dt><dd>{pkg.pkg.manifest.name[locale]}</dd></div>
             <div><dt>{t('plugins.pluginId')}</dt><dd><code>{pkg.pkg.manifest.id}</code></dd></div>
-            <div><dt>{t('plugins.version')}</dt><dd>{pkg.pkg.manifest.version}</dd></div>
-            <div><dt>{t('plugins.author')}</dt><dd>{pkg.pkg.manifest.author}</dd></div>
-            <div><dt>{t('plugins.source')}</dt><dd>{pkg.pkg.manifest.source ?? t('plugins.sourceUnknown')}</dd></div>
-            <div><dt>{t('plugins.capabilities')}</dt><dd>{pkg.pkg.manifest.capabilities.join(', ') || t('plugins.noCapabilities')}</dd></div>
+            <PackageFields manifest={pkg.pkg.manifest} sha256={pkg.sha256} />
             <div><dt>{t('plugins.dependencies')}</dt><dd>{pkg.pkg.manifest.dependencies.length ? pkg.pkg.manifest.dependencies.map(pluginName).join(', ') : t('plugins.noDependencies')}</dd></div>
-            <div><dt>{t('plugins.packageHash')}</dt><dd><code>{pkg.sha256}</code></dd></div>
           </dl>
           <p>{t('plugins.capabilitiesHint')}</p>
           <Button onClick={() => { if (!hasUnsavedChanges || window.confirm(t('plugins.unsavedConfirm'))) install({ hasUnsavedChanges: false, confirmMessage: '', previousSha256: previous?.sha256 }); }} loading={pending}>{t(previous ? 'plugins.updateConfirm' : 'plugins.installConfirm')}</Button>

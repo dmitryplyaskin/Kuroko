@@ -10,12 +10,13 @@ import { isWorldBinding } from '@kuroko/contracts/instructions';
 import { isPersonaId } from '@kuroko/contracts/personas';
 import { isVariableName, isVariableValue } from '@kuroko/contracts/variables';
 import { Router } from 'express';
-import type { createChatPrompt } from '../instructions/chatPrompt';
+import type { createChatPrompt, createChatTemplate } from '../instructions/chatPrompt';
 import { PromptTemplateError } from '../instructions/promptTemplate';
 import { jsonObject, jsonValue, record } from '../llm/json';
 import { LlmError } from '../llm/llmErrors';
 import { isToolCallId, isToolName } from '../llm/readLlmRequest';
 import type { createChatStore } from './chatStore';
+import { ChatInputError, type ChatInputTransformers } from './chatInputTransforms';
 import type { createChatStatus } from './chatStatus';
 import { GmReplyError, type createGmReply } from './gmReply';
 import type { createWorkerRuntime } from './workerRuntime';
@@ -27,6 +28,7 @@ export function createChatRouter(
   preparePrompt: ReturnType<typeof createChatPrompt>,
   beforeReply: ReturnType<typeof createWorkerRuntime>['beforeReply'],
   workerStatus: ReturnType<typeof createWorkerRuntime>['statusForChat'],
+  chatTemplate: ReturnType<typeof createChatTemplate>, inputTransforms: ChatInputTransformers,
 ) {
   const router = Router();
   const activeGmTurns = new Set<string>();
@@ -173,13 +175,49 @@ export function createChatRouter(
     else if (result === 'conflict') response.status(409).json(errorBody('chat_conflict'));
     else response.status(404).json(errorBody('chat_not_found'));
   });
-  router.put('/:id', (request, response) => {
+  router.put('/:id', async (request, response) => {
     const snapshot = readSnapshot(request.body);
     if (!snapshot) {
       response.status(400).json(errorBody('invalid_request'));
       return;
     }
-    const result = store.save(response.locals.user.id, request.params.id, snapshot);
+    const userId: number = response.locals.user.id;
+    const { id } = request.params;
+    const input = snapshot.inputTransform;
+    let prepared: { messageId: number; renderedText: string; modelText: string } | undefined;
+    if (input) {
+      const transformer = inputTransforms.get(input.id);
+      const message = snapshot.messages.find(({ id: messageId }) => input.messageId === messageId);
+      if (!transformer || !message || message.role !== 'user' || snapshot.replaceId !== undefined || snapshot.activity || snapshot.gmMode !== undefined) {
+        response.status(400).json(errorBody('invalid_request')); return;
+      }
+      const chat = store.find(userId, id);
+      if (!chat) { response.status(404).json(errorBody('chat_not_found')); return; }
+      const previous = chat.messages.find(({ id: messageId }) => input.messageId === messageId);
+      if (chat.revision !== snapshot.revision || previous?.text === message.text) {
+        response.status(409).json(errorBody('chat_conflict')); return;
+      }
+      const controller = new AbortController();
+      const disconnect = () => controller.abort();
+      response.once('close', disconnect);
+      try {
+        const renderedText = chatTemplate(userId, chat).render(message.text);
+        if (!renderedText.trim()) throw new PromptTemplateError();
+        const modelText = await transformer(userId, renderedText, controller.signal);
+        if (controller.signal.aborted || response.destroyed) return;
+        if (!modelText.trim() || !modelText.isWellFormed()) throw new ChatInputError('invalid_request');
+        prepared = { messageId: message.id, renderedText, modelText };
+      } catch (error) {
+        if (controller.signal.aborted || response.destroyed) return;
+        if (error instanceof PromptTemplateError) response.status(422).json(error.body);
+        else if (error instanceof ChatInputError) response.status(error.status).json(errorBody(error.code));
+        else throw error;
+        return;
+      } finally {
+        response.off('close', disconnect);
+      }
+    }
+    const result = store.save(userId, id, snapshot, prepared);
     if (result === 'missing') response.status(404).json(errorBody('chat_not_found'));
     else if (result === 'conflict') response.status(409).json(errorBody('chat_conflict'));
     else response.json(result);
@@ -307,7 +345,11 @@ function readSnapshot(value: unknown): ChatSnapshot | undefined {
   }
   const activity = readActivity(snapshot.activity, messages);
   if (snapshot.activity !== undefined && !activity) return;
-  return { revision: snapshot.revision, messages, gmMode: snapshot.gmMode, activity, replaceId: snapshot.replaceId };
+  const transform = record(snapshot.inputTransform);
+  if (snapshot.inputTransform !== undefined && (!transform || typeof transform.id !== 'string' ||
+    !/^[a-z0-9][a-z0-9.-]{0,79}$/.test(transform.id) || !nonNegativeInteger(transform.messageId))) return;
+  const inputTransform = transform ? { id: transform.id as string, messageId: transform.messageId as number } : undefined;
+  return { revision: snapshot.revision, messages, gmMode: snapshot.gmMode, activity, replaceId: snapshot.replaceId, inputTransform };
 }
 
 function readReplyContext(value: unknown): ChatReplyContext | undefined {

@@ -47,6 +47,7 @@ export function Workspace({ user, registry, model }: {
   const main = useRef<HTMLElement>(null);
   const menuLabel = menuCollapsed ? t('workspace.expandMenu') : t('workspace.collapseMenu');
   const MenuIcon = menuCollapsed ? PanelLeftOpen : PanelLeftClose;
+  const renderedScreens = registry.screens.includes(screen) ? registry.screens : [...registry.screens, screen];
 
   useEffect(() => {
     document.title = t('common.documentTitle', { title: translatePluginText(screen.title ?? screen.label, locale) });
@@ -80,7 +81,7 @@ export function Workspace({ user, registry, model }: {
           {registry.screens.map(({ id, icon, label, route }) => (
             <Tooltip key={id} label={translatePluginText(label, locale)} disabled={!menuCollapsed} interactive openDelay={150}
               position={narrowLayout ? 'bottom' : 'right'} events={{ hover: true, focus: true, touch: false }}>
-              <a href={route} aria-label={translatePluginText(label, locale)} aria-current={screen.id === id ? 'page' : undefined}>
+              <a href={route} aria-label={translatePluginText(label, locale)} aria-current={screen.id === id || screen.navigationParent === id ? 'page' : undefined}>
                 <ModuleIcon name={icon ?? 'panels'} size={18} />
                 <span className="workspace-nav-label">{translatePluginText(label, locale)}</span>
               </a>
@@ -92,7 +93,7 @@ export function Workspace({ user, registry, model }: {
       <main className="workspace-content page-container" data-layout={screen.layout} ref={main} tabIndex={-1}>
         <ModuleExtensionsProvider registry={registry} hasUnsavedChanges={hasUnsavedChanges}>
           <SettingsNavigationProvider value={settings}>
-            {registry.screens.map((entry) => {
+            {renderedScreens.map((entry) => {
               const active = entry.id === screen.id;
               return (active || retainedScreens.has(entry.id)) && <Screen key={entry.id} entry={entry} active={active} />;
             })}

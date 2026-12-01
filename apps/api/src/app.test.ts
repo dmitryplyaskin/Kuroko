@@ -11,6 +11,7 @@ import type { JsonObject, LlmCompletion, LlmRequest } from '@kuroko/contracts/ll
 import { personaPageSize, type CreatePersona, type PersonaBindingChange, type PersonaList, type SavedPersona } from '@kuroko/contracts/personas';
 import type { Realm, RealmList, SavedRealm } from '@kuroko/contracts/realms';
 import type { WorldSearchSettingsState } from '@kuroko/contracts/worldSearchSettings';
+import { defaultTranslationSettings, translationInputTransform, type TranslationSettingsResponse } from '@kuroko/contracts/translation';
 import { defaultSceneWorkerTriggers, sceneWorkerBeforeWaitSeconds, sceneWorkerInstructionLimit, type ChatWorkersStatus, type SceneWorkerUpdate, type WorkersState } from '@kuroko/contracts/workers';
 import type { DelegateTaskResult, ToolsResponse } from '@kuroko/contracts/tools';
 import { createSubagentBatch, runToolCall, toolDeclarations } from '@kuroko/tool-runtime';
@@ -103,6 +104,76 @@ test('publishes instance plugin policy before login without caching', async () =
   expect(response.status).toBe(200);
   expect(response.headers.get('cache-control')).toBe('no-store');
   expect(await response.json()).toEqual({ mode: 'disabled', allowlist: [] });
+});
+
+test('saves active translation before it reaches the prompt and keeps visual translation out of history', async () => {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const sent: string[] = [];
+  const translator = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+    const { q } = await request.json() as { q: string };
+    sent.push(q);
+    if (q === 'Открываю ворота') {
+      started.resolve();
+      await release.promise;
+      return Response.json({ translatedText: 'I open the gate' });
+    }
+    if (q === 'The guard nods') return Response.json({ translatedText: 'Страж кивает' });
+    return new Response(null, { status: 503 });
+  } });
+  const env = process.env.KUROKO_LIBRETRANSLATE_URL;
+  try {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    process.env.KUROKO_LIBRETRANSLATE_URL = new URL('/translate', translator.url).href;
+    await startTestServer();
+    const cookie = createTestSession('translation-owner');
+    const other = createTestSession('translation-other');
+    const settings = defaultTranslationSettings();
+    settings.incoming.provider = settings.outgoing.provider = 'libre';
+    const savedSettings = await request('/plugins/translation/settings', { method: 'PUT', cookie, body: { revision: 0, settings } });
+    expect(savedSettings.status).toBe(200);
+    const { revision: settingsRevision } = await savedSettings.json() as TranslationSettingsResponse;
+    const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+    const path = `/chats/${chat.id}`;
+    const inputTransform = { id: translationInputTransform, messageId: 1 };
+    const prompt = (revision: number) => request(`${path}/reply-prompt`, { method: 'POST', cookie, body: { revision } });
+    const original = { id: 1, role: 'user', text: 'Открываю ворота', time: Date.now() } as const;
+    const commit = request(path, { method: 'PUT', cookie, body: { revision: chat.revision, messages: [original], inputTransform } });
+    await started.promise;
+    expect((await prompt(chat.revision)).status).toBe(409);
+    expect((await (await request(path, { cookie })).json() as SavedChat).messages).toEqual([]);
+    release.resolve();
+    const saved = await (await commit).json() as SavedChat;
+    expect(saved.messages).toEqual([{ ...original, modelText: 'I open the gate' }]);
+    expect((await (await prompt(saved.revision)).json() as ActiveChatInstruction).messages).toEqual([{ role: 'user', content: 'I open the gate' }]);
+    expect(sent).toEqual(['Открываю ворота']);
+
+    const assistant = { id: 2, role: 'assistant', text: 'The guard nods `code`', time: original.time + 1 } as const;
+    const withReply = await (await request(path, { method: 'PUT', cookie, body: { revision: saved.revision, messages: [original, assistant] } })).json() as SavedChat;
+    const visual = { chatId: chat.id, revision: settingsRevision, blocks: [assistant.text] };
+    expect((await request('/plugins/translation/message', { method: 'POST', cookie: other, body: { ...visual, revision: 0 } })).status).toBe(404);
+    for (const _ of [1, 2]) {
+      expect(await (await request('/plugins/translation/message', { method: 'POST', cookie, body: visual })).json()).toEqual({ blocks: ['Страж кивает `code`'] });
+    }
+    expect(sent).toEqual(['Открываю ворота', 'The guard nods']);
+
+    const failedEdit = await request(path, { method: 'PUT', cookie, body: { revision: withReply.revision,
+      messages: [{ ...original, text: 'Другая реплика' }, assistant], inputTransform } });
+    expect(failedEdit.status).toBe(502);
+    expect((await (await request(path, { cookie })).json() as SavedChat).messages).toEqual([...saved.messages, assistant]);
+    const continued = await (await request(path, { method: 'PUT', cookie, body: { revision: withReply.revision,
+      messages: [original, assistant, { ...original, id: 3, text: 'Next turn' }] } })).json() as SavedChat;
+    expect((await (await prompt(continued.revision)).json() as ActiveChatInstruction).messages).toEqual([
+      { role: 'user', content: 'I open the gate' },
+      { role: 'assistant', parts: [{ type: 'text', text: assistant.text }] },
+      { role: 'user', content: 'Next turn' },
+    ]);
+  } finally {
+    if (env === undefined) delete process.env.KUROKO_LIBRETRANSLATE_URL;
+    else process.env.KUROKO_LIBRETRANSLATE_URL = env;
+    release.resolve();
+    await translator.stop(true);
+  }
 });
 
 test('keeps personas private, validates variables, and protects retries and revisions', async () => {

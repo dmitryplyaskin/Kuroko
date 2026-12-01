@@ -14,7 +14,7 @@ type RegisteredView<T> = Readonly<T & {
 export type RegisteredScreen = RegisteredView<WorkspaceScreen>;
 export type RegisteredTab = RegisteredView<SettingsTab>;
 
-type WorkspaceRoute = Readonly<{ screen: RegisteredScreen; settingsTab?: string }>;
+type WorkspaceRoute = Readonly<{ screen: RegisteredScreen; settingsTab?: string; pluginSettingsTabs?: readonly RegisteredTab[] }>;
 
 function addUnique<T>(entries: Map<string, T>, key: string, entry: T, kind: string) {
   if (entries.has(key)) throw new CodedError('module_key_duplicate', { kind, key });
@@ -117,15 +117,37 @@ export function createModuleRegistry(host: HostConfiguration, plugins: readonly 
   const defaultRoute: WorkspaceRoute = { screen: defaultScreen };
   const orderedScreens: readonly RegisteredScreen[] = [...screens.values()].sort(displayOrder);
   const orderedTabs: readonly RegisteredTab[] = [...tabs.values()].sort(displayOrder);
+  const pluginSettings = host.pluginSettings;
+  const pluginCatalog = pluginSettings && screens.get(pluginSettings.parentScreen);
+  const registeredPlugins = plugins.map(({ definition, plugin, unavailableDependencies, blockedByPolicy, failed }) => {
+    const ownSettings = new Set(plugin?.modules.flatMap(({ contributions }) =>
+      contributions.flatMap((entry) => entry.kind === 'settings.tab' ? [entry.key] : [])));
+    const settingsTabs = orderedTabs.filter(({ key }) => ownSettings.has(key));
+    let configurationRoute: WorkspaceScreen['route'] | undefined;
+    if (pluginCatalog && pluginSettings && settingsTabs.length) {
+      configurationRoute = `#plugins/${encodeURIComponent(definition.id)}/settings`;
+      const screen: RegisteredScreen = {
+        kind: 'workspace.screen', id: configurationRoute, moduleId: pluginCatalog.moduleId, label: definition.name,
+        route: configurationRoute, navigationParent: pluginCatalog.id, order: pluginCatalog.order,
+        ...createRetryableView(() => pluginSettings.load(definition.id)),
+      };
+      addUnique(routes, configurationRoute, { screen, pluginSettingsTabs: settingsTabs }, 'workspace_route');
+    }
+    return { id: definition.id, name: definition.name, description: definition.description, details: definition.details,
+      source: definition.source, installed: definition.installed, failed: failed === true, dependencies: definition.dependsOn ?? [],
+      enabled: plugin !== undefined, required: definition.required === true, unavailableDependencies, blockedByPolicy,
+      configurationRoute, settingsTabs };
+  });
   for (const entries of extensions.values()) entries.sort(displayOrder);
   return {
     policy,
-    plugins: plugins.map(({ definition, plugin, unavailableDependencies, blockedByPolicy, failed }) => ({ id: definition.id, name: definition.name, description: definition.description, details: definition.details, installed: definition.installed, failed: failed === true, dependencies: definition.dependsOn ?? [], enabled: plugin !== undefined, required: definition.required === true, unavailableDependencies, blockedByPolicy })),
+    plugins: registeredPlugins,
     screens: orderedScreens,
     settingsTabs: orderedTabs,
     defaultSettingsTab,
     unsavedChanges,
-    resolveRoute: (hash: string) => routes.get(hash) ?? defaultRoute,
+    resolveRoute: (hash: string): WorkspaceRoute => routes.get(hash) ?? (pluginCatalog && /^#plugins\/[^/]+\/settings$/.test(hash)
+      ? { screen: pluginCatalog } : defaultRoute),
     hasSettingsTab: (key: string) => tabs.has(key),
     initialize: (scope: Scope) => {
       for (const initialize of initializers) scopeBind(initialize, { scope })();

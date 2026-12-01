@@ -1,0 +1,87 @@
+import { combine, createEffect, createEvent, createStore, sample } from 'effector';
+import { defaultTranslationSettings, type SaveTranslationSettings, type TranslateMessageRequest, type TranslateMessageResponse, type TranslationKeyProvider,
+  type TranslationProfile, type TranslationSettings, type TranslationSettingsResponse } from '@kuroko/contracts/translation';
+import { $activeSession, inActiveSession, protectedRequestFailed, sessionEnded, sessionStarted, type ActiveSession } from '../../platform/session/model';
+import { sessionRequest } from '../../platform/session/request';
+import { errorCode, type ErrorCode } from '../../shared/http/api';
+import type { ChatInputMode } from '../../features/chat/extensions';
+
+const endpoint = '/plugins/translation';
+export const translationInitialized = createEvent();
+const $translationInitialized = createStore(false).on(translationInitialized, () => true);
+export const translationSettingsOpened = createEvent();
+export const translationSettingsRetried = createEvent();
+export const translationProfileChanged = createEvent<{ direction: keyof TranslationSettings; changes: Partial<TranslationProfile> }>();
+export const translationKeyChanged = createEvent<{ provider: TranslationKeyProvider; value: string | null } | null>();
+export const translationSettingsSaved = createEvent();
+export const translationSettingsReset = createEvent();
+const loadFx = createEffect((session: ActiveSession) => sessionRequest<TranslationSettingsResponse>(session, `${endpoint}/settings`));
+const saveFx = createEffect(({ session, body }: { session: ActiveSession; body: SaveTranslationSettings }) =>
+  sessionRequest<TranslationSettingsResponse>(session, `${endpoint}/settings`, { method: 'PUT', body }));
+const loaded = inActiveSession(loadFx.done, (session) => session);
+const saved = inActiveSession(saveFx.done, ({ session }) => session);
+const loadFailed = inActiveSession(loadFx.fail, (session) => session);
+const saveFailed = inActiveSession(saveFx.fail, ({ session }) => session);
+export const $translation = createStore<TranslationSettingsResponse | null>(null)
+  .on([loaded, saved], (_, { result }) => result).reset(sessionEnded);
+export const $profileDraft = createStore<TranslationSettings>(defaultTranslationSettings())
+  .on([loaded, saved], (_, { result }) => result.settings)
+  .on(translationProfileChanged, (settings, { direction, changes }) => ({ ...settings, [direction]: { ...settings[direction], ...changes } }))
+  .reset(sessionEnded);
+export const $keyDraft = createStore<SaveTranslationSettings['key'] | null>(null)
+  .on(translationKeyChanged, (_, key) => key).reset(loaded, saved, translationSettingsReset, sessionEnded);
+export const $translationDirty = combine($translation, $profileDraft, $keyDraft, (current, draft, key) =>
+  Boolean(current && (JSON.stringify(current.settings) !== JSON.stringify(draft) || key !== null)));
+export const $translationSettingsBusy = combine(loadFx.pending, saveFx.pending, (loading, saving) => loading || saving);
+export const $translationSettingsError = createStore<ErrorCode | null>(null)
+  .on([loadFailed, saveFailed], (_, { error }) => errorCode(error)).reset(loadFx, saveFx, translationSettingsReset, sessionEnded);
+const resetDraft = sample({ clock: translationSettingsReset, source: $translation, filter: (current) => current !== null, fn: (current) => current!.settings });
+$profileDraft.on(resetDraft, (_, settings) => settings);
+export const $translationInputMode = combine($translation, $translationSettingsError, (current, error): ChatInputMode =>
+  current ? current.settings.outgoing.automatic ? 'automatic' : 'manual' : error ? 'unavailable' : 'loading');
+
+sample({ clock: sessionStarted, filter: $translationInitialized, target: loadFx });
+sample({ clock: translationSettingsOpened,
+  source: { session: $activeSession, busy: $translationSettingsBusy, dirty: $translationDirty },
+  filter: ({ session, busy, dirty }) => Boolean(session && !busy && !dirty), fn: ({ session }) => session!, target: loadFx });
+sample({ clock: translationSettingsRetried,
+  source: { session: $activeSession, busy: $translationSettingsBusy },
+  filter: ({ session, busy }) => Boolean(session && !busy), fn: ({ session }) => session!, target: loadFx });
+sample({ clock: translationSettingsSaved,
+  source: { session: $activeSession, current: $translation, settings: $profileDraft, key: $keyDraft, busy: $translationSettingsBusy },
+  filter: ({ session, current, busy }) => Boolean(session && current && !busy),
+  fn: ({ session, current, settings, key }) => ({ session: session!, body: { revision: current!.revision, settings, key: key ?? undefined } }),
+  target: saveFx });
+sample({ clock: loadFailed, fn: ({ params: session, error }) => ({ session, error }), target: protectedRequestFailed });
+sample({ clock: saveFailed, fn: ({ params: { session }, error }) => ({ session, error }), target: protectedRequestFailed });
+
+type VisualInput = TranslateMessageRequest & { key: string; retry?: boolean };
+type VisualResult = { status: 'pending' } | { status: 'ready'; blocks: string[] } | { status: 'failed'; code: ErrorCode };
+export const visualTranslationRequested = createEvent<VisualInput>();
+const translateFx = createEffect(({ session, chatId, blocks, revision }: VisualInput & { session: ActiveSession }) =>
+  sessionRequest<TranslateMessageResponse>(session, `${endpoint}/message`, { method: 'POST', body: { chatId, blocks, revision }, timeoutMs: 45_000 }));
+export const $visualTranslations = createStore<ReadonlyMap<string, VisualResult>>(new Map());
+function replaceVisual(cache: ReadonlyMap<string, VisualResult>, key: string, result: VisualResult) {
+  const next = new Map(cache);
+  next.set(key, result);
+  if (next.size > 250) {
+    const oldest = [...next].find(([id, entry]) => id !== key && entry.status !== 'pending');
+    if (oldest) next.delete(oldest[0]);
+  }
+  return next;
+}
+const translated = inActiveSession(translateFx.done, ({ session }) => session);
+const failedTranslation = inActiveSession(translateFx.fail, ({ session }) => session);
+$visualTranslations
+  .on(translateFx, (cache, { key }) => replaceVisual(cache, key, { status: 'pending' }))
+  .on(translated, (cache, { params: { key }, result }) => cache.has(key) ? replaceVisual(cache, key, { status: 'ready', blocks: result.blocks }) : cache)
+  .on(failedTranslation, (cache, { params: { key }, error }) => cache.has(key) ? replaceVisual(cache, key, { status: 'failed', code: errorCode(error) }) : cache)
+  .reset(saved, loaded, sessionEnded);
+sample({ clock: visualTranslationRequested, source: { session: $activeSession, current: $translation, cache: $visualTranslations },
+  filter: ({ session, current, cache }, { revision, key, retry }) => Boolean(session && current?.revision === revision &&
+    (!cache.has(key) || (retry && cache.get(key)?.status === 'failed'))),
+  fn: ({ session }, input) => ({ ...input, session: session! }), target: translateFx });
+sample({ clock: failedTranslation, fn: ({ params: { session }, error }) => ({ session, error }), target: protectedRequestFailed });
+sample({ clock: failedTranslation, source: { busy: $translationSettingsBusy, dirty: $translationDirty },
+  filter: ({ busy, dirty }, { error }) => !busy && !dirty && errorCode(error) === 'translation_settings_conflict',
+  fn: (_, { params: { session } }) => session, target: loadFx });

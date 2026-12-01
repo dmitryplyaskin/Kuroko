@@ -35,11 +35,12 @@ import {
 } from '../features/tools/model';
 import {
   $activeSubagents, $chatActivity, $chatAnnouncement, $chatDraft, $chatError, $chatGmMode, $chatId, $chatRegenerateId, $chatReplyVariants,
-  $chatCanSend, $chatLocked, $chatMissing, $chatRows, $chats, $replyId, $replyPhase, $savedChatList, $unlinkedChat,
+  $chatCanSend, $chatLocked, $chatMissing, $chatPreparingInput, $chatRows, $chats, $replyId, $replyPhase, $savedChatList, $unlinkedChat,
   chatCreateRequested, chatDraftChanged, chatGmModeChanged, chatHidden,
-  chatOpenRequested, chatSendRequested, chatShown, chatStopRequested,
+  chatOpenRequested, chatPreparedSendRequested, chatSendRequested, chatShown, chatStopRequested,
   messageDeleteRequested, messageEditChanged, messageEditRequested, messageEditSubmitted, messageRegenerateRequested, realmChatCreateRequested, replyVariantRequested,
 } from '../features/chat/model';
+import { translationInputTransform } from '@kuroko/contracts/translation';
 
 const user = { id: 1, username: 'Лина' };
 const noChatSettings = () => ({ settings: null, legacy: undefined });
@@ -482,6 +483,62 @@ test('GM chat uses the server publication and restores its mode without re-savin
     assert.deepEqual(revisions, [2, 3, 5]);
   } finally {
     scene.resolve('');
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('prepared input waits for a saved translation and cancellation never starts generation', async () => {
+  const originalFetch = globalThis.fetch;
+  const saves: AbortSignal[] = [];
+  const pending = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const received = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let generations = 0;
+  const fetchChat = withSavedChats(async (_input, init) => {
+    generations++;
+    const { messages } = JSON.parse(String(init?.body));
+    assert.deepEqual(messages, [{ role: 'user', content: 'Open the gate' }]);
+    return new Response(completed('The guard nods'), { headers: sseHeaders });
+  });
+  globalThis.fetch = async (input, init) => {
+    const body = init?.body && JSON.parse(String(init.body)) as ChatSnapshot;
+    if (body && body.inputTransform) {
+      const index = saves.length;
+      saves.push(init!.signal!);
+      received[index]!.resolve();
+      await pending[index]!.promise;
+      init!.signal!.throwIfAborted();
+      const messages = body.messages.map((message) => ({ ...message, modelText: 'Open the gate' }));
+      return fetchChat(input, { ...init, body: JSON.stringify({ ...body, messages }) });
+    }
+    return fetchChat(input, init);
+  };
+  try {
+    const scope = await openChat();
+    await allSettled(chatDraftChanged, { scope, params: 'Открываю ворота' });
+    const send = scopeBind(chatPreparedSendRequested, { scope });
+    send(translationInputTransform);
+    await received[0]!.promise;
+    assert.equal(scope.getState($chatPreparingInput), true);
+    assert.equal(scope.getState($replyId), null);
+    assert.equal(scope.getState($chatDraft), 'Открываю ворота');
+    assert.equal(generations, 0);
+    scopeBind(chatStopRequested, { scope })();
+    assert.equal(saves[0]?.aborted, true);
+    pending[0]!.resolve();
+    await allSettled(scope);
+    assert.equal(scope.getState($chatDraft), 'Открываю ворота');
+    assert.equal(generations, 0);
+
+    send(translationInputTransform);
+    await received[1]!.promise;
+    assert.equal(generations, 0);
+    pending[1]!.resolve();
+    await allSettled(scope);
+    assert.equal(generations, 1);
+    assert.equal(scope.getState($chatDraft), '');
+    assert.deepEqual(scope.getState($chatRows).map(({ text }) => text), ['Открываю ворота', 'The guard nods']);
+  } finally {
+    for (const deferred of pending) deferred.resolve();
     globalThis.fetch = originalFetch;
   }
 });

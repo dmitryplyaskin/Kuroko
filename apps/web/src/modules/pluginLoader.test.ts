@@ -40,13 +40,33 @@ test('the example plugin toggles independently while copy stays in core', async 
   const disabledActions = disabled.getExtensions('chat.message.actions');
   assert.ok(disabledActions.some(({ id }) => id === 'kuroko.copy-message-text.copy'));
   assert.ok(!disabledActions.some(({ id }) => id === 'example.meow.action'));
-  assert.equal(disabled.plugins[1]?.details, 'plugins.meowDetails');
-  assert.deepEqual(disabled.plugins[1]?.dependencies, ['kuroko.core']);
+  const meow = disabled.plugins.find(({ id }) => id === 'example.meow');
+  assert.equal(meow?.details, 'plugins.meowDetails');
+  assert.deepEqual(meow?.dependencies, ['kuroko.core']);
   assert.equal(disabled.resolveRoute('#chat').screen.id, 'kuroko.chat.index');
   const withoutCore = createModuleRegistry(host, await loadPlugins(pluginDefinitions, { forceDisabledPluginIds: ['kuroko.core'] }));
   assert.equal(withoutCore.resolveRoute('#home').screen.id, 'kuroko.plugins.index');
   assert.deepEqual(withoutCore.settingsTabs, []);
-  assert.deepEqual(withoutCore.plugins[1]?.unavailableDependencies, ['kuroko.core']);
+  assert.deepEqual(withoutCore.plugins.find(({ id }) => id === 'example.meow')?.unavailableDependencies, ['kuroko.core']);
+});
+
+test('the optional translation plugin registers both chat extensions and its settings tab', async () => {
+  const registry = createModuleRegistry(host, await loadPlugins(pluginDefinitions));
+  assert.equal(registry.getExtensions('chat.composer.input')[0]?.id, 'kuroko.translation');
+  assert.equal(registry.getExtensions('chat.message.presentation')[0]?.id, 'kuroko.translation.presentation');
+  assert.equal(registry.hasSettingsTab('translation'), true);
+  const address = '#plugins/kuroko.translation/settings';
+  assert.equal(registry.plugins.find(({ id }) => id === 'kuroko.translation')?.configurationRoute, address);
+  assert.equal(registry.plugins.find(({ id }) => id === 'example.meow')?.configurationRoute, undefined);
+  const settings = registry.resolveRoute(address);
+  assert.equal(settings.screen.navigationParent, 'kuroko.plugins.index');
+  assert.deepEqual(settings.pluginSettingsTabs?.map(({ key }) => key), ['translation']);
+  assert.ok(!registry.screens.some(({ route }) => route === address));
+  const disabled = createModuleRegistry(host, await loadPlugins(pluginDefinitions, { disabledPluginIds: ['kuroko.translation'] }));
+  assert.deepEqual(disabled.getExtensions('chat.composer.input'), []);
+  assert.deepEqual(disabled.getExtensions('chat.message.presentation'), []);
+  assert.equal(disabled.hasSettingsTab('translation'), false);
+  assert.equal(disabled.resolveRoute(address).screen.route, '#plugins');
 });
 
 

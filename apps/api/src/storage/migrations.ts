@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { realmFilterKey, realmTagKeys } from '../realms/realmFilterKeys';
 import { defaultChatTitle, lastMessagePreview } from '../chat/chatSummary';
 
-const latestVersion = 43;
+const latestVersion = 45;
 
 function migrateChatSummaries(db: Database) {
   db.exec(`
@@ -631,6 +631,36 @@ export function migrateDatabase(db: Database, vaultKey: Buffer) {
       DROP TABLE scene_worker_settings;
     `);
 
+    if (version < 44) db.exec(`
+      CREATE TABLE IF NOT EXISTS translation_settings (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        settings_json TEXT NOT NULL,
+        revision INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS translation_keys (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        provider TEXT NOT NULL,
+        encrypted_value BLOB NOT NULL,
+        PRIMARY KEY (user_id, provider)
+      ) STRICT;
+    `);
+    if (version < 45) {
+      const columns = db.query<{ name: string }, []>('PRAGMA table_info(translation_cache)').all();
+      // Early version 44 entries have no chat to attach to. The cache can be regenerated.
+      if (columns.length && !columns.some(({ name }) => name === 'chat_id')) db.exec('DROP TABLE translation_cache');
+      db.exec(`
+      CREATE TABLE IF NOT EXISTS translation_cache (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+        source_key TEXT NOT NULL,
+        result_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, source_key)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS translation_cache_owner_recent ON translation_cache (user_id, updated_at DESC, source_key);
+      CREATE INDEX IF NOT EXISTS translation_cache_chat ON translation_cache (chat_id);
+      `);
+    }
     if (version < latestVersion) db.exec(`PRAGMA user_version = ${latestVersion}`);
   }).immediate();
 }

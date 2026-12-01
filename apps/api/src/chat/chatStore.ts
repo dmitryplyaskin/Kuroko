@@ -231,10 +231,11 @@ export function createChatStore(
       ...(savedRealm && realmMetadata(savedRealm.id, savedRealm.realm.title, Boolean(savedRealm.realm.avatar))) }));
   });
 
-  const save = db.transaction((userId: number, id: string, { revision, messages, gmMode, activity, replaceId }: ChatSnapshot) => {
+  const save = db.transaction((userId: number, id: string, { revision, messages, gmMode, activity, replaceId }: ChatSnapshot,
+    prepared?: { messageId: number; renderedText: string; modelText: string }) => {
     const row = find.get(userId, id);
     if (!row) return 'missing';
-    if (row.revision !== revision && row.revision !== revision + 1) return 'conflict';
+    if (row.revision !== revision && (prepared || row.revision !== revision + 1)) return 'conflict';
     const chat = readChat(row);
     const opening = chat.messages[0];
     const first = messages[0];
@@ -248,8 +249,12 @@ export function createChatStore(
     for (const message of messages) {
       if (message.role !== 'user') continue;
       const previous = previousMessages.get(message.id);
-      if (previous?.role === 'user' && previous.text === message.text) {
+      if (prepared?.messageId === message.id) {
+        message.renderedText = prepared.renderedText === message.text ? undefined : prepared.renderedText;
+        message.modelText = prepared.modelText;
+      } else if (previous?.role === 'user' && previous.text === message.text) {
         message.renderedText = previous.renderedText;
+        message.modelText = previous.modelText;
       } else if (row.revision === revision && hasTemplateSyntax(message.text)) {
         render ??= chatTemplate(userId, { ...chat, messages, gmMode: mode }).render;
         try {

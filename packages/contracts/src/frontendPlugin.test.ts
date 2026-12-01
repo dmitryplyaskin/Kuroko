@@ -15,11 +15,21 @@ describe('frontend plugin packages', () => {
     expect(readFrontendPluginPackage(valid())?.manifest.dependencies).toEqual([]);
   });
 
+  test('accepts catalog details and a documentation link in an optional manifest field', () => {
+    const pkg = valid();
+    const details = { ru: 'Первый абзац.\n\nВторой абзац.', en: 'First paragraph.\n\nSecond paragraph.' };
+    const documentation = 'https://example.com/docs';
+    expect(readFrontendPluginPackage({ ...pkg, manifest: { ...pkg.manifest, details, documentation } })?.manifest)
+      .toMatchObject({ details, documentation });
+    expect(readFrontendPluginPackage(pkg)?.manifest).not.toHaveProperty('details');
+  });
+
   test('rejects incompatible versions, self-dependencies and malformed text', () => {
     for (const changes of [
       { apiVersion: 2 }, { version: '1.0' }, { dependencies: ['example.test'] },
       { dependencies: ['kuroko.core', 'kuroko.core'] }, { author: '\ud800' },
       { source: 'https://user:secret@example.com/' },
+      { documentation: 'javascript:alert(1)' }, { details: { ru: 'Текст\0', en: 'Text' } },
     ]) {
       const pkg = valid();
       expect(readFrontendPluginPackage({ ...pkg, manifest: { ...pkg.manifest, ...changes } })).toBeUndefined();

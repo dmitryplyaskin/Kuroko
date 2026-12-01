@@ -5,6 +5,7 @@ import { Button, Menu } from '@mantine/core';
 import { Bot, ChevronLeft, ChevronRight, Copy, Ellipsis, Globe, LoaderCircle, Pencil, RotateCw, Trash2 } from 'lucide-react';
 import { memo, useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useModuleExtensions } from '../../modules/ModuleExtensions';
+import type { ErrorCode } from '../../shared/http/api';
 import { notify } from '../../shared/notifications/notifications';
 import { activityObject } from './ChatActivity';
 import { ChatText } from './ChatText';
@@ -151,13 +152,16 @@ type Props = PortraitControls & {
   phase?: ReplyPhase;
   activeSubagents?: readonly ActiveSubagent[];
   locked?: boolean;
-  editor?: { texts: readonly string[]; canSave: boolean };
+  editor?: { texts: readonly string[]; canSave: boolean; error?: ErrorCode | null };
+  chatId?: string;
+  presentationActive?: boolean;
   expandedReasoning?: ReadonlySet<string | undefined>;
   onToggleReasoning: (id: number, afterToolCallId: string | undefined, open: boolean) => void;
   onEdit: (id: number) => void;
   onDraftChange: (id: number, index: number, value: string) => void;
   onCancelEdit: () => void;
   onSaveEdit: (id: number) => void;
+  onSaveOriginalEdit?: (id: number) => void;
   onRegenerate?: (id: number) => void;
   variants?: ChatReplyVariants;
   onSelectVariant?: (selection: ChatReplyVariantSelection) => void;
@@ -165,10 +169,22 @@ type Props = PortraitControls & {
   onPreview: (image: ChatImage) => void;
 };
 
-export const ChatMessage = memo(function ChatMessage({
+export const ChatMessage = memo(function ChatMessage(props: Props) {
+  const { chatId, message, phase, editor, presentationActive = true } = props;
+  const slot = useModuleExtensions('chat.message.presentation')[0];
+  const Render = slot?.View;
+  const blocks = displayMessageBlocks(message);
+  if (!Render || !chatId || editor) return <ChatMessageBody {...props} blocks={blocks} />;
+  return <Render chatId={chatId} message={message} ready={!phase} active={presentationActive}
+    texts={blocks.flatMap((block) => block.kind === 'text' ? [block.text] : [])}
+    render={(texts, control) => <ChatMessageBody {...props} blocks={blocks} displayedTexts={texts} control={control} />} />;
+});
+
+function ChatMessageBody({
   message, username, userAvatar, realm, phase, activeSubagents, locked, editor, expandedReasoning, onToggleReasoning,
-  onEdit, onDraftChange, onSaveEdit, onCancelEdit, onRegenerate, variants, onSelectVariant, onDelete, onPreview, activePortrait, onAvatarToggle,
-}: Props) {
+  onEdit, onDraftChange, onSaveEdit, onSaveOriginalEdit, onCancelEdit, onRegenerate, variants, onSelectVariant, onDelete, onPreview, activePortrait, onAvatarToggle,
+  blocks: sourceBlocks, displayedTexts, control,
+}: Props & { blocks: ReturnType<typeof displayMessageBlocks>; displayedTexts?: readonly string[]; control?: ReactNode }) {
   const { t, number, locale } = useI18n();
   const { id, time, image, edited } = message;
   const text = chatMessageText(message);
@@ -214,7 +230,7 @@ export const ChatMessage = memo(function ChatMessage({
 
   async function runAction(action: MessageAction) {
     try {
-      await action.run(actionContext);
+      await action.run(action === copyAction && displayedTexts ? { text: displayedTexts.join('') } : actionContext);
     } catch {
       notify({ tone: 'error', ...(typeof action.label === 'string' ? { title: action.label } : {}), message: 'error.message_action_failed' });
     }
@@ -233,7 +249,7 @@ export const ChatMessage = memo(function ChatMessage({
     });
   }
 
-  const blocks = displayMessageBlocks(message);
+  const blocks = [...sourceBlocks];
   if (editing && !blocks.some((block) => block.kind === 'text')) blocks.push({ kind: 'text', text: '' });
   const content: ReactNode[] = [];
   let textIndex = 0;
@@ -265,10 +281,10 @@ export const ChatMessage = memo(function ChatMessage({
     if (!block.text.trim() && !editor) continue;
     content.push(
       <div key={`text-${index}`} className={chatClasses['chat-message-text']} data-draft={draft}>
-        <ChatText user={!assistant}>{block.text}</ChatText>
+        <ChatText user={!assistant}>{displayedTexts?.[index] ?? block.text}</ChatText>
         {editor && <textarea ref={index === 0 ? editInput : undefined} form={editFormId} rows={1} className={chatClasses['chat-editor-input']}
           aria-label={editor.texts.length === 1 ? t('chat.messageText') : t('chat.messageTextPart', { number: number.format(index + 1) })}
-          value={draft} onChange={(event) => onDraftChange(id, index, event.currentTarget.value)} onKeyDown={(event) => {
+          value={draft} readOnly={locked} onChange={(event) => onDraftChange(id, index, event.currentTarget.value)} onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
             if (event.key === 'Escape') {
               event.preventDefault();
@@ -298,10 +314,16 @@ export const ChatMessage = memo(function ChatMessage({
         }}>
           <Button type="button" variant="subtle" size="compact-sm" onClick={cancelEdit}>{t('common.cancel')}</Button>
           <Button type="submit" size="compact-sm" disabled={!editor.canSave}>{t('common.save')}</Button>
+          {editor.error && <>
+            <p role="alert">{t(`error.${editor.error}`)}</p>
+            {onSaveOriginalEdit && <Button type="button" variant="default" size="compact-sm" disabled={!editor.canSave}
+              onClick={() => { moveFocus.current = true; onSaveOriginalEdit(id); }}>{t('chat.saveOriginal')}</Button>}
+          </>}
         </form>
       ) : !phase && (
         // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- This groups message commands outside the editor form.
         <div ref={toolbar} className={chatClasses['chat-message-actions']} role="group" aria-label={t('chat.actions', { author })} tabIndex={-1}>
+          {control}
           <button type="button" className="icon-button" aria-label={copyLabel} title={copyLabel} disabled={!copyAction}
             onClick={copyAction && (() => void runAction(copyAction))}>
             <Copy size={16} aria-hidden="true" />
@@ -352,4 +374,4 @@ export const ChatMessage = memo(function ChatMessage({
       )}
     </ChatMessageFrame>
   );
-});
+}

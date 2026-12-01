@@ -21,6 +21,7 @@ export type WorkspaceScreen = ViewContribution & {
   title?: PluginText;
   layout?: 'page' | 'viewport';
   retainAfterVisit?: boolean;
+  navigationParent?: string;
 };
 
 export type SettingsTab = ViewContribution & {
@@ -82,4 +83,5 @@ export type HostConfiguration = {
   modules: readonly WebModule[];
   defaultScreens: readonly string[];
   defaultSettingsTabs: readonly string[];
+  pluginSettings?: { parentScreen: string; load: (pluginId: string) => ReturnType<ViewLoader> };
 };

@@ -54,7 +54,7 @@ export function createChatPrompt(chatTemplate: ReturnType<typeof createChatTempl
       return result;
     };
     const latest = history.at(-1);
-    if (latest?.role === 'user' && !(latest.renderedText ?? renderText(latest.text)).trim()) throw new PromptTemplateError();
+    if (latest?.role === 'user' && !(latest.modelText ?? latest.renderedText ?? renderText(latest.text)).trim()) throw new PromptTemplateError();
     const instruction = instructions.map((text) => renderText(text).trim()).filter(Boolean).join('\n\n');
     const hasOpening = history[0]?.role === 'assistant' && history[0].realmStart;
     const opening = renderChatOpening(history, renderText, notes);

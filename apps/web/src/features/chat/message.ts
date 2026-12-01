@@ -59,7 +59,7 @@ export function editMessageText(message: Message, texts: readonly string[]): Mes
   const draft = texts.join('');
   const text = draft.trim();
   const edited = { ...message, text, edited: true };
-  if (message.role === 'user') return { ...edited, renderedText: undefined };
+  if (message.role === 'user') return { ...edited, renderedText: undefined, modelText: undefined };
   if (!message.toolCalls?.length && !message.reasoningBlocks?.length) return edited;
 
   const leadingWhitespace = draft.length - draft.trimStart().length;

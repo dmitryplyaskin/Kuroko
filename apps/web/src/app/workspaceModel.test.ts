@@ -12,8 +12,11 @@ import { $connectionLoad, loadConnectionFx } from '../features/connection/model'
 import { realmEditorCreated, realmEditorDraftChanged } from '../features/realms/model';
 import type { WebModule } from '../modules/contracts';
 import { createModuleRegistry } from '../modules/testRegistry';
+import { createModuleRegistry as createHostRegistry } from '../modules/registry';
+import { loadPlugins } from '../modules/pluginLoader';
 import { $activeSession, sessionEndRequested, sessionUserReceived } from '../platform/session/model';
 import { createWorkspaceModel } from './workspaceModel';
+import { host, pluginDefinitions } from './host';
 
 const notesScreen = {
   kind: 'workspace.screen',
@@ -142,6 +145,27 @@ test('opening settings preloads tabs and starts one connection read for the whol
   await allSettled(workspace.workspaceHashChanged, { scope, params: '#secrets' });
   assert.equal(reads, 2);
   assert.equal(viewLoads, 1);
+});
+
+test('plugin settings open the lifecycle of their own tabs and share it with general settings', async () => {
+  const registry = createHostRegistry(host, await loadPlugins(pluginDefinitions));
+  const workspace = createWorkspaceModel(registry);
+  let reads = 0;
+  const scope = fork({ handlers: [[loadConnectionFx, () => {
+    reads++;
+    return { activePresetId: null, presets: [], keys: [] };
+  }]] });
+  const navigate = (hash: string) => allSettled(workspace.workspaceHashChanged, { scope, params: hash });
+
+  await allSettled(sessionUserReceived, { scope, params: { id: 1, username: 'Лина' } });
+  await navigate('#plugins/kuroko.translation/settings');
+  assert.equal(reads, 0);
+  await navigate('#plugins/kuroko.core/settings');
+  assert.equal(reads, 1);
+  await navigate('#settings');
+  assert.equal(reads, 1);
+  await navigate('#plugins');
+  assert.equal(scope.getState($connectionLoad).status, 'loading');
 });
 
 test('registration rejects conflicting contributions and incomplete view bindings', () => {
