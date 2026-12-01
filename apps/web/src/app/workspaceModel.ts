@@ -24,7 +24,8 @@ export function createWorkspaceModel(registry: ModuleRegistry) {
     return preload();
   })));
   sample({ clock: $openSettingsTabs.updates, filter: (tabs) => tabs.length > 0, target: preloadTabsFx });
-  for (const tab of registry.settingsTabs) {
+  const registeredTabs = new Set([...registry.settingsTabs, ...registry.plugins.flatMap(({ settingsTabs }) => settingsTabs)]);
+  for (const tab of registeredTabs) {
     if (!tab.settingsLifecycle) continue;
     const visibilityChanged = $openSettingsTabs.map((tabs) => tabs.includes(tab)).updates;
     sample({ clock: visibilityChanged, filter: (open) => open, fn: () => undefined, target: tab.settingsLifecycle.opened });

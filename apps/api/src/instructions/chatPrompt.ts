@@ -1,4 +1,5 @@
 import type { ChatMessage, SavedChat } from '@kuroko/contracts/chat';
+import type { TranslationTemplateContext } from '@kuroko/contracts/translation';
 import { toLlmMessages } from '@kuroko/tool-runtime/chatHistory';
 import { createHash } from 'node:crypto';
 import type { createWorkerRuntime } from '../chat/workerRuntime';
@@ -11,7 +12,7 @@ export function createChatTemplate(
   store: ReturnType<typeof createInstructionStore>, renderer: ReturnType<typeof createPromptRenderer>,
   worldInstructions: ReturnType<typeof createRealmStore>['instructions'],
 ) {
-  return (userId: number, chat: SavedChat) => {
+  return (userId: number, chat: SavedChat, translation?: TranslationTemplateContext) => {
     const draft = store.active(userId);
     const first = chat.messages[0];
     const opening = first?.realmStart ? first : undefined;
@@ -24,7 +25,7 @@ export function createChatTemplate(
     const base = includeBase ? draft?.text ?? (chat.realmId ? '{{ world().context }}' : undefined) : undefined;
     const instructions = [base, pinned?.text, config?.text].filter((text): text is string => text !== undefined);
     const version = instructionVersion(config ? JSON.stringify(instructions) : draft?.text ?? null);
-    const render = renderer(userId, { chat: { title: chat.title, gm_mode: chat.gmMode } }, worldId, startId,
+    const render = renderer(userId, { chat: { title: chat.title, gm_mode: chat.gmMode }, ...(translation && { translation }) }, worldId, startId,
       includeBase && !draft ? opening?.text.trim() : undefined, { overrides: chat.variableOverrides });
     return { instructions, version, render, worldId, startId };
   };

@@ -50,11 +50,12 @@ test('the example plugin toggles independently while copy stays in core', async 
   assert.deepEqual(withoutCore.plugins.find(({ id }) => id === 'example.meow')?.unavailableDependencies, ['kuroko.core']);
 });
 
-test('the optional translation plugin registers both chat extensions and its settings tab', async () => {
+test('the translation plugin registers chat extensions and exposes settings only in the plugin catalog', async () => {
   const registry = createModuleRegistry(host, await loadPlugins(pluginDefinitions));
   assert.equal(registry.getExtensions('chat.composer.input')[0]?.id, 'kuroko.translation');
   assert.equal(registry.getExtensions('chat.message.presentation')[0]?.id, 'kuroko.translation.presentation');
-  assert.equal(registry.hasSettingsTab('translation'), true);
+  assert.equal(registry.hasSettingsTab('translation'), false);
+  assert.ok(!registry.settingsTabs.some(({ key }) => key === 'translation'));
   const address = '#plugins/kuroko.translation/settings';
   assert.equal(registry.plugins.find(({ id }) => id === 'kuroko.translation')?.configurationRoute, address);
   assert.equal(registry.plugins.find(({ id }) => id === 'example.meow')?.configurationRoute, undefined);

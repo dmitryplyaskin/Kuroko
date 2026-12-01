@@ -119,6 +119,7 @@ test('saves active translation before it reaches the prompt and keeps visual tra
       return Response.json({ translatedText: 'I open the gate' });
     }
     if (q === 'The guard nods') return Response.json({ translatedText: 'Страж кивает' });
+    if (q === 'Зажигаю фонарь') return Response.json({ translatedText: 'I light the lantern' });
     return new Response(null, { status: 503 });
   } });
   const env = process.env.KUROKO_LIBRETRANSLATE_URL;
@@ -168,11 +169,68 @@ test('saves active translation before it reaches the prompt and keeps visual tra
       { role: 'assistant', parts: [{ type: 'text', text: assistant.text }] },
       { role: 'user', content: 'Next turn' },
     ]);
+    const draft = { ...original, id: 4, text: 'Зажигаю фонарь' };
+    const preview = (revision: number, owner = cookie) => request(`${path}/prepare-input`, { method: 'POST', cookie: owner,
+      body: { id: translationInputTransform, revision, text: draft.text } });
+    expect((await preview(continued.revision, other)).status).toBe(404);
+    expect((await preview(saved.revision)).status).toBe(409);
+    const callsBeforePreview = sent.length;
+    expect(await (await preview(continued.revision)).json()).toEqual({ text: 'I light the lantern' });
+    expect(await (await request(path, { cookie })).json()).toEqual(continued);
+    const reviewed = 'I light the blue lantern {{ as written }}';
+    const sentDraft = await request(path, { method: 'PUT', cookie, body: { revision: continued.revision,
+      messages: [...continued.messages, draft], inputTransform: { ...inputTransform, messageId: draft.id, preparedText: reviewed } } });
+    expect(sentDraft.status).toBe(200);
+    const afterReview = await sentDraft.json() as SavedChat;
+    expect(afterReview.messages.at(-1)).toEqual({ ...draft, modelText: reviewed });
+    expect((await (await prompt(afterReview.revision)).json() as ActiveChatInstruction).messages?.at(-1)).toEqual({ role: 'user', content: reviewed });
+    expect(sent.slice(callsBeforePreview)).toEqual([draft.text]);
   } finally {
     if (env === undefined) delete process.env.KUROKO_LIBRETRANSLATE_URL;
     else process.env.KUROKO_LIBRETRANSLATE_URL = env;
     release.resolve();
     await translator.stop(true);
+  }
+});
+
+test('renders LLM translation prompts with the current chat template context', async () => {
+  const cookie = createTestSession('translation-llm');
+  const presetId = await saveGenerationPreset(cookie, 'openai', 'translation-test-key');
+  const settings = defaultTranslationSettings();
+  for (const direction of ['incoming', 'outgoing'] as const) {
+    const profile = settings[direction];
+    profile.provider = 'llm';
+    profile.presetId = presetId;
+    profile.prompt = `Translate ${direction} for {{ chat.title }} into {{ translation.target_language }} ({{ translation.direction }}).`;
+  }
+  const path = '/plugins/translation/settings';
+  const saveSettings = () => request(path, { method: 'PUT', cookie, body: { revision: 0, settings } });
+  const incomingPrompt = settings.incoming.prompt;
+  settings.incoming.prompt = '{{ translation.target_language';
+  expect((await saveSettings()).status).toBe(422);
+  settings.incoming.prompt = incomingPrompt;
+  const saved = await saveSettings();
+  expect(saved.status).toBe(200);
+  const { revision } = await saved.json() as TranslationSettingsResponse;
+  const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const sent: unknown[] = [];
+  const mock = mockGeneration((_url, init) => {
+    sent.push(JSON.parse(String(init?.body)).messages);
+    return Response.json({ choices: [{ message: { role: 'assistant', content: 'Translated' }, finish_reason: 'stop' }] });
+  });
+  try {
+    const prepare = await request(`/chats/${chat.id}/prepare-input`, { method: 'POST', cookie,
+      body: { id: translationInputTransform, revision: chat.revision, text: 'Draft' } });
+    expect(await prepare.json()).toEqual({ text: 'Translated' });
+    const visualize = await request('/plugins/translation/message', { method: 'POST', cookie,
+      body: { chatId: chat.id, revision, blocks: ['Reply'] } });
+    expect(await visualize.json()).toEqual({ blocks: ['Translated'] });
+    expect(sent).toEqual([
+      [{ role: 'system', content: `Translate outgoing for ${chat.title} into en (outgoing).` }, { role: 'user', content: 'Draft' }],
+      [{ role: 'system', content: `Translate incoming for ${chat.title} into ru (incoming).` }, { role: 'user', content: 'Reply' }],
+    ]);
+  } finally {
+    mock.mockRestore();
   }
 });
 

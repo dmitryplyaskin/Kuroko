@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Button, Group, PasswordInput, Select, Stack, Switch, TextInput } from '@mantine/core';
 import { useUnit } from 'effector-react';
-import { isTranslationLanguage, translationKeyProviders, translationProviders,
-  type TranslationKeyProvider, type TranslationProfile, type TranslationSettings, type TranslationSettingsResponse } from '@kuroko/contracts/translation';
+import { defaultTranslationPrompt, isTranslationLanguage, translationKeyProviders, translationPromptLimit, translationProviders,
+  type TranslationDirection, type TranslationKeyProvider, type TranslationProfile, type TranslationSettingsResponse } from '@kuroko/contracts/translation';
 import { useI18n } from '../../shared/i18n/i18n';
+import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
 import { $keyDraft, $profileDraft, $translation, $translationDirty, $translationSettingsBusy, $translationSettingsError,
-  translationKeyChanged, translationProfileChanged, translationSettingsOpened, translationSettingsReset, translationSettingsRetried,
+  translationDisplayChanged, translationKeyChanged, translationProfileChanged, translationSettingsOpened, translationSettingsReset, translationSettingsRetried,
   translationSettingsSaved } from './model';
 import classes from './TranslationSettings.module.css';
 
@@ -15,7 +16,7 @@ const providerNames = {
 };
 
 function ProfileFields({ direction, profile, config, change }: {
-  direction: keyof TranslationSettings;
+  direction: TranslationDirection;
   profile: TranslationProfile;
   config: TranslationSettingsResponse;
   change: (changes: Partial<TranslationProfile>) => void;
@@ -34,18 +35,25 @@ function ProfileFields({ direction, profile, config, change }: {
         description={t('translation.languageHint')} spellCheck={false} autoCapitalize="none" maxLength={21}
         onChange={(event) => change({ target: event.currentTarget.value.trim() })} />
       {profile.provider === 'google' && <p className={classes.hint}>{t('translation.googleHint')}</p>}
-      {profile.provider === 'llm' && <Select label={t('translation.llmPreset')} data={config.presets.map(({ id, name }) => ({ value: id, label: name }))}
-        value={profile.presetId} onChange={(presetId) => change({ presetId })} />}
+      {profile.provider === 'llm' && <>
+        <Select label={t('translation.llmPreset')} data={config.presets.map(({ id, name }) => ({ value: id, label: name }))}
+          value={profile.presetId} onChange={(presetId) => change({ presetId })} />
+        <PromptTextarea scope="translation" label={t('translation.llmPrompt')} value={profile.prompt ?? defaultTranslationPrompt}
+          autosize minRows={4} maxRows={12} maxLength={translationPromptLimit}
+          onChange={(event) => change({ prompt: event.currentTarget.value })} />
+        {profile.prompt != null && profile.prompt !== defaultTranslationPrompt && <Button type="button" variant="subtle" size="compact-sm"
+          onClick={() => change({ prompt: defaultTranslationPrompt })}>{t('translation.resetPrompt')}</Button>}
+      </>}
     </Stack>
   </fieldset>;
 }
 
 export default function TranslationSettingsView() {
   const { t } = useI18n();
-  const { config, profiles, key, dirty, busy, error, opened, retry, change, changeKey, save, reset } = useUnit({
+  const { config, profiles, key, dirty, busy, error, opened, retry, change, changeDisplay, changeKey, save, reset } = useUnit({
     config: $translation, profiles: $profileDraft, key: $keyDraft, dirty: $translationDirty, busy: $translationSettingsBusy, error: $translationSettingsError,
     opened: translationSettingsOpened, retry: translationSettingsRetried, change: translationProfileChanged, changeKey: translationKeyChanged,
-    save: translationSettingsSaved, reset: translationSettingsReset,
+    save: translationSettingsSaved, reset: translationSettingsReset, changeDisplay: translationDisplayChanged,
   });
   const [keyProvider, setKeyProvider] = useState<TranslationKeyProvider>('deepl');
   useEffect(() => { opened(); }, [opened]);
@@ -54,7 +62,8 @@ export default function TranslationSettingsView() {
     <p role="alert">{t(`error.${error}`)}</p>
     <Button type="button" variant="default" onClick={retry}>{t('common.retryLoad')}</Button>
   </Stack> : <output>{t('translation.loading')}</output>;
-  const valid = Object.values(profiles).every(({ target, provider, presetId }) => isTranslationLanguage(target) && (provider !== 'llm' || presetId !== null));
+  const valid = [profiles.incoming, profiles.outgoing].every(({ target, provider, presetId, prompt }) =>
+    isTranslationLanguage(target) && (provider !== 'llm' || (presetId !== null && Boolean((prompt ?? defaultTranslationPrompt).trim()))));
   const pendingKey = key?.provider === keyProvider ? key.value : undefined;
   return <form className={classes.form} onSubmit={(event) => { event.preventDefault(); if (valid && dirty && !busy) save(); }}>
     <fieldset className={classes.controls} disabled={busy}>
@@ -63,6 +72,18 @@ export default function TranslationSettingsView() {
         {(['incoming', 'outgoing'] as const).map((direction) => <ProfileFields key={direction} direction={direction} profile={profiles[direction]}
           config={config} change={(changes) => change({ direction, changes })} />)}
       </div>
+      <fieldset className="field-group">
+        <legend>{t('translation.chatDisplay')}</legend>
+        <Stack gap="sm">
+          <Select label={t('translation.messageAction')} allowDeselect={false} value={profiles.messageAction ?? 'toolbar'}
+            data={[{ value: 'toolbar', label: t('translation.toolbar') }, { value: 'menu', label: t('translation.menu') }]}
+            onChange={(value) => { if (value === 'toolbar' || value === 'menu') changeDisplay({ messageAction: value }); }} />
+          <Switch label={t('translation.showDraftButton')} checked={profiles.showDraftButton !== false}
+            onChange={(event) => changeDisplay({ showDraftButton: event.currentTarget.checked })} />
+          <Switch label={t('translation.translateOwnMessages')} checked={profiles.translateOwnMessages !== false}
+            onChange={(event) => changeDisplay({ translateOwnMessages: event.currentTarget.checked })} />
+        </Stack>
+      </fieldset>
       <fieldset className="field-group">
         <legend>{t('translation.keys')}</legend>
         <Stack gap="sm">

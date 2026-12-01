@@ -27,6 +27,7 @@ export type WorkspaceScreen = ViewContribution & {
 export type SettingsTab = ViewContribution & {
   kind: 'settings.tab';
   key: string;
+  pluginOnly?: boolean;
   description?: PluginText;
   settingsLifecycle?: { opened: EventCallable<void>; closed: EventCallable<void> };
 };

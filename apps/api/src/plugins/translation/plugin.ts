@@ -3,24 +3,28 @@ import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { errorBody } from '@kuroko/contracts/errors';
 import { isApiKey, isConnectionPresetId } from '@kuroko/contracts/connectionSettings';
-import { defaultTranslationSettings, isTranslationLanguage, translationInputTransform, translationKeyProviders, translationProviders,
-  type SaveTranslationSettings, type TranslateMessageResponse, type TranslationKeyProvider, type TranslationProfile,
+import { defaultTranslationPrompt, defaultTranslationSettings, isTranslationLanguage, translationInputTransform, translationKeyProviders, translationPromptLimit, translationProviders,
+  type SaveTranslationSettings, type TranslateMessageResponse, type TranslationDirection, type TranslationKeyProvider, type TranslationProfile,
   type TranslationSettings, type TranslationSettingsResponse } from '@kuroko/contracts/translation';
+import type { SavedChat } from '@kuroko/contracts/chat';
 import { ChatInputError, type ChatInputTransformer } from '../../chat/chatInputTransforms';
 import type { createChatStore } from '../../chat/chatStore';
 import type { createConnectionStore } from '../../connection/connectionStore';
 import { decryptSecret, encryptSecret } from '../../connection/providerKeyStore';
+import type { createChatTemplate } from '../../instructions/chatPrompt';
+import { PromptTemplateError, validatePromptTemplate } from '../../instructions/promptTemplate';
 import { record } from '../../llm/json';
 import { translationBlockLimit, translationTextLimit, type createTranslator } from './providers';
 
 function readProfile(value: unknown): TranslationProfile | undefined {
   const profile = record(value);
   if (!profile) return;
-  const { target, automatic, presetId } = profile;
+  const { target, automatic, presetId, prompt = defaultTranslationPrompt } = profile;
   const provider = translationProviders.find((item) => item === profile.provider);
   if (provider && isTranslationLanguage(target) && typeof automatic === 'boolean' &&
-    (presetId === null || isConnectionPresetId(presetId))) {
-    return { provider, target, automatic, presetId };
+    (presetId === null || isConnectionPresetId(presetId)) && typeof prompt === 'string' && prompt.length <= translationPromptLimit &&
+    prompt.isWellFormed() && !prompt.includes('\0')) {
+    return { provider, target, automatic, presetId, prompt: prompt.trim() ? prompt : defaultTranslationPrompt };
   }
 }
 
@@ -28,11 +32,16 @@ function readSettings(value: unknown): TranslationSettings | undefined {
   const settings = record(value);
   const incoming = readProfile(settings?.incoming);
   const outgoing = readProfile(settings?.outgoing);
-  if (incoming && outgoing) return { incoming, outgoing };
+  const { messageAction = 'toolbar', showDraftButton = true, translateOwnMessages = true } = settings ?? {};
+  if (incoming && outgoing && (messageAction === 'toolbar' || messageAction === 'menu') &&
+    typeof showDraftButton === 'boolean' && typeof translateOwnMessages === 'boolean') {
+    return { incoming, outgoing, messageAction, showDraftButton, translateOwnMessages };
+  }
 }
 
 export function createTranslationPlugin(db: Database, vaultKey: Buffer, presets: Pick<ReturnType<typeof createConnectionStore>, 'listPresets'>,
-  chats: Pick<ReturnType<typeof createChatStore>, 'find'>, translate: ReturnType<typeof createTranslator>, env = process.env) {
+  chats: Pick<ReturnType<typeof createChatStore>, 'find'>, chatTemplate: ReturnType<typeof createChatTemplate>,
+  translate: ReturnType<typeof createTranslator>, env = process.env) {
   const configuredUrl = env.KUROKO_LIBRETRANSLATE_URL && URL.parse(env.KUROKO_LIBRETRANSLATE_URL);
   const libreUrl = configuredUrl && ['http:', 'https:'].includes(configuredUrl.protocol) && !configuredUrl.username && !configuredUrl.password
     ? configuredUrl : undefined;
@@ -68,15 +77,23 @@ export function createTranslationPlugin(db: Database, vaultKey: Buffer, presets:
     return true;
   });
 
-  function run(userId: number, blocks: string[], profile: TranslationProfile, signal: AbortSignal) {
+  function renderPrompt(userId: number, chat: SavedChat, profile: TranslationProfile, direction: TranslationDirection) {
+    if (profile.provider !== 'llm') return;
+    const rendered = chatTemplate(userId, chat, { target_language: profile.target, direction }).render(profile.prompt).trim();
+    if (!rendered) throw new PromptTemplateError();
+    return rendered;
+  }
+
+  function run(userId: number, blocks: string[], profile: TranslationProfile, signal: AbortSignal, systemPrompt?: string) {
     if (blocks.reduce((length, block) => length + block.length, 0) > translationTextLimit) throw new ChatInputError('payload_too_large', 413);
     const encrypted = getKey.get(userId, profile.provider)?.encrypted_value;
     const key = encrypted && decryptSecret(vaultKey, userId, `translation:${profile.provider}`, encrypted);
-    return translate(userId, blocks, profile, { key, libreUrl }, signal);
+    return translate(userId, blocks, profile, { key, libreUrl, systemPrompt }, signal);
   }
 
-  const transform: ChatInputTransformer = async (userId, text, signal) => {
-    const [translated] = await run(userId, [text], read(userId).settings.outgoing, signal);
+  const transform: ChatInputTransformer = async ({ userId, chat, text, signal }) => {
+    const profile = read(userId).settings.outgoing;
+    const [translated] = await run(userId, [text], profile, signal, renderPrompt(userId, chat, profile, 'outgoing'));
     if (!translated?.trim()) throw new ChatInputError('translation_failed', 502);
     return translated;
   };
@@ -96,6 +113,15 @@ export function createTranslationPlugin(db: Database, vaultKey: Buffer, presets:
       response.status(400).json(errorBody('translation_settings_invalid'));
       return;
     }
+    try {
+      for (const profile of [settings.incoming, settings.outgoing]) {
+        if (profile.provider === 'llm') validatePromptTemplate(profile.prompt);
+      }
+    } catch (error) {
+      if (!(error instanceof PromptTemplateError)) throw error;
+      response.status(422).json(error.body);
+      return;
+    }
     if (!save.immediate(userId, { revision, settings, key })) {
       response.status(409).json(errorBody('translation_settings_conflict'));
       return;
@@ -112,15 +138,17 @@ export function createTranslationPlugin(db: Database, vaultKey: Buffer, presets:
     }
     const { settings: { incoming }, revision } = read(userId);
     if (revision !== requestedRevision) { response.status(409).json(errorBody('translation_settings_conflict')); return; }
-    if (!chats.find(userId, chatId)) { response.status(404).json(errorBody('chat_not_found')); return; }
-    const key = createHash('sha256').update(JSON.stringify([chatId, revision, incoming, blocks])).digest('hex');
-    const saved = cached.get(userId, key);
-    if (saved) { response.json({ blocks: JSON.parse(saved.result_json) }); return; }
+    const chat = chats.find(userId, chatId);
+    if (!chat) { response.status(404).json(errorBody('chat_not_found')); return; }
     const controller = new AbortController();
     const disconnect = () => controller.abort();
     response.once('close', disconnect);
     try {
-      const translated = await run(userId, blocks, incoming, controller.signal);
+      const systemPrompt = renderPrompt(userId, chat, incoming, 'incoming');
+      const key = createHash('sha256').update(JSON.stringify([chatId, revision, incoming, systemPrompt, blocks])).digest('hex');
+      const saved = cached.get(userId, key);
+      if (saved) { response.json({ blocks: JSON.parse(saved.result_json) }); return; }
+      const translated = await run(userId, blocks, incoming, controller.signal, systemPrompt);
       controller.signal.throwIfAborted();
       if (!chats.find(userId, chatId)) { response.status(404).json(errorBody('chat_not_found')); return; }
       cache.run(userId, chatId, key, JSON.stringify(translated), Date.now());
@@ -128,8 +156,9 @@ export function createTranslationPlugin(db: Database, vaultKey: Buffer, presets:
       response.json({ blocks: translated } satisfies TranslateMessageResponse);
     } catch (error) {
       if (controller.signal.aborted) return;
-      if (!(error instanceof ChatInputError)) throw error;
-      response.status(error.status).json(errorBody(error.code));
+      if (error instanceof PromptTemplateError) response.status(422).json(error.body);
+      else if (error instanceof ChatInputError) response.status(error.status).json(errorBody(error.code));
+      else throw error;
     } finally {
       response.off('close', disconnect);
     }

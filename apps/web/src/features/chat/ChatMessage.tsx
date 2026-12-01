@@ -1,14 +1,15 @@
 import { translatePluginText, useI18n } from '../../shared/i18n/i18n';
 import { chatMessageText, type ChatRealm, type ChatReplyVariants, type ChatReplyVariantSelection, type ChatToolCall } from '@kuroko/contracts/chat';
 import { isSubagentTool, readSubagentName, readSubagentResultName, scratchpadToolId } from '@kuroko/contracts/tools';
-import { Button, Menu } from '@mantine/core';
-import { Bot, ChevronLeft, ChevronRight, Copy, Ellipsis, Globe, LoaderCircle, Pencil, RotateCw, Trash2 } from 'lucide-react';
+import { Button, Menu, VisuallyHidden } from '@mantine/core';
+import { Bot, Check, ChevronLeft, ChevronRight, Copy, Ellipsis, Globe, LoaderCircle, Pencil, RotateCw, Trash2 } from 'lucide-react';
 import { memo, useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useModuleExtensions } from '../../modules/ModuleExtensions';
 import type { ErrorCode } from '../../shared/http/api';
 import { notify } from '../../shared/notifications/notifications';
 import { activityObject } from './ChatActivity';
 import { ChatText } from './ChatText';
+import type { MessagePresentationControl } from './extensions';
 import type { ChatPortrait } from './ChatPortraits';
 import { ScratchpadNote } from './ScratchpadNote';
 import { displayMessageBlocks, type ActiveSubagent, type ChatImage, type Message, type ReplyPhase } from './message';
@@ -184,7 +185,7 @@ function ChatMessageBody({
   message, username, userAvatar, realm, phase, activeSubagents, locked, editor, expandedReasoning, onToggleReasoning,
   onEdit, onDraftChange, onSaveEdit, onSaveOriginalEdit, onCancelEdit, onRegenerate, variants, onSelectVariant, onDelete, onPreview, activePortrait, onAvatarToggle,
   blocks: sourceBlocks, displayedTexts, control,
-}: Props & { blocks: ReturnType<typeof displayMessageBlocks>; displayedTexts?: readonly string[]; control?: ReactNode }) {
+}: Props & { blocks: ReturnType<typeof displayMessageBlocks>; displayedTexts?: readonly string[]; control?: MessagePresentationControl }) {
   const { t, number, locale } = useI18n();
   const { id, time, image, edited } = message;
   const text = chatMessageText(message);
@@ -203,6 +204,7 @@ function ChatMessageBody({
   });
   const copyAction = visibleActions.find((action) => action.placement === 'copy');
   const menuActions = visibleActions.filter((action) => action !== copyAction);
+  const menuControl = control?.placement === 'menu' ? control : undefined;
   const toolbar = useRef<HTMLDivElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const editInput = useRef<HTMLTextAreaElement>(null);
@@ -323,7 +325,10 @@ function ChatMessageBody({
       ) : !phase && (
         // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- This groups message commands outside the editor form.
         <div ref={toolbar} className={chatClasses['chat-message-actions']} role="group" aria-label={t('chat.actions', { author })} tabIndex={-1}>
-          {control}
+          {control?.placement === 'toolbar' && <button type="button" className={control.active ? `icon-button ${chatClasses['chat-presentation-active']}` : 'icon-button'}
+            aria-label={control.label} title={control.title} aria-pressed={control.active} disabled={control.disabled} onClick={control.run}>
+            {control.icon}
+          </button>}
           <button type="button" className="icon-button" aria-label={copyLabel} title={copyLabel} disabled={!copyAction}
             onClick={copyAction && (() => void runAction(copyAction))}>
             <Copy size={16} aria-hidden="true" />
@@ -345,18 +350,26 @@ function ChatMessageBody({
             disabled={locked} onClick={() => onDelete(message)}>
             <Trash2 size={16} aria-hidden="true" />
           </button>
-          {menuActions.length ? (
+          {menuActions.length || menuControl ? (
             <Menu position="bottom-end" transitionProps={{ duration: 0 }}>
               <Menu.Target>
-                <button type="button" className="icon-button" aria-label={t('chat.moreActions')} title={t('chat.moreActions')}>{ellipsis}</button>
+                <button type="button" className={menuControl?.active ? `icon-button ${chatClasses['chat-presentation-active']}` : 'icon-button'}
+                  aria-label={t('chat.moreActions')} title={t('chat.moreActions')}>{ellipsis}</button>
               </Menu.Target>
               <Menu.Dropdown>
+                {menuControl && <Menu.CheckboxItem checked={menuControl.active} closeMenuOnClick
+                  classNames={{ itemIndicator: chatClasses['chat-presentation-indicator'] }}
+                  rightSection={menuControl.active ? <Check size={16} aria-hidden="true" /> : menuControl.icon}
+                  className={chatClasses['chat-presentation-menu']} disabled={menuControl.disabled} title={menuControl.title} onChange={menuControl.run}>
+                  {menuControl.label}
+                </Menu.CheckboxItem>}
                 {menuActions.map((action) => <Menu.Item key={action.id} onClick={() => void runAction(action)}>{translatePluginText(action.label, locale)}</Menu.Item>)}
               </Menu.Dropdown>
             </Menu>
           ) : <button type="button" className="icon-button" aria-label={t('chat.moreActions')} title={t('chat.moreActions')} disabled>{ellipsis}</button>}
           {variants && onSelectVariant && <ReplyVariants variants={variants} locked={locked} realmStart={Boolean(message.realmStart)}
             select={(index) => onSelectVariant({ replyId: id, index })} />}
+          {control?.error && <VisuallyHidden role="alert">{control.error}</VisuallyHidden>}
         </div>
       )}>
       {content.length > 0 && <div className={chatClasses['chat-message-blocks']}>{content}</div>}

@@ -543,10 +543,13 @@ button.chat-avatar:focus-visible img { outline: 2px solid var(--kr-accent); outl
   overflow-wrap: anywhere;
 }
 
-.chat-composer-action {
-  grid-column: 2;
-  justify-self: start;
-}
+.chat-composer-buttons { display: flex; gap: 4px; }
+.chat-draft-action:global(.icon-button) { min-inline-size: 40px; min-block-size: 40px; border-radius: var(--kr-radius-panel); }
+.chat-draft-action:global(.icon-button)[data-translated],
+.chat-presentation-active:global(.icon-button):not(:disabled),
+.chat-presentation-menu[aria-checked='true'] { background: var(--kr-accent-surface); color: var(--kr-accent); }
+
+.chat-presentation-menu .chat-presentation-indicator { display: none; }
 
 .chat-composer-box:focus-within { border-color: var(--kr-accent); }
 .chat-composer-box:has(.chat-composer-input:focus-visible) {

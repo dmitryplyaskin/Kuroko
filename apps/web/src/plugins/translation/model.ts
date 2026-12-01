@@ -1,8 +1,10 @@
 import { combine, createEffect, createEvent, createStore, sample } from 'effector';
 import { defaultTranslationSettings, type SaveTranslationSettings, type TranslateMessageRequest, type TranslateMessageResponse, type TranslationKeyProvider,
-  type TranslationProfile, type TranslationSettings, type TranslationSettingsResponse } from '@kuroko/contracts/translation';
+  type TranslationDirection, type TranslationProfile, type TranslationSettings, type TranslationSettingsResponse } from '@kuroko/contracts/translation';
 import { $activeSession, inActiveSession, protectedRequestFailed, sessionEnded, sessionStarted, type ActiveSession } from '../../platform/session/model';
 import { sessionRequest } from '../../platform/session/request';
+import { browserStorageChanged } from '../../shared/browser/preferences';
+import { readBrowserStorage, writeBrowserStorageFx } from '../../shared/browser/storage';
 import { errorCode, type ErrorCode } from '../../shared/http/api';
 import type { ChatInputMode } from '../../features/chat/extensions';
 
@@ -11,7 +13,8 @@ export const translationInitialized = createEvent();
 const $translationInitialized = createStore(false).on(translationInitialized, () => true);
 export const translationSettingsOpened = createEvent();
 export const translationSettingsRetried = createEvent();
-export const translationProfileChanged = createEvent<{ direction: keyof TranslationSettings; changes: Partial<TranslationProfile> }>();
+export const translationProfileChanged = createEvent<{ direction: TranslationDirection; changes: Partial<TranslationProfile> }>();
+export const translationDisplayChanged = createEvent<Partial<Omit<TranslationSettings, TranslationDirection>>>();
 export const translationKeyChanged = createEvent<{ provider: TranslationKeyProvider; value: string | null } | null>();
 export const translationSettingsSaved = createEvent();
 export const translationSettingsReset = createEvent();
@@ -27,6 +30,7 @@ export const $translation = createStore<TranslationSettingsResponse | null>(null
 export const $profileDraft = createStore<TranslationSettings>(defaultTranslationSettings())
   .on([loaded, saved], (_, { result }) => result.settings)
   .on(translationProfileChanged, (settings, { direction, changes }) => ({ ...settings, [direction]: { ...settings[direction], ...changes } }))
+  .on(translationDisplayChanged, (settings, changes) => ({ ...settings, ...changes }))
   .reset(sessionEnded);
 export const $keyDraft = createStore<SaveTranslationSettings['key'] | null>(null)
   .on(translationKeyChanged, (_, key) => key).reset(loaded, saved, translationSettingsReset, sessionEnded);
@@ -38,7 +42,8 @@ export const $translationSettingsError = createStore<ErrorCode | null>(null)
 const resetDraft = sample({ clock: translationSettingsReset, source: $translation, filter: (current) => current !== null, fn: (current) => current!.settings });
 $profileDraft.on(resetDraft, (_, settings) => settings);
 export const $translationInputMode = combine($translation, $translationSettingsError, (current, error): ChatInputMode =>
-  current ? current.settings.outgoing.automatic ? 'automatic' : 'manual' : error ? 'unavailable' : 'loading');
+  current ? current.settings.outgoing.automatic ? 'automatic' : current.settings.showDraftButton === false ? 'manual-hidden' : 'manual'
+    : error ? 'unavailable' : 'loading');
 
 sample({ clock: sessionStarted, filter: $translationInitialized, target: loadFx });
 sample({ clock: translationSettingsOpened,
@@ -54,6 +59,48 @@ sample({ clock: translationSettingsSaved,
   target: saveFx });
 sample({ clock: loadFailed, fn: ({ params: session, error }) => ({ session, error }), target: protectedRequestFailed });
 sample({ clock: saveFailed, fn: ({ params: { session }, error }) => ({ session, error }), target: protectedRequestFailed });
+
+type VisualVisibility = Readonly<Record<string, boolean | undefined>>;
+const emptyVisibility: VisualVisibility = {};
+const visibilityStorageKey = (session: ActiveSession) => `kuroko:translation-visibility:${session.user.id}`;
+function readVisibility(value: string | null): VisualVisibility {
+  if (value === null) return emptyVisibility;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? Object.fromEntries(Object.entries(parsed).filter(([, visible]) => typeof visible === 'boolean')) : emptyVisibility;
+  } catch {
+    return emptyVisibility;
+  }
+}
+
+export const visualTranslationVisibilityChanged = createEvent<{ messageKey: string; visible: boolean }>();
+const loadVisibilityFx = createEffect((session: ActiveSession) => readVisibility(readBrowserStorage(visibilityStorageKey(session))));
+const visibilityLoaded = inActiveSession(loadVisibilityFx.done, (session) => session);
+export const $visualTranslationVisibility = createStore<VisualVisibility>(emptyVisibility)
+  .on(visibilityLoaded, (_, { result }) => result)
+  .on(visualTranslationVisibilityChanged, (visibility, { messageKey, visible }) => ({ ...visibility, [messageKey]: visible }))
+  .reset(sessionStarted, sessionEnded);
+sample({ clock: sessionStarted, filter: $translationInitialized, target: loadVisibilityFx });
+sample({
+  clock: browserStorageChanged,
+  source: $activeSession,
+  filter: (session, { key }) => session !== null && (key === null || key === visibilityStorageKey(session)),
+  fn: (session) => session!,
+  target: loadVisibilityFx,
+});
+const updateStoredVisibilityFx = createEffect(({ key, messageKey, visible }: { key: string; messageKey: string; visible: boolean }) => {
+  const stored = readVisibility(readBrowserStorage(key));
+  return { key, value: JSON.stringify({ ...stored, [messageKey]: visible }) };
+});
+sample({
+  clock: visualTranslationVisibilityChanged,
+  source: $activeSession,
+  filter: (session) => session !== null,
+  fn: (session, { messageKey, visible }) => ({ key: visibilityStorageKey(session!), messageKey, visible }),
+  target: updateStoredVisibilityFx,
+});
+sample({ clock: updateStoredVisibilityFx.doneData, target: writeBrowserStorageFx });
 
 type VisualInput = TranslateMessageRequest & { key: string; retry?: boolean };
 type VisualResult = { status: 'pending' } | { status: 'ready'; blocks: string[] } | { status: 'failed'; code: ErrorCode };

@@ -126,7 +126,9 @@ export type ChatVariable = {
   conflict?: true;
   overridden?: true;
 };
-export type ChatInputTransform = { id: string; messageId: number };
+export type ChatInputTransform = { id: string; messageId: number; preparedText?: string };
+export type ChatInputPreviewRequest = { id: string; revision: number; text: string };
+export type ChatInputPreviewResponse = { text: string };
 export type ChatSnapshot = { revision: number; messages: ChatMessage[]; gmMode?: boolean; activity?: ChatActivityTurn; replaceId?: number; inputTransform?: ChatInputTransform };
 export type ChatRealm = Pick<RealmSummary, 'id' | 'title' | 'hasAvatar'>;
 export type SavedChat = ChatSummary & Omit<ChatSnapshot, 'gmMode' | 'activity' | 'replaceId'> & {

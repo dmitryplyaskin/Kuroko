@@ -5,7 +5,7 @@ import { useI18n, type MessageKey } from '../i18n/i18n';
 import { TextTokenCount } from '../token-counts/TextTokenCount';
 import './templateHelp.css';
 
-export type TemplateScope = 'chat' | 'agent' | 'world' | 'worldValue' | 'persona' | 'personaValue';
+export type TemplateScope = 'chat' | 'agent' | 'world' | 'worldValue' | 'persona' | 'personaValue' | 'translation';
 type Reference = readonly [expression: string, description: MessageKey];
 
 export function PromptTextarea({ scope, tokenTarget, ref, id, label, size, required, withAsterisk, ...props }:
@@ -72,8 +72,10 @@ const personas: Reference[] = [
 
 function Guide({ scope, field }: { scope: TemplateScope; field?: string }) {
   const { t } = useI18n();
+  const chatVariables: Reference[] = [['chat.title', 'templates.help.chatTitle'], ['chat.gm_mode', 'templates.help.gmMode']];
   const variables: Reference[] = scope === 'agent' ? [['agent.name', 'templates.help.agent']]
-    : scope === 'chat' ? [['chat.title', 'templates.help.chatTitle'], ['chat.gm_mode', 'templates.help.gmMode']] : [];
+    : scope === 'translation' ? [...chatVariables, ['translation.target_language', 'translation.templateTarget'], ['translation.direction', 'translation.templateDirection']]
+    : scope === 'chat' ? chatVariables : [];
   return <div className="template-guide">
     {field && <p className="template-guide-field">{field}</p>}
     <Tabs defaultValue="syntax" classNames={{ list: 'template-guide-tabs', tab: 'template-guide-tab', panel: 'template-guide-panel' }}>

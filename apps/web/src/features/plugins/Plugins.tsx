@@ -1,4 +1,4 @@
-import { Button, FileButton, Modal, Switch, TextInput } from '@mantine/core';
+import { ActionIcon, Button, FileButton, Modal, Switch, TextInput } from '@mantine/core';
 import { ChevronDown, Search, Settings, Upload } from 'lucide-react';
 import type { FrontendPluginManifest } from '@kuroko/contracts/frontendPlugin';
 import { useUnit } from 'effector-react';
@@ -44,22 +44,25 @@ function PluginItem({ plugin, expanded, installationEnabled, pluginName, onDetai
   const unmet = plugin.unavailableDependencies;
   const available = !plugin.blockedByPolicy && unmet.length === 0;
   const status = !available || plugin.failed ? 'plugins.unavailable' : plugin.enabled ? 'plugins.enabled' : 'plugins.disabled';
+  const configurationRoute = plugin.id === 'kuroko.core' ? undefined : plugin.configurationRoute;
   return <li className={classes.item}>
-    <div className={classes.summary}>
-      <div className={classes.identity}>
-        <h2 dir="auto">{name}</h2>
-        <p dir="auto">{translatePluginText(plugin.description, locale)}</p>
-        <code dir="ltr">{plugin.id}</code>
-      </div>
+    <div className={classes.row}>
+      <button type="button" className={classes.summary} aria-label={t('plugins.detailsLabel', { name })}
+        aria-expanded={expanded} aria-controls={detailsId} onClick={onDetails}>
+        <span className={classes.identity}>
+          <strong dir="auto">{name}</strong>
+          <span className={classes.description} dir="auto">{translatePluginText(plugin.description, locale)}</span>
+          <code dir="ltr">{plugin.id}</code>
+        </span>
+        <ChevronDown size={16} className={classes.chevron} aria-hidden="true" />
+      </button>
       <div className={classes.actions}>
-        {plugin.configurationRoute && <Button component="a" href={plugin.configurationRoute} variant="default" size="compact-sm"
-          aria-label={t('plugins.configureLabel', { name })} leftSection={<Settings size={16} aria-hidden="true" />}>
-          {t('plugins.configure')}
-        </Button>}
-        <Button type="button" variant="subtle" size="compact-sm" aria-label={t('plugins.detailsLabel', { name })}
-          aria-expanded={expanded} aria-controls={detailsId} onClick={onDetails} rightSection={<ChevronDown size={16} aria-hidden="true" />}>
-          {t('plugins.details')}
-        </Button>
+        {configurationRoute && <ActionIcon component="a" href={configurationRoute} variant="subtle" color="gray" size={40}
+          aria-label={t('plugins.configureLabel', { name })} title={t('plugins.configure')}>
+          <Settings size={18} aria-hidden="true" />
+        </ActionIcon>}
+        {!plugin.required && <Switch className={classes.switch} checked={plugin.enabled || plugin.failed} disabled={!available}
+          aria-label={t('plugins.switchLabel', { name })} onChange={(event) => onToggle(event.currentTarget.checked)} />}
       </div>
     </div>
     <div id={detailsId} className={classes.expanded} hidden={!expanded}>
@@ -74,14 +77,9 @@ function PluginItem({ plugin, expanded, installationEnabled, pluginName, onDetai
       {plugin.blockedByPolicy && <p className={classes.note}>{t('plugins.blockedByPolicy')}</p>}
       {unmet.length > 0 && <p className={classes.note}>{t('plugins.dependencyUnavailable', { ids: unmet.map(pluginName).join(', ') })}</p>}
       {plugin.installed && <p className={classes.note}>{t('plugins.capabilitiesHint')}</p>}
-      {(!plugin.required || (plugin.installed && installationEnabled)) && <div className={classes.management}>
-        {!plugin.required && <Switch checked={plugin.enabled || plugin.failed} disabled={!available}
-          label={t('plugins.enable')} aria-label={t('plugins.switchLabel', { name })}
-          onChange={(event) => onToggle(event.currentTarget.checked)} />}
-        {plugin.installed && installationEnabled && <Button type="button" variant="subtle" color="red" size="compact-sm" onClick={onRemove}>
-          {t('plugins.remove')}
-        </Button>}
-      </div>}
+      {plugin.installed && installationEnabled && <Button className={classes.remove} type="button" variant="subtle" color="red" size="compact-sm" onClick={onRemove}>
+        {t('plugins.remove')}
+      </Button>}
     </div>
   </li>;
 }

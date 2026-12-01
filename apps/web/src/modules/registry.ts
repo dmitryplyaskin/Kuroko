@@ -101,13 +101,17 @@ export function createModuleRegistry(host: HostConfiguration, plugins: readonly 
 
   const defaultScreen = host.defaultScreens.map((id) => screens.get(id)).find((screen) => screen !== undefined);
   if (!defaultScreen) throw new CodedError('default_screen_unknown', { screens: host.defaultScreens });
-  const defaultSettingsTab = host.defaultSettingsTabs.find((key) => tabs.has(key)) ?? '';
+  function hasSettingsTab(key: string) {
+    const tab = tabs.get(key);
+    return tab !== undefined && !tab.pluginOnly;
+  }
+  const defaultSettingsTab = host.defaultSettingsTabs.find(hasSettingsTab) ?? '';
 
   for (const { plugin } of plugins) {
     for (const alias of plugin?.routeAliases ?? []) {
       const screen = screens.get(alias.screen);
       if (!screen) throw new CodedError('route_screen_unknown', { route: alias.route, screen: alias.screen });
-      if (alias.settingsTab !== undefined && !tabs.has(alias.settingsTab)) {
+      if (alias.settingsTab !== undefined && !hasSettingsTab(alias.settingsTab)) {
         throw new CodedError('route_settings_tab_unknown', { route: alias.route, tab: alias.settingsTab });
       }
       addUnique(routes, alias.route, { screen, settingsTab: alias.settingsTab }, 'workspace_route');
@@ -143,12 +147,12 @@ export function createModuleRegistry(host: HostConfiguration, plugins: readonly 
     policy,
     plugins: registeredPlugins,
     screens: orderedScreens,
-    settingsTabs: orderedTabs,
+    settingsTabs: orderedTabs.filter(({ pluginOnly }) => !pluginOnly),
     defaultSettingsTab,
     unsavedChanges,
     resolveRoute: (hash: string): WorkspaceRoute => routes.get(hash) ?? (pluginCatalog && /^#plugins\/[^/]+\/settings$/.test(hash)
       ? { screen: pluginCatalog } : defaultRoute),
-    hasSettingsTab: (key: string) => tabs.has(key),
+    hasSettingsTab,
     initialize: (scope: Scope) => {
       for (const initialize of initializers) scopeBind(initialize, { scope })();
     },

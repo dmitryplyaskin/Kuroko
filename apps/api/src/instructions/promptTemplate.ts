@@ -6,6 +6,7 @@ import { isPersonaId, type PersonaForPrompt } from '@kuroko/contracts/personas';
 import { resolvePlayerPersona, resolveRealmContext } from '@kuroko/contracts/realmContext';
 import { orderedRealmRecords, type RealmCharacter, type RealmStart, type SavedRealm } from '@kuroko/contracts/realms';
 import type { Variable } from '@kuroko/contracts/variables';
+import type { TranslationTemplateContext } from '@kuroko/contracts/translation';
 import wasmPath from 'minijinja-js/minijinja_js_bg.wasm' with { type: 'file' };
 import { Environment, initSync, TemplateError } from 'minijinja-js/init';
 import { readFileSync } from 'node:fs';
@@ -22,7 +23,7 @@ export class PromptTemplateError extends CodedError<'prompt_template_invalid'> {
   get body() { return errorBody(this.code, this.line ? String(this.line) : undefined); }
 }
 
-type Context = { chat?: { title: string; gm_mode: boolean }; agent?: { name: string } };
+type Context = { chat?: { title: string; gm_mode: boolean }; agent?: { name: string }; translation?: TranslationTemplateContext };
 
 function withEngine<T>(use: (engine: Environment) => T): T {
   const engine = new Environment();

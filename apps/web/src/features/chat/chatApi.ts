@@ -1,6 +1,7 @@
 import { isLlmErrorCode } from '@kuroko/contracts/errors';
 import type { ChatActivityEntry, ChatCopyRequest, ChatCreateRequest, ChatListItem, ChatLogTokenBreakdowns, ChatNavigationResult, ChatReasoningBlock, ChatReplyContext, ChatReplyRequest, ChatReplyVariantSelection, ChatSnapshot, ChatStatus, ChatSummary, ChatTokenCount, ChatTokenCountRequest, ChatToolCall, SavedChat } from '@kuroko/contracts/chat';
 import type { ChatVariable, ChatVariableChange } from '@kuroko/contracts/chat';
+import type { ChatInputPreviewRequest, ChatInputPreviewResponse } from '@kuroko/contracts/chat';
 import type { ActiveChatInstruction } from '@kuroko/contracts/instructions';
 import type { LlmAssistantPart, LlmCompletion, LlmEvent, LlmMessage, LlmRequest, LlmTextDelta, LlmToolCall } from '@kuroko/contracts/llm';
 import { readSubagentResultName, type DelegateTaskApiRequest, type DelegateTaskEvent, type DelegateTaskResult, type ToolId } from '@kuroko/contracts/tools';
@@ -40,6 +41,9 @@ export const chatApi = {
       method: 'PUT', body: { ...body, messages: body.messages.map(({ author: _author, renderedText: _renderedText, modelText: _modelText, ...message }) => message) },
       signal, ...(body.inputTransform && { timeoutMs: 45_000 }),
     }),
+  previewInput: (session: ActiveSession, id: string, body: ChatInputPreviewRequest, signal: AbortSignal) =>
+    sessionRequest<ChatInputPreviewResponse>(session, `/chats/${encodeURIComponent(id)}/prepare-input`,
+      { method: 'POST', body, signal, timeoutMs: 45_000 }),
   selectVariant: (session: ActiveSession, id: string, body: ChatReplyVariantSelection & { revision: number }) =>
     sessionRequest<SavedChat>(session, `/chats/${encodeURIComponent(id)}/reply-variant`, { method: 'PUT', body }),
   variables: (session: ActiveSession, id: string) =>

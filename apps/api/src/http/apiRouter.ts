@@ -64,7 +64,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   const chatTemplate = createChatTemplate(instructions, renderPrompt, realms.instructions);
   const workers = createWorkerRuntime(db, llm, sceneWorkerSignal);
   const chats = createChatStore(db, realms.find, renderPrompt, chatTemplate, personas, personaBindings, workers.schedule);
-  const translation = createTranslationPlugin(db, vaultKey, presets, chats, createTranslator(llm));
+  const translation = createTranslationPlugin(db, vaultKey, presets, chats, chatTemplate, createTranslator(llm));
   const preparePrompt = createChatPrompt(chatTemplate, personas.selection, workers.read);
   const worldExists = (userId: number, id: string) => realms.find(userId, id) !== null;
   const tools = createToolsStore(db);

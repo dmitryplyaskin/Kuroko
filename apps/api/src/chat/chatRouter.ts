@@ -2,21 +2,21 @@ import { readAvatar } from '@kuroko/contracts/avatar';
 import {
   chatActivityKinds, chatActivityStatuses, chatReplyPrompt, readChatTitle,
   type ChatActivityEntry, type ChatActivityTurn, type ChatMessage, type ChatReasoningBlock, type ChatReplyContext, type ChatReplyRequest, type ChatSnapshot, type ChatToolCall,
-  type ChatLogTokenBreakdowns, type ChatTokenCount, type SavedChat,
+  type ChatLogTokenBreakdowns, type ChatTokenCount, type ChatInputPreviewResponse, type SavedChat,
 } from '@kuroko/contracts/chat';
 import { isModelId, isProvider } from '@kuroko/contracts/connectionSettings';
 import { errorBody } from '@kuroko/contracts/errors';
 import { isWorldBinding } from '@kuroko/contracts/instructions';
 import { isPersonaId } from '@kuroko/contracts/personas';
 import { isVariableName, isVariableValue } from '@kuroko/contracts/variables';
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import type { createChatPrompt, createChatTemplate } from '../instructions/chatPrompt';
 import { PromptTemplateError } from '../instructions/promptTemplate';
 import { jsonObject, jsonValue, record } from '../llm/json';
 import { LlmError } from '../llm/llmErrors';
 import { isToolCallId, isToolName } from '../llm/readLlmRequest';
 import type { createChatStore } from './chatStore';
-import { ChatInputError, type ChatInputTransformers } from './chatInputTransforms';
+import { ChatInputError, preparedChatInputLimit, type ChatInputTransformer, type ChatInputTransformers } from './chatInputTransforms';
 import type { createChatStatus } from './chatStatus';
 import { GmReplyError, type createGmReply } from './gmReply';
 import type { createWorkerRuntime } from './workerRuntime';
@@ -175,6 +175,45 @@ export function createChatRouter(
     else if (result === 'conflict') response.status(409).json(errorBody('chat_conflict'));
     else response.status(404).json(errorBody('chat_not_found'));
   });
+  async function prepareInput(response: Response, userId: number, chat: SavedChat, transformer: ChatInputTransformer,
+    text: string, preparedText?: string) {
+    const controller = new AbortController();
+    const disconnect = () => controller.abort();
+    response.once('close', disconnect);
+    try {
+      const renderedText = chatTemplate(userId, chat).render(text);
+      if (!renderedText.trim()) throw new PromptTemplateError();
+      const modelText = preparedText ?? await transformer({ userId, chat, text: renderedText, signal: controller.signal });
+      if (controller.signal.aborted || response.destroyed) return;
+      if (!isPreparedInput(modelText)) throw new ChatInputError('invalid_request');
+      return { renderedText, modelText };
+    } catch (error) {
+      if (controller.signal.aborted || response.destroyed) return;
+      if (error instanceof PromptTemplateError) response.status(422).json(error.body);
+      else if (error instanceof ChatInputError) response.status(error.status).json(errorBody(error.code));
+      else throw error;
+    } finally {
+      response.off('close', disconnect);
+    }
+  }
+
+  router.post('/:id/prepare-input', async (request, response) => {
+    const userId: number = response.locals.user.id;
+    const { id } = request.params;
+    const body = record(request.body);
+    const transformer = typeof body?.id === 'string' ? inputTransforms.get(body.id) : undefined;
+    if (!transformer || !nonNegativeInteger(body?.revision) || !isPreparedInput(body?.text)) {
+      response.status(400).json(errorBody('invalid_request')); return;
+    }
+    const chat = store.find(userId, id);
+    if (!chat) { response.status(404).json(errorBody('chat_not_found')); return; }
+    if (chat.revision !== body.revision) { response.status(409).json(errorBody('chat_conflict')); return; }
+    const prepared = await prepareInput(response, userId, chat, transformer, body.text);
+    if (!prepared || response.destroyed) return;
+    if (store.find(userId, id)?.revision !== chat.revision) { response.status(409).json(errorBody('chat_conflict')); return; }
+    response.json({ text: prepared.modelText } satisfies ChatInputPreviewResponse);
+  });
+
   router.put('/:id', async (request, response) => {
     const snapshot = readSnapshot(request.body);
     if (!snapshot) {
@@ -197,25 +236,9 @@ export function createChatRouter(
       if (chat.revision !== snapshot.revision || previous?.text === message.text) {
         response.status(409).json(errorBody('chat_conflict')); return;
       }
-      const controller = new AbortController();
-      const disconnect = () => controller.abort();
-      response.once('close', disconnect);
-      try {
-        const renderedText = chatTemplate(userId, chat).render(message.text);
-        if (!renderedText.trim()) throw new PromptTemplateError();
-        const modelText = await transformer(userId, renderedText, controller.signal);
-        if (controller.signal.aborted || response.destroyed) return;
-        if (!modelText.trim() || !modelText.isWellFormed()) throw new ChatInputError('invalid_request');
-        prepared = { messageId: message.id, renderedText, modelText };
-      } catch (error) {
-        if (controller.signal.aborted || response.destroyed) return;
-        if (error instanceof PromptTemplateError) response.status(422).json(error.body);
-        else if (error instanceof ChatInputError) response.status(error.status).json(errorBody(error.code));
-        else throw error;
-        return;
-      } finally {
-        response.off('close', disconnect);
-      }
+      const output = await prepareInput(response, userId, chat, transformer, message.text, input.preparedText);
+      if (!output || response.destroyed) return;
+      prepared = { messageId: message.id, ...output };
     }
     const result = store.save(userId, id, snapshot, prepared);
     if (result === 'missing') response.status(404).json(errorBody('chat_not_found'));
@@ -317,6 +340,10 @@ function readReplyRequest(value: unknown): ChatReplyRequest | undefined {
   if (nonNegativeInteger(revision) && (replaceId === undefined || nonNegativeInteger(replaceId))) return { revision, replaceId };
 }
 
+function isPreparedInput(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= preparedChatInputLimit && value.isWellFormed() && Boolean(value.trim());
+}
+
 function readSnapshot(value: unknown): ChatSnapshot | undefined {
   const snapshot = record(value);
   if (!snapshot || !nonNegativeInteger(snapshot.revision) || !Array.isArray(snapshot.messages) ||
@@ -347,8 +374,10 @@ function readSnapshot(value: unknown): ChatSnapshot | undefined {
   if (snapshot.activity !== undefined && !activity) return;
   const transform = record(snapshot.inputTransform);
   if (snapshot.inputTransform !== undefined && (!transform || typeof transform.id !== 'string' ||
-    !/^[a-z0-9][a-z0-9.-]{0,79}$/.test(transform.id) || !nonNegativeInteger(transform.messageId))) return;
-  const inputTransform = transform ? { id: transform.id as string, messageId: transform.messageId as number } : undefined;
+    !/^[a-z0-9][a-z0-9.-]{0,79}$/.test(transform.id) || !nonNegativeInteger(transform.messageId) ||
+    (transform.preparedText !== undefined && !isPreparedInput(transform.preparedText)))) return;
+  const inputTransform = transform ? { id: transform.id as string, messageId: transform.messageId as number,
+    ...(typeof transform.preparedText === 'string' && { preparedText: transform.preparedText }) } : undefined;
   return { revision: snapshot.revision, messages, gmMode: snapshot.gmMode, activity, replaceId: snapshot.replaceId, inputTransform };
 }
 

@@ -36,7 +36,7 @@ import {
 import {
   $activeSubagents, $chatActivity, $chatAnnouncement, $chatDraft, $chatError, $chatGmMode, $chatId, $chatRegenerateId, $chatReplyVariants,
   $chatCanSend, $chatLocked, $chatMissing, $chatPreparingInput, $chatRows, $chats, $replyId, $replyPhase, $savedChatList, $unlinkedChat,
-  chatCreateRequested, chatDraftChanged, chatGmModeChanged, chatHidden,
+  chatCreateRequested, chatDraftChanged, chatDraftRestored, chatDraftTranslationRequested, chatGmModeChanged, chatHidden,
   chatOpenRequested, chatPreparedSendRequested, chatSendRequested, chatShown, chatStopRequested,
   messageDeleteRequested, messageEditChanged, messageEditRequested, messageEditSubmitted, messageRegenerateRequested, realmChatCreateRequested, replyVariantRequested,
 } from '../features/chat/model';
@@ -426,7 +426,11 @@ function withSavedChats(
       assert.equal(init?.method, 'PUT');
       const { revision, messages, gmMode, replaceId } = JSON.parse(String(init.body)) as ChatSnapshot;
       assert.equal(revision, chat.revision);
-      const saved = keepVariant(chat, { ...chat, revision: revision + 1, messages, gmMode: gmMode ?? chat.gmMode }, replaceId);
+      const preserved = messages.map((message) => {
+        const previous = chat.messages.find(({ id, text }) => id === message.id && text === message.text);
+        return previous?.modelText === undefined ? message : { ...message, modelText: previous.modelText };
+      });
+      const saved = keepVariant(chat, { ...chat, revision: revision + 1, messages: preserved, gmMode: gmMode ?? chat.gmMode }, replaceId);
       chats[index] = saved;
       return Response.json(saved);
     }
@@ -539,6 +543,64 @@ test('prepared input waits for a saved translation and cancellation never starts
     assert.deepEqual(scope.getState($chatRows).map(({ text }) => text), ['Открываю ворота', 'The guard nods']);
   } finally {
     for (const deferred of pending) deferred.resolve();
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('manual translation leaves the draft editable and sends the reviewed text once', async () => {
+  const originalFetch = globalThis.fetch;
+  const original = 'Открываю ворота';
+  const translated = 'I open the gate';
+  const reviewed = 'I open the iron gate';
+  let previews = 0;
+  let saves = 0;
+  let generations = 0;
+  const fetchChat = withSavedChats(async (input, init) => {
+    assert.equal(input, '/api/llm/generate');
+    generations++;
+    assert.deepEqual(JSON.parse(String(init?.body)).messages, [{ role: 'user', content: reviewed }]);
+    return new Response(completed('The guard nods'), { headers: sseHeaders });
+  });
+  globalThis.fetch = async (input, init) => {
+    if (input === '/api/chats/1/prepare-input') {
+      previews++;
+      assert.equal(init?.method, 'POST');
+      assert.deepEqual(JSON.parse(String(init?.body)), { id: translationInputTransform, revision: 0, text: original });
+      return Response.json({ text: translated });
+    }
+    if (input === '/api/chats/1' && init?.method === 'PUT') {
+      const body = JSON.parse(String(init.body)) as ChatSnapshot;
+      if (body.inputTransform) {
+        saves++;
+        const message = body.messages.at(-1)!;
+        assert.equal(message.text, original);
+        assert.deepEqual(body.inputTransform, { id: translationInputTransform, messageId: message.id, preparedText: reviewed });
+        message.modelText = body.inputTransform.preparedText;
+        return fetchChat(input, { ...init, body: JSON.stringify(body) });
+      }
+    }
+    return fetchChat(input, init);
+  };
+  try {
+    const scope = await openChat();
+    const prepare = () => allSettled(chatDraftTranslationRequested, { scope, params: translationInputTransform });
+    await allSettled(chatDraftChanged, { scope, params: original });
+    await prepare();
+    assert.equal(scope.getState($chatDraft), translated);
+    assert.deepEqual(scope.getState($chatRows), []);
+    await allSettled(chatDraftRestored, { scope });
+    assert.equal(scope.getState($chatDraft), original);
+    await prepare();
+    await allSettled(chatDraftChanged, { scope, params: reviewed });
+    assert.equal(saves, 0);
+    assert.equal(generations, 0);
+    await allSettled(chatSendRequested, { scope });
+    assert.equal(previews, 2);
+    assert.equal(saves, 1);
+    assert.equal(generations, 1);
+    assert.equal(scope.getState($chatDraft), '');
+    assert.equal(scope.getState($chatRows)[0]?.modelText, reviewed);
+  } finally {
     globalThis.fetch = originalFetch;
   }
 });

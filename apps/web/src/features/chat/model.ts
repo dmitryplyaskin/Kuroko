@@ -43,6 +43,8 @@ export const chatHidden = createEvent();
 export const chatDraftChanged = createEvent<string>();
 export const chatSendRequested = createEvent();
 export const chatPreparedSendRequested = createEvent<string>();
+export const chatDraftTranslationRequested = createEvent<string>();
+export const chatDraftRestored = createEvent();
 export const chatStopRequested = createEvent();
 export const chatCreateRequested = createEvent();
 export const realmChatCreateRequested = createEvent<string>();
@@ -476,6 +478,21 @@ sample({
   target: navigateFx,
 });
 
+type DraftPreview = { id: string; chatId: string; revision: number; draft: string; session: ActiveSession; controller: AbortController };
+const previewDraftFx = createEffect(({ session, chatId, id, revision, draft, controller }: DraftPreview) =>
+  chatApi.previewInput(session, chatId, { id, revision, text: draft.trim() }, controller.signal));
+const previewReady = inActiveSession(previewDraftFx.done, ({ session }) => session);
+const previewFailed = inActiveSession(previewDraftFx.fail, ({ session }) => session);
+const $draftPreview = createStore<DraftPreview | null>(null).on(previewDraftFx, (_, request) => request)
+  .reset(previewReady, previewFailed, sessionEnded);
+export const $chatPreparingDraft = $draftPreview.map(Boolean);
+sample({ clock: [chatStopRequested, chatHidden, navigateFx], source: $draftPreview,
+  filter: (request) => request !== null, fn: (request) => request!.controller, target: abortFx });
+const visiblePreviewFailed = previewFailed.filter({ fn: ({ params }) => !params.controller.signal.aborted });
+export const $chatDraftPreviewError = createStore<ErrorCode | null>(null)
+  .on(visiblePreviewFailed, (_, { error }) => errorCode(error)).reset(previewDraftFx, chatDraftChanged, chatDraftRestored, chatOpened, chatSendRequested, sessionEnded);
+sample({ clock: visiblePreviewFailed, fn: ({ params: { session }, error }) => ({ session, error }), target: protectedRequestFailed });
+
 export const $chatDraft = createStore('')
   .on(chatDraftChanged, (_, draft) => draft)
   .on(preparedSendSaved, (draft, { params }) => 'draftToRecover' in params && params.draftToRecover === draft ? '' : draft)
@@ -484,20 +501,48 @@ export const $chatDraft = createStore('')
     ? [recovery.draft, draft].filter(Boolean).join('\n\n') : draft)
   .reset(activeChatDeleted, sessionEnded);
 
+const previewApplied = sample({ clock: previewReady, source: { chatId: $chatId, revision: $chatRevision, draft: $chatDraft },
+  filter: ({ chatId, revision, draft }, { params }) => !params.controller.signal.aborted &&
+    params.chatId === chatId && params.revision === revision && params.draft === draft,
+  fn: (_, { params, result }) => ({ id: params.id, chatId: params.chatId, original: params.draft, text: result.text }),
+});
+export const $chatDraftTranslation = createStore<{ id: string; chatId: string; original: string } | null>(null)
+  .on(previewApplied, (_, { id, chatId, original }) => ({ id, chatId, original }))
+  .on(chatDraftChanged, (current, draft) => draft.trim() ? current : null)
+  .on(chatOpened, (current, { params, result }) => params.keepDraft && current?.chatId === result.chat.id ? current : null)
+  .reset(preparedSendSaved, chatMissing, activeChatDeleted, sessionEnded);
+const originalRestored = sample({ clock: chatDraftRestored, source: $chatDraftTranslation,
+  filter: (translation) => translation !== null, fn: (translation) => translation!.original });
+$chatDraft.on(previewApplied, (_, { text }) => text).on(originalRestored, (_, text) => text);
+$chatDraftTranslation.reset(originalRestored);
+
 const $composer = combine({
   session: $activeSession, visible: $chatVisible, draft: $chatDraft, locked: $chatLocked, chatId: $chatId, nextId: $nextId,
-  enabledTools: $enabledTools, toolSettingsReady: $toolSettingsReady,
+  enabledTools: $enabledTools, toolSettingsReady: $toolSettingsReady, previewing: $chatPreparingDraft,
 });
 export const $chatPreparationError = createStore<ErrorCode | null>(null)
   .on(preparationFailed.filter({ fn: ({ params, error }) => Boolean(params.reply) && errorCode(error) !== 'chat_conflict' }), (_, { error }) => errorCode(error))
-  .reset(chatDraftChanged, saveChatFx, chatOpened, chatMissing, sessionEnded);
-function canGenerate({ session, visible, locked, chatId, toolSettingsReady }: StoreValue<typeof $composer>) {
-  return session !== null && visible && !locked && toolSettingsReady && Boolean(chatId);
+  .reset(chatDraftChanged, chatDraftRestored, saveChatFx, chatOpened, chatMissing, sessionEnded);
+function canUseComposer({ session, visible, locked, chatId, previewing }: StoreValue<typeof $composer>) {
+  return session !== null && visible && !locked && !previewing && Boolean(chatId);
+}
+
+function canGenerate(composer: StoreValue<typeof $composer>) {
+  return composer.toolSettingsReady && canUseComposer(composer);
+}
+
+function canTranslateDraft(composer: StoreValue<typeof $composer>) {
+  return canUseComposer(composer) && Boolean(composer.draft.trim());
 }
 
 function canSend(composer: StoreValue<typeof $composer>) {
-  return canGenerate(composer) && Boolean(composer.draft.trim());
+  return composer.toolSettingsReady && canTranslateDraft(composer);
 }
+
+sample({ clock: chatDraftTranslationRequested, source: { composer: $composer, revision: $chatRevision, translation: $chatDraftTranslation },
+  filter: ({ composer, revision, translation }) => revision !== null && !translation && canTranslateDraft(composer),
+  fn: ({ composer: { session, chatId, draft }, revision }, id): DraftPreview =>
+    ({ id, session: session!, chatId, revision: revision!, draft, controller: new AbortController() }), target: previewDraftFx });
 
 function createReply(session: ActiveSession, enabledTools: readonly ToolId[], id: number, time: number, replaceId?: number): Reply {
   return {
@@ -509,6 +554,7 @@ function createReply(session: ActiveSession, enabledTools: readonly ToolId[], id
 }
 
 export const $chatCanSend = $composer.map(canSend);
+export const $chatCanTranslateDraft = $composer.map(canTranslateDraft);
 export const chatTokenViewChanged = createEvent<'chat' | 'log' | 'hidden'>();
 const $tokenView = createStore<'chat' | 'log' | 'hidden'>('hidden').on(chatTokenViewChanged, (_, view) => view).reset(chatHidden, sessionEnded);
 type TokenCountRequest = { session: ActiveSession; id: string; revision: number; draft: string; controller: AbortController };
@@ -592,8 +638,8 @@ sample({
 
 export const messageSent = sample({
   clock: chatSendRequested,
-  source: { composer: $composer, persona: $selectedPersona },
-  filter: ({ composer }) => canSend(composer),
+  source: { composer: $composer, persona: $selectedPersona, translation: $chatDraftTranslation },
+  filter: ({ composer, translation }) => !translation && canSend(composer),
   fn: ({ composer: { session, nextId, draft, enabledTools }, persona }) => {
     const time = Date.now();
     const user: Message = { id: nextId, role: 'user', text: draft.trim(), time,
@@ -608,16 +654,21 @@ $nextId.on(messageSent, (_, { reply }) => reply.message.id + 1);
 $nextId.on(preparedSendSaved, (next, { params }) => Math.max(next, params.reply!.message.id + 1));
 $chatDraft.reset(messageSent);
 
+sample({ clock: chatSendRequested, source: $chatDraftTranslation, filter: (translation) => translation !== null,
+  fn: (translation) => translation!.id, target: chatPreparedSendRequested });
+
 sample({
   clock: chatPreparedSendRequested,
-  source: { composer: $composer, chat: $saved, messages: $messages },
+  source: { composer: $composer, chat: $saved, messages: $messages, translation: $chatDraftTranslation },
   filter: ({ composer, chat }) => chat !== null && canSend(composer),
-  fn: ({ composer: { session, draft, nextId, enabledTools }, chat, messages }, id): Save => {
+  fn: ({ composer: { session, draft, nextId, enabledTools }, chat, messages, translation }, id): Save => {
     const time = Date.now();
     const reply = createReply(session!, enabledTools, nextId + 1, time);
+    const prepared = translation?.id === id ? translation : null;
     return { session: session!, id: chat!.id, revision: chat!.revision,
-      messages: [...messages, { id: nextId, role: 'user', text: draft.trim(), time }],
-      reply, draftToRecover: draft, inputTransform: { id, messageId: nextId }, preparation: reply.generation.controller };
+      messages: [...messages, { id: nextId, role: 'user', text: (prepared?.original ?? draft).trim(), time }],
+      reply, draftToRecover: draft, inputTransform: { id, messageId: nextId, ...(prepared && { preparedText: draft.trim() }) },
+      preparation: reply.generation.controller };
   },
   target: saveChatFx,
 });
