@@ -1,19 +1,16 @@
-import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
-import { Router } from 'express';
 import { errorBody } from '@kuroko/contracts/errors';
 import { isApiKey, isConnectionPresetId } from '@kuroko/contracts/connectionSettings';
 import { defaultTranslationPrompt, defaultTranslationSettings, isTranslationLanguage, translationInputTransform, translationKeyProviders, translationPromptLimit, translationProviders,
   type SaveTranslationSettings, type TranslateMessageResponse, type TranslationDirection, type TranslationKeyProvider, type TranslationProfile,
   type TranslationSettings, type TranslationSettingsResponse } from '@kuroko/contracts/translation';
 import type { SavedChat } from '@kuroko/contracts/chat';
-import { ChatInputError, type ChatInputTransformer } from '../../chat/chatInputTransforms';
-import type { createChatStore } from '../../chat/chatStore';
+import type { PluginAccountContext, ServerPluginActivation } from '@kuroko/plugin-sdk/server';
+import { ChatInputError } from '../../chat/chatInputTransforms';
 import type { createConnectionStore } from '../../connection/connectionStore';
-import { decryptSecret, encryptSecret } from '../../connection/providerKeyStore';
-import type { createChatTemplate } from '../../instructions/chatPrompt';
 import { PromptTemplateError, validatePromptTemplate } from '../../instructions/promptTemplate';
 import { record } from '../../llm/json';
+import type { createPluginData } from '../data';
 import { translationBlockLimit, translationTextLimit, type createTranslator } from './providers';
 
 function readProfile(value: unknown): TranslationProfile | undefined {
@@ -39,70 +36,60 @@ function readSettings(value: unknown): TranslationSettings | undefined {
   }
 }
 
-export function createTranslationPlugin(db: Database, vaultKey: Buffer, presets: Pick<ReturnType<typeof createConnectionStore>, 'listPresets'>,
-  chats: Pick<ReturnType<typeof createChatStore>, 'find'>, chatTemplate: ReturnType<typeof createChatTemplate>,
-  translate: ReturnType<typeof createTranslator>, env = process.env) {
+export function createTranslationPlugin(data: ReturnType<typeof createPluginData>, presets: Pick<ReturnType<typeof createConnectionStore>, 'listPresets'>,
+  translate: ReturnType<typeof createTranslator>, env = process.env): ServerPluginActivation {
   const configuredUrl = env.KUROKO_LIBRETRANSLATE_URL && URL.parse(env.KUROKO_LIBRETRANSLATE_URL);
   const libreUrl = configuredUrl && ['http:', 'https:'].includes(configuredUrl.protocol) && !configuredUrl.username && !configuredUrl.password
     ? configuredUrl : undefined;
-  const get = db.query<{ settings_json: string; revision: number }, [number]>('SELECT settings_json, revision FROM translation_settings WHERE user_id = ?');
-  const upsert = db.query(`INSERT INTO translation_settings (user_id, settings_json, revision) VALUES (?, ?, ?)
-    ON CONFLICT (user_id) DO UPDATE SET settings_json = excluded.settings_json, revision = excluded.revision`);
-  const keyTypes = db.query<{ provider: TranslationKeyProvider }, [number]>('SELECT provider FROM translation_keys WHERE user_id = ?');
-  const getKey = db.query<{ encrypted_value: Uint8Array }, [number, string]>('SELECT encrypted_value FROM translation_keys WHERE user_id = ? AND provider = ?');
-  const upsertKey = db.query(`INSERT INTO translation_keys (user_id, provider, encrypted_value) VALUES (?, ?, ?)
-    ON CONFLICT (user_id, provider) DO UPDATE SET encrypted_value = excluded.encrypted_value`);
-  const deleteKey = db.query('DELETE FROM translation_keys WHERE user_id = ? AND provider = ?');
-  const cached = db.query<{ result_json: string }, [number, string]>('SELECT result_json FROM translation_cache WHERE user_id = ? AND source_key = ?');
-  const cache = db.query('INSERT OR REPLACE INTO translation_cache (user_id, chat_id, source_key, result_json, updated_at) VALUES (?, ?, ?, ?, ?)');
-  const prune = db.query(`DELETE FROM translation_cache WHERE user_id = ? AND source_key IN
-    (SELECT source_key FROM translation_cache WHERE user_id = ? ORDER BY updated_at DESC, source_key LIMIT -1 OFFSET 250)`);
-
   function read(userId: number) {
-    const row = get.get(userId);
-    return { settings: row ? readSettings(JSON.parse(row.settings_json)) ?? defaultTranslationSettings() : defaultTranslationSettings(), revision: row?.revision ?? 0 };
+    const row = record(data.account(userId).get('settings'));
+    return { settings: readSettings(row?.settings) ?? defaultTranslationSettings(), revision: typeof row?.revision === 'number' ? row.revision : 0 };
   }
 
   function responseFor(userId: number): TranslationSettingsResponse {
-    return { ...read(userId), keys: keyTypes.all(userId).map(({ provider }) => provider), libreAvailable: Boolean(libreUrl),
+    return { ...read(userId), keys: data.listSecrets(userId).filter((key): key is TranslationKeyProvider => translationKeyProviders.some((provider) => provider === key)), libreAvailable: Boolean(libreUrl),
       presets: presets.listPresets(userId).map(({ id, name }) => ({ id, name })) };
   }
 
-  const save = db.transaction((userId: number, input: SaveTranslationSettings) => {
+  const save = data.transaction((userId: number, input: SaveTranslationSettings) => {
     if (read(userId).revision !== input.revision) return false;
-    const key = input.key;
-    if (key?.value === null) deleteKey.run(userId, key.provider);
-    else if (key) upsertKey.run(userId, key.provider, encryptSecret(vaultKey, userId, `translation:${key.provider}`, key.value));
-    upsert.run(userId, JSON.stringify(input.settings), input.revision + 1);
+    const { key } = input;
+    const account = data.account(userId);
+    if (key?.value === null) account.secrets.remove(key.provider);
+    else if (key) account.secrets.set(key.provider, key.value);
+    account.set('settings', { settings: input.settings, revision: input.revision + 1 });
     return true;
   });
 
-  function renderPrompt(userId: number, chat: SavedChat, profile: TranslationProfile, direction: TranslationDirection) {
+  function renderPrompt(context: PluginAccountContext, chat: SavedChat, profile: TranslationProfile, direction: TranslationDirection) {
     if (profile.provider !== 'llm') return;
-    const rendered = chatTemplate(userId, chat, { target_language: profile.target, direction }).render(profile.prompt).trim();
+    const rendered = context.renderChatTemplate(chat.id, profile.prompt, { translation: { target_language: profile.target, direction } }).trim();
     if (!rendered) throw new PromptTemplateError();
     return rendered;
   }
 
   function run(userId: number, blocks: string[], profile: TranslationProfile, signal: AbortSignal, systemPrompt?: string) {
     if (blocks.reduce((length, block) => length + block.length, 0) > translationTextLimit) throw new ChatInputError('payload_too_large', 413);
-    const encrypted = getKey.get(userId, profile.provider)?.encrypted_value;
-    const key = encrypted && decryptSecret(vaultKey, userId, `translation:${profile.provider}`, encrypted);
+    const key = data.account(userId).secrets.get(profile.provider);
     return translate(userId, blocks, profile, { key, libreUrl, systemPrompt }, signal);
   }
 
-  const transform: ChatInputTransformer = async ({ userId, chat, text, signal }) => {
-    const profile = read(userId).settings.outgoing;
-    const [translated] = await run(userId, [text], profile, signal, renderPrompt(userId, chat, profile, 'outgoing'));
-    if (!translated?.trim()) throw new ChatInputError('translation_failed', 502);
-    return translated;
+  return {
+    inputs: [{ id: translationInputTransform, revision: ({ userId }) => read(userId).revision,
+      async run(context) {
+        const { userId, chat, text, signal } = context;
+        const profile = read(userId).settings.outgoing;
+        const [translated] = await run(userId, [text], profile, signal, renderPrompt(context, chat, profile, 'outgoing'));
+        if (!translated?.trim()) throw new ChatInputError('translation_failed', 502);
+        return translated;
+      } }],
+    routes: [{ method: 'GET', path: '/settings', run: ({ userId }) => ({ body: responseFor(userId) }) },
+      { method: 'PUT', path: '/settings', run: ({ userId, body: input }) => saveSettings(userId, input) },
+      { method: 'POST', path: '/message', run: translateMessage }],
   };
 
-  const router = Router();
-  router.get('/settings', (_request, response) => { response.json(responseFor(response.locals.user.id)); });
-  router.put('/settings', (request, response) => {
-    const userId: number = response.locals.user.id;
-    const body = record(request.body);
+  function saveSettings(userId: number, input: unknown) {
+    const body = record(input);
     const revision = body?.revision;
     const settings = readSettings(body?.settings);
     const rawKey = record(body?.key);
@@ -110,8 +97,7 @@ export function createTranslationPlugin(db: Database, vaultKey: Buffer, presets:
     const keyValue = typeof rawKey?.value === 'string' ? rawKey.value.trim() : rawKey?.value;
     const key = keyProvider && (keyValue === null || isApiKey(keyValue)) ? { provider: keyProvider, value: keyValue } : undefined;
     if (!settings || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 || (body?.key !== undefined && !key)) {
-      response.status(400).json(errorBody('translation_settings_invalid'));
-      return;
+      return { status: 400, body: errorBody('translation_settings_invalid') };
     }
     try {
       for (const profile of [settings.incoming, settings.outgoing]) {
@@ -119,49 +105,38 @@ export function createTranslationPlugin(db: Database, vaultKey: Buffer, presets:
       }
     } catch (error) {
       if (!(error instanceof PromptTemplateError)) throw error;
-      response.status(422).json(error.body);
-      return;
+      return { status: 422, body: error.body };
     }
-    if (!save.immediate(userId, { revision, settings, key })) {
-      response.status(409).json(errorBody('translation_settings_conflict'));
-      return;
-    }
-    response.json(responseFor(userId));
-  });
-  router.post('/message', async (request, response) => {
-    const userId: number = response.locals.user.id;
-    const { chatId, revision: requestedRevision, blocks } = record(request.body) ?? {};
+    if (!save(userId, { revision, settings, key })) return { status: 409, body: errorBody('translation_settings_conflict') };
+    return { body: responseFor(userId) };
+  }
+
+  async function translateMessage(context: PluginAccountContext & { body: unknown }) {
+    const { userId, signal } = context;
+    const { chatId, revision: requestedRevision, blocks } = record(context.body) ?? {};
     if (typeof chatId !== 'string' || !Number.isSafeInteger(requestedRevision) || !Array.isArray(blocks) || !blocks.length || blocks.length > translationBlockLimit ||
         !blocks.every((block): block is string => typeof block === 'string' && block.isWellFormed())) {
-      response.status(400).json(errorBody('invalid_request'));
-      return;
+      return { status: 400, body: errorBody('invalid_request') };
     }
     const { settings: { incoming }, revision } = read(userId);
-    if (revision !== requestedRevision) { response.status(409).json(errorBody('translation_settings_conflict')); return; }
-    const chat = chats.find(userId, chatId);
-    if (!chat) { response.status(404).json(errorBody('chat_not_found')); return; }
-    const controller = new AbortController();
-    const disconnect = () => controller.abort();
-    response.once('close', disconnect);
+    if (revision !== requestedRevision) return { status: 409, body: errorBody('translation_settings_conflict') };
+    const chat = context.findChat(chatId);
+    if (!chat) return { status: 404, body: errorBody('chat_not_found') };
     try {
-      const systemPrompt = renderPrompt(userId, chat, incoming, 'incoming');
+      const systemPrompt = renderPrompt(context, chat, incoming, 'incoming');
       const key = createHash('sha256').update(JSON.stringify([chatId, revision, incoming, systemPrompt, blocks])).digest('hex');
-      const saved = cached.get(userId, key);
-      if (saved) { response.json({ blocks: JSON.parse(saved.result_json) }); return; }
-      const translated = await run(userId, blocks, incoming, controller.signal, systemPrompt);
-      controller.signal.throwIfAborted();
-      if (!chats.find(userId, chatId)) { response.status(404).json(errorBody('chat_not_found')); return; }
-      cache.run(userId, chatId, key, JSON.stringify(translated), Date.now());
-      prune.run(userId, userId);
-      response.json({ blocks: translated } satisfies TranslateMessageResponse);
+      const saved = data.cache.get(userId, chatId, key);
+      if (Array.isArray(saved)) return { body: { blocks: saved } };
+      const translated = await run(userId, blocks, incoming, signal, systemPrompt);
+      signal.throwIfAborted();
+      if (!context.findChat(chatId)) return { status: 404, body: errorBody('chat_not_found') };
+      data.cache.set(userId, chatId, key, translated, 250);
+      return { body: { blocks: translated } satisfies TranslateMessageResponse };
     } catch (error) {
-      if (controller.signal.aborted) return;
-      if (error instanceof PromptTemplateError) response.status(422).json(error.body);
-      else if (error instanceof ChatInputError) response.status(error.status).json(errorBody(error.code));
-      else throw error;
-    } finally {
-      response.off('close', disconnect);
+      signal.throwIfAborted();
+      if (error instanceof PromptTemplateError) return { status: 422, body: error.body };
+      if (error instanceof ChatInputError) return { status: error.status, body: errorBody(error.code) };
+      throw error;
     }
-  });
-  return { router, transforms: new Map([[translationInputTransform, transform]]) };
+  }
 }

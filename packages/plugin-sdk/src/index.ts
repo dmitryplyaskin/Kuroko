@@ -2,6 +2,7 @@ import type * as React from 'react';
 import type { Button, TextInput, Textarea, Switch, Select, Stack, Group, Alert, Modal } from '@mantine/core';
 import type { PluginLocalizedText } from '@kuroko/contracts/frontendPlugin';
 import type { User } from '@kuroko/contracts/auth';
+import type { ChatMessage } from '@kuroko/contracts/chat';
 
 export type { FrontendPluginManifest, FrontendPluginPackage, PluginLocalizedText } from '@kuroko/contracts/frontendPlugin';
 export type FrontendPluginEvents = {
@@ -19,10 +20,23 @@ export type FrontendPluginHost = {
 };
 export type MessageAction = { id: string; label: PluginLocalizedText; run: (context: { text: string }) => void | Promise<void> };
 export type PluginScreen = { id: string; title: PluginLocalizedText; View: React.ComponentType };
+export type PluginChatInput = { id: string; label: PluginLocalizedText; mode: 'manual' | 'manual-hidden' | 'automatic';
+  Icon?: React.ComponentType<{ size: number; 'aria-hidden': true }> };
+export type MessagePresentationControl = {
+  placement: 'toolbar' | 'menu'; label: string; title?: string; icon: React.ReactNode; active: boolean;
+  disabled: boolean; error?: string; run: () => void;
+};
+export type MessagePresentationProps = {
+  chatId: string; message: ChatMessage; texts: readonly string[]; ready: boolean; active: boolean;
+  render: (texts: readonly string[], control?: MessagePresentationControl) => React.ReactNode;
+};
+export type PluginMessagePresentation = { id: string; View: React.ComponentType<MessagePresentationProps> };
 export type FrontendPluginActivation = {
   actions?: MessageAction[];
   screens?: PluginScreen[];
   settings?: PluginScreen[];
+  inputs?: PluginChatInput[];
+  presentations?: PluginMessagePresentation[];
   dispose?: () => void;
 };
 export type ActivateFrontendPlugin = (host: FrontendPluginHost) => FrontendPluginActivation | Promise<FrontendPluginActivation>;

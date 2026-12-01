@@ -33,6 +33,7 @@ export type ChatMessage = {
   renderedText?: string;
   /** Prepared, saved input for the model. The player still sees and edits the original. */
   modelText?: string;
+  inputTransformId?: string;
   /** Older messages store their reasoning in a single block. */
   reasoning?: string;
   reasoningBlocks?: ChatReasoningBlock[];
@@ -126,9 +127,9 @@ export type ChatVariable = {
   conflict?: true;
   overridden?: true;
 };
-export type ChatInputTransform = { id: string; messageId: number; preparedText?: string };
-export type ChatInputPreviewRequest = { id: string; revision: number; text: string };
-export type ChatInputPreviewResponse = { text: string };
+export type ChatInputTransform = { id: string; messageId: number; preparedText?: string; transformRevision?: number };
+export type ChatInputPreviewRequest = { id: string; revision: number; text: string; transformRevision?: number };
+export type ChatInputPreviewResponse = { text: string; transformRevision?: number };
 export type ChatSnapshot = { revision: number; messages: ChatMessage[]; gmMode?: boolean; activity?: ChatActivityTurn; replaceId?: number; inputTransform?: ChatInputTransform };
 export type ChatRealm = Pick<RealmSummary, 'id' | 'title' | 'hasAvatar'>;
 export type SavedChat = ChatSummary & Omit<ChatSnapshot, 'gmMode' | 'activity' | 'replaceId'> & {

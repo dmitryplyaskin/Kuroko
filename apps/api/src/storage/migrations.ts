@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { realmFilterKey, realmTagKeys } from '../realms/realmFilterKeys';
 import { defaultChatTitle, lastMessagePreview } from '../chat/chatSummary';
 
-const latestVersion = 45;
+const latestVersion = 47;
 
 function migrateChatSummaries(db: Database) {
   db.exec(`
@@ -659,6 +659,57 @@ export function migrateDatabase(db: Database, vaultKey: Buffer) {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS translation_cache_owner_recent ON translation_cache (user_id, updated_at DESC, source_key);
       CREATE INDEX IF NOT EXISTS translation_cache_chat ON translation_cache (chat_id);
+      `);
+    }
+    if (version < 46) db.exec(`
+      CREATE TABLE IF NOT EXISTS server_plugin_packages (
+        id TEXT NOT NULL, digest TEXT NOT NULL, version TEXT NOT NULL, package_json TEXT NOT NULL,
+        PRIMARY KEY (id, digest)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS server_plugin_installations (
+        id TEXT PRIMARY KEY, digest TEXT NOT NULL, previous_digest TEXT, last_good_digest TEXT,
+        enabled INTEGER NOT NULL DEFAULT 1, activation_json TEXT,
+        FOREIGN KEY (id, digest) REFERENCES server_plugin_packages(id, digest)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS plugin_data_versions (plugin_id TEXT PRIMARY KEY, version INTEGER NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS plugin_instance_data (
+        plugin_id TEXT NOT NULL, key TEXT NOT NULL, value_json TEXT NOT NULL,
+        PRIMARY KEY (plugin_id, key)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS plugin_account_data (
+        plugin_id TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        key TEXT NOT NULL, value_json TEXT NOT NULL, PRIMARY KEY (plugin_id, user_id, key)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS plugin_account_secrets (
+        plugin_id TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        key TEXT NOT NULL, encrypted_value BLOB NOT NULL, PRIMARY KEY (plugin_id, user_id, key)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS plugin_chat_cache (
+        plugin_id TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, key TEXT NOT NULL, value_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL, PRIMARY KEY (plugin_id, user_id, key)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS plugin_chat_cache_recent ON plugin_chat_cache(plugin_id, user_id, updated_at DESC, key);
+      CREATE INDEX IF NOT EXISTS plugin_chat_cache_chat ON plugin_chat_cache(chat_id);
+      CREATE TABLE IF NOT EXISTS plugin_jobs (
+        id INTEGER PRIMARY KEY, plugin_id TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL, payload_json TEXT NOT NULL, run_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+        lease TEXT, failure INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS plugin_jobs_due ON plugin_jobs(plugin_id, run_at, id) WHERE failure = 0;
+      CREATE INDEX IF NOT EXISTS plugin_account_data_owner ON plugin_account_data(user_id);
+      CREATE INDEX IF NOT EXISTS plugin_account_secrets_owner ON plugin_account_secrets(user_id);
+      CREATE INDEX IF NOT EXISTS plugin_chat_cache_owner ON plugin_chat_cache(user_id);
+      CREATE INDEX IF NOT EXISTS plugin_jobs_owner ON plugin_jobs(user_id);
+    `);
+    if (version < 47) {
+      const columns = db.query<{ name: string }, []>('PRAGMA table_info(server_plugin_packages)').all();
+      if (!columns.some(({ name }) => name === 'version')) db.exec(`
+        ALTER TABLE server_plugin_packages ADD COLUMN version TEXT NOT NULL DEFAULT 'unknown';
+        UPDATE server_plugin_packages SET version = CASE WHEN json_valid(package_json) THEN
+          CASE WHEN json_type(package_json, '$.manifest.version') = 'text'
+            THEN json_extract(package_json, '$.manifest.version') ELSE version END
+          ELSE version END;
       `);
     }
     if (version < latestVersion) db.exec(`PRAGMA user_version = ${latestVersion}`);

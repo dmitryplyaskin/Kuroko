@@ -46,8 +46,6 @@ export default function Chat() {
   const [agentView, setAgentView] = useState<{ entry: ChatEntry | null; key: string }>();
   const scope = useProvidedScope();
   const { automatic, manual } = useChatInputTransforms();
-  const outgoingTransform = automatic?.id;
-  const availableTransform = manual[0]?.id;
   const realms = useRealmNavigation();
   const {
     session, settings, rows, replyId, replyPhase, activeSubagents, announcement, editor, expandedReasoning, show, hide, openEditor,
@@ -134,14 +132,16 @@ export default function Chat() {
       editor={editor?.id === message.id ? editor : undefined}
       expandedReasoning={expandedReasoning.get(message.id)} onToggleReasoning={setReasoningOpen}
       onEdit={openEditor} onDraftChange={updateMessageDraft} onCancelEdit={closeEditor} onSaveEdit={(id) => {
-        const transform = message.role === 'user' ? outgoingTransform ?? (message.modelText ? availableTransform : undefined) : undefined;
+        const transform = message.role !== 'user' ? undefined : message.inputTransformId
+          ? manual.find(({ id: transformId }) => transformId === message.inputTransformId)
+          : automatic ?? (message.modelText && manual.length === 1 ? manual[0] : undefined);
         if (transform) prepareEdit({ id, transform });
         else saveEdit(id);
       }} onSaveOriginalEdit={saveEdit}
       onRegenerate={message.id === regenerateId ? regenerate : undefined} variants={variants[message.id]} onSelectVariant={selectVariant}
       onDelete={openDelete} onPreview={openPreview} />
   ), [username, chatId, realm, togglePortrait, portraits, replyId, replyPhase, activeSubagents, locked, editor, expandedReasoning, setReasoningOpen, openEditor, updateMessageDraft,
-    closeEditor, saveEdit, prepareEdit, outgoingTransform, availableTransform, regenerateId, regenerate, variants, selectVariant, openDelete, openPreview,
+    closeEditor, saveEdit, prepareEdit, automatic, manual, regenerateId, regenerate, variants, selectVariant, openDelete, openPreview,
     conversationVisible]);
 
   useEffect(() => {

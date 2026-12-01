@@ -95,7 +95,7 @@ function readMessages(values: unknown): LlmMessage[] {
   return messages;
 }
 
-function readTools(value: unknown): LlmTool[] {
+export function readTools(value: unknown): LlmTool[] {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > 128) invalid();
   const names = new Set<string>();

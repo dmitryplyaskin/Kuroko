@@ -232,7 +232,7 @@ export function createChatStore(
   });
 
   const save = db.transaction((userId: number, id: string, { revision, messages, gmMode, activity, replaceId }: ChatSnapshot,
-    prepared?: { messageId: number; renderedText: string; modelText: string }) => {
+    prepared?: { messageId: number; renderedText: string; modelText: string; transformId: string }) => {
     const row = find.get(userId, id);
     if (!row) return 'missing';
     if (row.revision !== revision && (prepared || row.revision !== revision + 1)) return 'conflict';
@@ -252,9 +252,11 @@ export function createChatStore(
       if (prepared?.messageId === message.id) {
         message.renderedText = prepared.renderedText === message.text ? undefined : prepared.renderedText;
         message.modelText = prepared.modelText;
+        message.inputTransformId = prepared.transformId;
       } else if (previous?.role === 'user' && previous.text === message.text) {
         message.renderedText = previous.renderedText;
         message.modelText = previous.modelText;
+        message.inputTransformId = previous.inputTransformId;
       } else if (row.revision === revision && hasTemplateSyntax(message.text)) {
         render ??= chatTemplate(userId, { ...chat, messages, gmMode: mode }).render;
         try {
@@ -433,6 +435,7 @@ export function createChatStore(
     create: create.immediate,
     copy: copy.immediate,
     save: save.immediate,
+    revision: (userId: number, id: string) => find.get(userId, id)?.revision,
     variables(userId: number, id: string) {
       const row = find.get(userId, id);
       if (row) return chatTemplate(userId, readChat(row)).render.variables();

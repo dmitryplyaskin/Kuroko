@@ -1,4 +1,5 @@
 import type { PluginLocalizedText, InstalledFrontendPlugin } from '@kuroko/contracts/frontendPlugin';
+import type { ServerPluginStatus } from '@kuroko/contracts/serverPlugin';
 import type { MessageKey } from '../shared/i18n/i18n';
 import type { ComponentType } from 'react';
 import type { EventCallable, Store } from 'effector';
@@ -67,6 +68,8 @@ export type PluginDefinition = {
   description: PluginText;
   details?: PluginText;
   installed?: InstalledFrontendPlugin;
+  server?: ServerPluginStatus;
+  serverOnly?: boolean;
   required?: boolean;
   dependsOn?: readonly string[];
   load: () => Promise<WebPlugin>;
@@ -78,6 +81,7 @@ export type LoadedPlugin = {
   unavailableDependencies: readonly string[];
   blockedByPolicy: boolean;
   failed?: boolean;
+  blockedByServer?: boolean;
 };
 
 export type HostConfiguration = {

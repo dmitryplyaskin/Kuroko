@@ -29,7 +29,7 @@ export function ChatComposer({ menu }: { menu: ReactNode }) {
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canSend || (!draftTranslation && (loading || unavailable))) return;
-    if (automatic && !draftTranslation) prepare(automatic.id);
+    if (automatic && !draftTranslation) prepare(automatic);
     else send();
     textarea.current?.focus({ preventScroll: true });
   }
@@ -71,7 +71,7 @@ export function ChatComposer({ menu }: { menu: ReactNode }) {
             ) : preview && (
               <button type="button" className={['icon-button', chatClasses['chat-draft-action']].join(' ')} disabled={!canTranslateDraft}
                 aria-label={translatePluginText(preview.label, locale)} title={translatePluginText(preview.label, locale)}
-                onClick={() => { translateDraft(preview.id); textarea.current?.focus({ preventScroll: true }); }}>
+                onClick={() => { translateDraft(preview); textarea.current?.focus({ preventScroll: true }); }}>
                 <preview.Icon size={18} aria-hidden />
               </button>
             ))}
@@ -95,7 +95,7 @@ export function ChatComposer({ menu }: { menu: ReactNode }) {
         {(preparationError || unavailable) && <div className={chatClasses['chat-status']}>
           <p role="alert">{preparationError ? t(`error.${preparationError}`) : t('chat.inputSettingsUnavailable')}</p>
           {preparationError && automatic && !draftTranslation && <Button type="button" size="compact-sm" variant="default" disabled={!canSend}
-            onClick={() => prepare(automatic.id)}>{t('common.retry')}</Button>}
+            onClick={() => prepare(automatic)}>{t('common.retry')}</Button>}
           {!draftTranslation && <Button type="button" size="compact-sm" variant="default" disabled={!canSend} onClick={() => send()}>{t('chat.sendOriginal')}</Button>}
         </div>}
         <output className={chatClasses['chat-token-count']} aria-live="off">

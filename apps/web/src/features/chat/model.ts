@@ -1,6 +1,6 @@
 import { $locale, i18n, type MessageKey } from '../../shared/i18n/i18n';
 import { notifications } from '@mantine/notifications';
-import { combine, createEffect, createEvent, createStore, sample, scopeBind, type StoreValue } from 'effector';
+import { combine, createEffect, createEvent, createStore, merge, sample, scopeBind, type StoreValue } from 'effector';
 import {
   chatReplyPrompt, chatTitleLimit, readChatTitle, type ChatActivityEntry, type ChatActivityTurn, type ChatCopyRequest, type ChatCreateRequest, type ChatReasoningBlock, type ChatReplyVariantSelection,
   type ChatLogTokenBreakdowns, type ChatReplyVariants, type ChatSnapshot, type ChatSummary, type ChatTokenCount, type ChatToolCall, type ChatVariable, type ChatVariableChange, type SavedChat,
@@ -42,8 +42,8 @@ export const chatShown = createEvent();
 export const chatHidden = createEvent();
 export const chatDraftChanged = createEvent<string>();
 export const chatSendRequested = createEvent();
-export const chatPreparedSendRequested = createEvent<string>();
-export const chatDraftTranslationRequested = createEvent<string>();
+export const chatPreparedSendRequested = createEvent<string | import('./extensions').ChatInputSelection>();
+export const chatDraftTranslationRequested = createEvent<string | import('./extensions').ChatInputSelection>();
 export const chatDraftRestored = createEvent();
 export const chatStopRequested = createEvent();
 export const chatCreateRequested = createEvent();
@@ -69,7 +69,7 @@ export const messageEditRequested = createEvent<number>();
 export const messageEditChanged = createEvent<{ id: number; text: string; index?: number }>();
 export const messageEditCancelled = createEvent();
 export const messageEditSubmitted = createEvent<number>();
-export const preparedMessageEditSubmitted = createEvent<{ id: number; transform: string }>();
+export const preparedMessageEditSubmitted = createEvent<{ id: number; transform: import('./extensions').ChatInputSelection }>();
 export const messageDeleteRequested = createEvent<number>();
 export const messageRegenerateRequested = createEvent<number>();
 export const replyVariantRequested = createEvent<ChatReplyVariantSelection>();
@@ -118,6 +118,8 @@ const preparedSendStarted = sample({ clock: saveChatFx, filter: ({ preparation, 
 const preparedInputSaved = saveSucceeded.filter({ fn: ({ params }) => Boolean(params.preparation) });
 const preparedSendSaved = preparedInputSaved.filter({ fn: ({ params }) => Boolean(params.reply) });
 const preparationFailed = saveFailed.filter({ fn: ({ params }) => Boolean(params.preparation && !params.preparation.signal.aborted) });
+const failedInputSave = preparationFailed.filterMap(({ params, error }) =>
+  'inputTransform' in params && params.inputTransform && errorCode(error) === 'plugin_settings_conflict' ? params.inputTransform.id : undefined);
 const variableRejected = saveFailed.filter({ fn: ({ params, error }) => Boolean(params.variable && errorCode(error) === 'chat_variable_invalid') });
 const chatMissing = createEvent<{ id: string; draft?: string }>();
 sample({
@@ -478,9 +480,9 @@ sample({
   target: navigateFx,
 });
 
-type DraftPreview = { id: string; chatId: string; revision: number; draft: string; session: ActiveSession; controller: AbortController };
-const previewDraftFx = createEffect(({ session, chatId, id, revision, draft, controller }: DraftPreview) =>
-  chatApi.previewInput(session, chatId, { id, revision, text: draft.trim() }, controller.signal));
+type DraftPreview = { id: string; transformRevision?: number; chatId: string; revision: number; draft: string; session: ActiveSession; controller: AbortController };
+const previewDraftFx = createEffect(({ session, chatId, id, transformRevision, revision, draft, controller }: DraftPreview) =>
+  chatApi.previewInput(session, chatId, { id, revision, text: draft.trim(), transformRevision }, controller.signal));
 const previewReady = inActiveSession(previewDraftFx.done, ({ session }) => session);
 const previewFailed = inActiveSession(previewDraftFx.fail, ({ session }) => session);
 const $draftPreview = createStore<DraftPreview | null>(null).on(previewDraftFx, (_, request) => request)
@@ -489,6 +491,8 @@ export const $chatPreparingDraft = $draftPreview.map(Boolean);
 sample({ clock: [chatStopRequested, chatHidden, navigateFx], source: $draftPreview,
   filter: (request) => request !== null, fn: (request) => request!.controller, target: abortFx });
 const visiblePreviewFailed = previewFailed.filter({ fn: ({ params }) => !params.controller.signal.aborted });
+export const chatInputConfigurationOutdated = merge([failedInputSave, visiblePreviewFailed.filterMap(({ params, error }) =>
+  errorCode(error) === 'plugin_settings_conflict' ? params.id : undefined)]);
 export const $chatDraftPreviewError = createStore<ErrorCode | null>(null)
   .on(visiblePreviewFailed, (_, { error }) => errorCode(error)).reset(previewDraftFx, chatDraftChanged, chatDraftRestored, chatOpened, chatSendRequested, sessionEnded);
 sample({ clock: visiblePreviewFailed, fn: ({ params: { session }, error }) => ({ session, error }), target: protectedRequestFailed });
@@ -504,10 +508,11 @@ export const $chatDraft = createStore('')
 const previewApplied = sample({ clock: previewReady, source: { chatId: $chatId, revision: $chatRevision, draft: $chatDraft },
   filter: ({ chatId, revision, draft }, { params }) => !params.controller.signal.aborted &&
     params.chatId === chatId && params.revision === revision && params.draft === draft,
-  fn: (_, { params, result }) => ({ id: params.id, chatId: params.chatId, original: params.draft, text: result.text }),
+  fn: (_, { params, result }) => ({ id: params.id, transformRevision: result.transformRevision ?? params.transformRevision,
+    chatId: params.chatId, original: params.draft, text: result.text }),
 });
-export const $chatDraftTranslation = createStore<{ id: string; chatId: string; original: string } | null>(null)
-  .on(previewApplied, (_, { id, chatId, original }) => ({ id, chatId, original }))
+export const $chatDraftTranslation = createStore<{ id: string; transformRevision?: number; chatId: string; original: string } | null>(null)
+  .on(previewApplied, (_, { id, transformRevision, chatId, original }) => ({ id, transformRevision, chatId, original }))
   .on(chatDraftChanged, (current, draft) => draft.trim() ? current : null)
   .on(chatOpened, (current, { params, result }) => params.keepDraft && current?.chatId === result.chat.id ? current : null)
   .reset(preparedSendSaved, chatMissing, activeChatDeleted, sessionEnded);
@@ -541,8 +546,8 @@ function canSend(composer: StoreValue<typeof $composer>) {
 
 sample({ clock: chatDraftTranslationRequested, source: { composer: $composer, revision: $chatRevision, translation: $chatDraftTranslation },
   filter: ({ composer, revision, translation }) => revision !== null && !translation && canTranslateDraft(composer),
-  fn: ({ composer: { session, chatId, draft }, revision }, id): DraftPreview =>
-    ({ id, session: session!, chatId, revision: revision!, draft, controller: new AbortController() }), target: previewDraftFx });
+  fn: ({ composer: { session, chatId, draft }, revision }, input): DraftPreview =>
+    ({ ...(typeof input === 'string' ? { id: input } : input), session: session!, chatId, revision: revision!, draft, controller: new AbortController() }), target: previewDraftFx });
 
 function createReply(session: ActiveSession, enabledTools: readonly ToolId[], id: number, time: number, replaceId?: number): Reply {
   return {
@@ -655,19 +660,20 @@ $nextId.on(preparedSendSaved, (next, { params }) => Math.max(next, params.reply!
 $chatDraft.reset(messageSent);
 
 sample({ clock: chatSendRequested, source: $chatDraftTranslation, filter: (translation) => translation !== null,
-  fn: (translation) => translation!.id, target: chatPreparedSendRequested });
+  fn: (translation) => ({ id: translation!.id, transformRevision: translation!.transformRevision }), target: chatPreparedSendRequested });
 
 sample({
   clock: chatPreparedSendRequested,
   source: { composer: $composer, chat: $saved, messages: $messages, translation: $chatDraftTranslation },
   filter: ({ composer, chat }) => chat !== null && canSend(composer),
-  fn: ({ composer: { session, draft, nextId, enabledTools }, chat, messages, translation }, id): Save => {
+  fn: ({ composer: { session, draft, nextId, enabledTools }, chat, messages, translation }, input): Save => {
+    const { id, transformRevision } = typeof input === 'string' ? { id: input, transformRevision: undefined } : input;
     const time = Date.now();
     const reply = createReply(session!, enabledTools, nextId + 1, time);
     const prepared = translation?.id === id ? translation : null;
     return { session: session!, id: chat!.id, revision: chat!.revision,
       messages: [...messages, { id: nextId, role: 'user', text: (prepared?.original ?? draft).trim(), time }],
-      reply, draftToRecover: draft, inputTransform: { id, messageId: nextId, ...(prepared && { preparedText: draft.trim() }) },
+      reply, draftToRecover: draft, inputTransform: { id, transformRevision, messageId: nextId, ...(prepared && { preparedText: draft.trim() }) },
       preparation: reply.generation.controller };
   },
   target: saveChatFx,
@@ -932,7 +938,7 @@ sample({
   filter: ({ editor, session, chat }, { id }) => Boolean(session && chat && editor?.id === id && editor.update?.role === 'user'),
   fn: ({ editor, session, chat, messages }, { id, transform }): Save => ({ session: session!, id: chat!.id, revision: chat!.revision,
     messages: messages.map((message) => message.id === id ? editor!.update! : message),
-    inputTransform: { id: transform, messageId: id }, preparation: new AbortController() }),
+    inputTransform: { id: transform.id, transformRevision: transform.transformRevision, messageId: id }, preparation: new AbortController() }),
   target: saveChatFx,
 });
 const messageEdited = sample({

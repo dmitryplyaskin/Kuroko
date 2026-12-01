@@ -3,6 +3,7 @@ import type { ChatActivityEntry, ChatCopyRequest, ChatCreateRequest, ChatListIte
 import type { ChatVariable, ChatVariableChange } from '@kuroko/contracts/chat';
 import type { ChatInputPreviewRequest, ChatInputPreviewResponse } from '@kuroko/contracts/chat';
 import type { ActiveChatInstruction } from '@kuroko/contracts/instructions';
+import type { PluginToolCallResponse, PluginToolCallRequest } from '@kuroko/contracts/serverPlugin';
 import type { LlmAssistantPart, LlmCompletion, LlmEvent, LlmMessage, LlmRequest, LlmTextDelta, LlmToolCall } from '@kuroko/contracts/llm';
 import { readSubagentResultName, type DelegateTaskApiRequest, type DelegateTaskEvent, type DelegateTaskResult, type ToolId } from '@kuroko/contracts/tools';
 import type { ChatWorkersStatus } from '@kuroko/contracts/workers';
@@ -38,7 +39,7 @@ export const chatApi = {
     sessionRequest<void>(session, `/chats/${encodeURIComponent(id)}`, { method: 'DELETE', body: { revision } }),
   save: (session: ActiveSession, id: string, body: ChatSnapshot, signal?: AbortSignal) =>
     sessionRequest<SavedChat>(session, `/chats/${encodeURIComponent(id)}`, {
-      method: 'PUT', body: { ...body, messages: body.messages.map(({ author: _author, renderedText: _renderedText, modelText: _modelText, ...message }) => message) },
+      method: 'PUT', body: { ...body, messages: body.messages.map(({ author: _author, renderedText: _renderedText, modelText: _modelText, inputTransformId: _inputTransformId, ...message }) => message) },
       signal, ...(body.inputTransform && { timeoutMs: 45_000 }),
     }),
   previewInput: (session: ActiveSession, id: string, body: ChatInputPreviewRequest, signal: AbortSignal) =>
@@ -91,8 +92,9 @@ export async function streamChatReply(
 ): Promise<{ text: string; replyContext?: ChatReplyContext }> {
   const { id: chatId, revision } = chat;
   const messages = replaceId === undefined ? chat.messages : chat.messages.slice(0, -1);
-  const tools = enabledTools.length ? toolDeclarations(enabledTools) : undefined;
   const prompt = await chatApi.replyPrompt(session, chatId, { revision, replaceId }, signal);
+  const pluginTools = new Set(prompt.pluginTools?.map(({ name }) => name));
+  const tools = [...toolDeclarations(enabledTools), ...(prompt.pluginTools ?? [])];
   const history = chatPromptMessages(prompt, messages);
   if (prompt.text) onActivity(chatInstructionActivity(prompt.text));
   prompt.scenes?.forEach((scene, index) => onActivity(chatSceneActivity(scene, index)));
@@ -117,7 +119,7 @@ export async function streamChatReply(
     const request: LlmRequest = {
       presetId, messages: history, stream: true, includeReasoning: true, inputTokenBreakdown: true,
       openingMessage: prompt.openingMessage,
-      tools, toolChoice: presetId && tools ? 'auto' : undefined,
+      ...(tools.length && { tools }), toolChoice: presetId && tools.length ? 'auto' : undefined,
     };
     const completion = await recordModelRequest(start, request, () => streamCompletion(session, request, signal, ({ type, text: delta }) => {
       if (!delta) return;
@@ -190,7 +192,8 @@ export async function streamChatReply(
       while (recordedIds.has(recordId)) recordId = `${recordPrefix}${nextRecordNumber++}`;
       recordedIds.add(recordId);
       const tool = start('tool', { arguments: call.arguments, ...(call.name === 'subagent' && { callId: recordId }) }, call.name);
-      const { entry, message } = await runToolCall(call, enabledTools, { signal, id: recordId, history: recordedCalls, delegateTask });
+      const { entry, message } = pluginTools.has(call.name) ? await requestPluginTool(session, chatId, call, recordId, signal)
+        : await runToolCall(call, enabledTools, { signal, id: recordId, history: recordedCalls, delegateTask });
       tool.finish(entry.isError ? 'failed' : 'completed', {
         result: entry.result, ...(message.content !== entry.result && { modelResult: message.content }),
       });
@@ -200,6 +203,21 @@ export async function streamChatReply(
     toolCalls.push(...results.map(({ entry }) => entry));
     onContent(text, [...toolCalls], [...reasoningBlocks]);
     history.push(completion.message, ...results.map(({ message }) => message));
+  }
+}
+
+async function requestPluginTool(session: ActiveSession, chatId: string, call: LlmToolCall, recordId: string, signal: AbortSignal): Promise<PluginToolCallResponse> {
+  const { id, name, arguments: args } = call;
+  try {
+    return await sessionRequest<PluginToolCallResponse>(session, '/server-plugins/tool-calls', { method: 'POST', signal, timeoutMs: 35_000,
+      body: { chatId, id, name, recordId, arguments: args } satisfies PluginToolCallRequest });
+  } catch (error) {
+    signal.throwIfAborted();
+    session.signal.throwIfAborted();
+    if (error instanceof ApiError && error.status === 401) throw error;
+    const result = 'Plugin tool unavailable.';
+    return { entry: { id: recordId, name, arguments: args, result, isError: true },
+      message: { role: 'tool', callId: id, content: result, isError: true } };
   }
 }
 

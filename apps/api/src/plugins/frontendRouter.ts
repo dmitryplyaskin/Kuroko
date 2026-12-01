@@ -2,37 +2,56 @@ import { createHash } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
 import { Router, type RequestHandler } from 'express';
 import { isPluginId, permitsExternalPlugin, type PluginPolicy } from '@kuroko/contracts/pluginPolicy';
-import { readFrontendPluginPackage, type FrontendPluginManifest } from '@kuroko/contracts/frontendPlugin';
+import { readFrontendPluginPackage, type FrontendPluginManifest, type InstalledFrontendPlugin } from '@kuroko/contracts/frontendPlugin';
+import { reservedPluginId, packageDigest } from './catalog';
+import type { createServerPluginRuntime } from './runtime';
 
 type Row = { id: string; manifest_json: string; code: string; sha256: string };
 
-export function createFrontendPluginRouter(db: Database, policy: PluginPolicy, requireUser: RequestHandler) {
+export function createFrontendPluginRouter(db: Database, policy: PluginPolicy, requireUser: RequestHandler,
+  server?: Pick<ReturnType<typeof createServerPluginRuntime>, 'activePackages' | 'catalog'>) {
   const router = Router();
   const list = db.query<Row, []>('SELECT id, manifest_json, code, sha256 FROM frontend_plugins ORDER BY id');
   const find = db.query<Row, [string]>('SELECT id, manifest_json, code, sha256 FROM frontend_plugins WHERE id = ?');
   const insert = db.query('INSERT INTO frontend_plugins (id, manifest_json, code, sha256, installed_at) VALUES (?, ?, ?, ?, ?)');
   const update = db.query('UPDATE frontend_plugins SET manifest_json = ?, code = ?, sha256 = ?, installed_at = ? WHERE id = ? AND sha256 = ?');
   const remove = db.query('DELETE FROM frontend_plugins WHERE id = ? AND sha256 = ?');
+  function companion(id: string) {
+    const pkg = server?.activePackages.get(id);
+    if (!pkg?.frontend) return;
+    const { manifestVersion: _version, server: _server, frontend: _frontend, host: _host, dependencies, ...metadata } = pkg.manifest;
+    const manifest: FrontendPluginManifest = { ...metadata, manifestVersion: 1, apiVersion: 1,
+      dependencies: Object.keys(dependencies).filter((dependency) => server?.activePackages.get(dependency)?.frontend) };
+    return { manifest, sha256: packageDigest(JSON.stringify([manifest, pkg.frontend])), code: pkg.frontend };
+  }
   router.get('/', (_request, response) => {
-    const plugins = list.all().map(({ manifest_json, sha256 }) => ({ manifest: JSON.parse(manifest_json) as FrontendPluginManifest, sha256 }));
+    const plugins: InstalledFrontendPlugin[] = list.all().map(({ manifest_json, sha256 }) => ({ manifest: JSON.parse(manifest_json) as FrontendPluginManifest, sha256 }));
+    for (const id of server?.activePackages.keys() ?? []) {
+      const plugin = companion(id);
+      if (plugin && permitsExternalPlugin(policy, id)) plugins.push({ manifest: plugin.manifest, sha256: plugin.sha256, managedByServer: true });
+    }
     response.json({ plugins });
   });
   router.get('/:id/code/:sha256', (request, response) => {
     const { id, sha256 } = request.params;
     if (!isPluginId(id) || !permitsExternalPlugin(policy, id)) { response.status(404).end(); return; }
-    const plugin = find.get(id);
+    const plugin = find.get(id) ?? companion(id);
     if (!plugin || plugin.sha256 !== sha256) { response.status(404).end(); return; }
     response.type('application/javascript').set('Cache-Control', 'no-store').send(plugin.code);
   });
   router.post('/', requireUser, (request, response) => {
     if (policy.mode !== 'enabled') { response.status(403).json({ code: 'plugin_install_disabled' }); return; }
     const plugin = readFrontendPluginPackage(request.body);
-    if (!plugin || (plugin.manifest.id.startsWith('kuroko.') || plugin.manifest.id === 'example.meow')) { response.status(400).json({ code: 'plugin_package_invalid' }); return; }
+    if (!plugin || reservedPluginId(plugin.manifest.id)) { response.status(400).json({ code: 'plugin_package_invalid' }); return; }
     const { manifest, code } = plugin;
-    if (find.get(manifest.id)) { response.status(409).json({ code: 'plugin_already_installed' }); return; }
     const manifestJson = JSON.stringify(manifest);
     const sha256 = createHash('sha256').update(manifestJson).update('\0').update(code).digest('hex');
-    insert.run(manifest.id, manifestJson, code, sha256, Date.now());
+    const inserted = db.transaction(() => {
+      if (find.get(manifest.id) || server?.catalog.has(manifest.id) || server?.activePackages.has(manifest.id)) return false;
+      insert.run(manifest.id, manifestJson, code, sha256, Date.now());
+      return true;
+    }).immediate();
+    if (!inserted) { response.status(409).json({ code: 'plugin_already_installed' }); return; }
     response.status(201).json({ manifest, sha256 });
   });
   router.put('/:id', requireUser, (request, response) => {

@@ -1,6 +1,7 @@
 import { readFrontendPluginPackage, type InstalledFrontendPlugin } from '@kuroko/contracts/frontendPlugin';
 import { externalPluginDefinition } from './modules/externalPlugin';
 import { isPluginPolicy, type PluginPolicy } from '@kuroko/contracts/pluginPolicy';
+import type { ServerPluginCatalog, ServerPluginStatus } from '@kuroko/contracts/serverPlugin';
 import { api } from './shared/http/api';
 import { CodedError } from '@kuroko/contracts/errors';
 import '@mantine/core/styles.css';
@@ -24,6 +25,7 @@ import { App } from './app/App';
 import { NotificationAnnouncements } from './shared/notifications/notifications';
 import { KurokoThemeProvider } from './shared/theme/theme';
 import { i18n, isLocale } from './shared/i18n/i18n';
+import type { PluginDefinition } from './modules/contracts';
 import { readBrowserStorage } from './shared/browser/storage';
 
 const AppNotifications = lazy(() => import('./shared/notifications/AppNotifications'));
@@ -57,6 +59,9 @@ async function bootstrap() {
     policy = response;
   } catch (error) { console.error('Plugin policy unavailable; external plugins disabled', error); }
   const scope = fork();
+  const serverStatus = api<ServerPluginCatalog>('/server-plugins', { timeoutMs: 5000 })
+    .then(({ plugins }) => new Map(plugins.map((plugin) => [plugin.id, plugin])), () => new Map<string, ServerPluginStatus>())
+    .catch(() => new Map<string, ServerPluginStatus>());
   let installed: InstalledFrontendPlugin[] = [];
   try {
     const catalog = await api<{ plugins: unknown[] }>('/frontend-plugins', { timeoutMs: 5000 });
@@ -66,10 +71,24 @@ async function bootstrap() {
       const item = entry as Record<string, unknown>;
       const plugin = readFrontendPluginPackage({ manifest: item.manifest, code: 'x' });
       if (!plugin || typeof item.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(item.sha256)) throw new CodedError('plugin_catalog_invalid');
-      return { manifest: plugin.manifest, sha256: item.sha256 };
+      return { manifest: plugin.manifest, sha256: item.sha256, ...(item.managedByServer === true && { managedByServer: true as const }) };
     });
   } catch (error) { console.error('Plugin catalog unavailable; starting without external plugins', error); }
-  const definitions = [...pluginDefinitions, ...installed.map((plugin) => externalPluginDefinition(plugin, scope, pluginDisposers))];
+  const statuses = await serverStatus;
+  const definitions: PluginDefinition[] = [...pluginDefinitions, ...installed.map((plugin) => externalPluginDefinition(plugin, scope, pluginDisposers))]
+    .map((definition) => {
+      const status = statuses.get(definition.id);
+      const managed = definition.installed?.managedByServer ? definition.installed : undefined;
+      if (!managed) return { ...definition, server: status };
+      const server = status ?? { id: definition.id, source: 'external' as const, version: managed.manifest.version, state: 'blocked' as const };
+      return { ...definition, server: server.state === 'active' && server.activeVersion !== managed.manifest.version ? { ...server, state: 'incompatible' } : server };
+    });
+  const frontendIds = new Set(definitions.map(({ id }) => id));
+  for (const status of statuses.values()) {
+    if (frontendIds.has(status.id)) continue;
+    definitions.push({ id: status.id, source: status.source, name: { ru: status.id, en: status.id }, description: 'plugins.serverOnly',
+      server: status, serverOnly: true, load: async () => { throw new Error('No frontend component'); } });
+  }
   const plugins = await loadPlugins(definitions, {
     policy,
     disabledPluginIds: readDisabledPlugins(),

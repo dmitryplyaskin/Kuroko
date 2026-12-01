@@ -42,7 +42,7 @@ function PluginItem({ plugin, expanded, installationEnabled, pluginName, onDetai
   const detailsId = useId();
   const name = translatePluginText(plugin.name, locale);
   const unmet = plugin.unavailableDependencies;
-  const available = !plugin.blockedByPolicy && unmet.length === 0;
+  const available = !plugin.blockedByPolicy && !plugin.blockedByServer && unmet.length === 0;
   const status = !available || plugin.failed ? 'plugins.unavailable' : plugin.enabled ? 'plugins.enabled' : 'plugins.disabled';
   const configurationRoute = plugin.id === 'kuroko.core' ? undefined : plugin.configurationRoute;
   return <li className={classes.item}>
@@ -61,7 +61,7 @@ function PluginItem({ plugin, expanded, installationEnabled, pluginName, onDetai
           aria-label={t('plugins.configureLabel', { name })} title={t('plugins.configure')}>
           <Settings size={18} aria-hidden="true" />
         </ActionIcon>}
-        {!plugin.required && <Switch className={classes.switch} checked={plugin.enabled || plugin.failed} disabled={!available}
+        {!plugin.required && !plugin.serverOnly && <Switch className={classes.switch} checked={Boolean(plugin.enabled || plugin.failed)} disabled={!available}
           aria-label={t('plugins.switchLabel', { name })} onChange={(event) => onToggle(event.currentTarget.checked)} />}
       </div>
     </div>
@@ -69,6 +69,9 @@ function PluginItem({ plugin, expanded, installationEnabled, pluginName, onDetai
       <p className={classes.longDescription} dir="auto">{translatePluginText(plugin.details ?? plugin.description, locale)}</p>
       <dl className={classes.metadata}>
         <div><dt>{t('plugins.status')}</dt><dd>{t(status)}{plugin.required && ` · ${t('plugins.required')}`}</dd></div>
+        {plugin.server && <div><dt>{t('plugins.serverComponent')}</dt><dd>{t(`plugins.server.${plugin.server.state}`)}
+          {plugin.server.activeVersion && ` · ${plugin.server.activeVersion}`}{plugin.server.reason && ` · ${plugin.server.reason}`}
+          {plugin.server.pendingRestart && ` · ${t('plugins.serverRestartPending', { version: plugin.server.version })}`}</dd></div>}
         <div><dt>{t('plugins.origin')}</dt><dd>{t(plugin.source === 'builtin' ? 'plugins.builtin' : 'plugins.external')}</dd></div>
         <div><dt>{t('plugins.dependencies')}</dt><dd>{plugin.dependencies.length ? plugin.dependencies.map(pluginName).join(', ') : t('plugins.noDependencies')}</dd></div>
         {plugin.installed && <PackageFields manifest={plugin.installed.manifest} sha256={plugin.installed.sha256} />}
@@ -77,7 +80,7 @@ function PluginItem({ plugin, expanded, installationEnabled, pluginName, onDetai
       {plugin.blockedByPolicy && <p className={classes.note}>{t('plugins.blockedByPolicy')}</p>}
       {unmet.length > 0 && <p className={classes.note}>{t('plugins.dependencyUnavailable', { ids: unmet.map(pluginName).join(', ') })}</p>}
       {plugin.installed && <p className={classes.note}>{t('plugins.capabilitiesHint')}</p>}
-      {plugin.installed && installationEnabled && <Button className={classes.remove} type="button" variant="subtle" color="red" size="compact-sm" onClick={onRemove}>
+      {plugin.installed && !plugin.installed.managedByServer && installationEnabled && <Button className={classes.remove} type="button" variant="subtle" color="red" size="compact-sm" onClick={onRemove}>
         {t('plugins.remove')}
       </Button>}
     </div>
@@ -92,7 +95,9 @@ export default function PluginsPage() {
     $pluginPackage, $pluginFileError, $pluginOperationError, $pluginOperationPending, pluginFileSelected, pluginInstallCancelled, pluginInstallRequested, pluginRemoveRequested,
   ]);
   const fileReset = useRef<() => void>(null);
-  const previous = pkg ? plugins.find((item) => item.id === pkg.pkg.manifest.id)?.installed : undefined;
+  const target = pkg ? plugins.find((item) => item.id === pkg.pkg.manifest.id) : undefined;
+  const managedByServer = Boolean(target?.server);
+  const previous = target?.installed;
   const [removeId, setRemoveId] = useState<string | null>(null);
   const removing = plugins.find(({ id }) => id === removeId);
   const [query, expanded, setQuery, toggleDetails] = useUnit([$pluginSearch, $expandedPluginDetails, pluginSearchChanged, pluginDetailsToggled]);
@@ -151,7 +156,8 @@ export default function PluginsPage() {
             <div><dt>{t('plugins.dependencies')}</dt><dd>{pkg.pkg.manifest.dependencies.length ? pkg.pkg.manifest.dependencies.map(pluginName).join(', ') : t('plugins.noDependencies')}</dd></div>
           </dl>
           <p>{t('plugins.capabilitiesHint')}</p>
-          <Button onClick={() => { if (!hasUnsavedChanges || window.confirm(t('plugins.unsavedConfirm'))) install({ hasUnsavedChanges: false, confirmMessage: '', previousSha256: previous?.sha256 }); }} loading={pending}>{t(previous ? 'plugins.updateConfirm' : 'plugins.installConfirm')}</Button>
+          {managedByServer && <p>{t('plugins.serverManaged')}</p>}
+          <Button disabled={managedByServer} onClick={() => { if (!hasUnsavedChanges || window.confirm(t('plugins.unsavedConfirm'))) install({ hasUnsavedChanges: false, confirmMessage: '', previousSha256: previous?.sha256 }); }} loading={pending}>{t(previous ? 'plugins.updateConfirm' : 'plugins.installConfirm')}</Button>
         </div>}
       </Modal>
       <Modal opened={removing !== undefined} onClose={() => setRemoveId(null)} title={t('plugins.removeTitle')} closeButtonProps={{ 'aria-label': t('common.close') }} centered>

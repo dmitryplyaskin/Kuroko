@@ -12,6 +12,7 @@ import type { createAgentsStore } from '../agents/agentsStore';
 import type { createLlmService } from '../llm/llmService';
 import type { createChatPrompt } from '../instructions/chatPrompt';
 import type { createWorldLookup } from '../realms/worldLookup';
+import type { ServerToolRegistry } from '../plugins/runtime';
 import type { createDelegateTask, createSubagentToolDescriptions } from '../tools/delegateTask';
 import type { createChatStore, PrivateTurn } from './chatStore';
 
@@ -51,11 +52,12 @@ export function createGmReply(
   preparePrompt: ReturnType<typeof createChatPrompt>,
   findWorld: ReturnType<typeof createWorldLookup>,
   availableAgents: ReturnType<typeof createAgentsStore>['catalog'],
+  pluginTools?: ServerToolRegistry,
 ) {
   function prepare(userId: number, chat: SavedChat, replaceId?: number) {
     const enabled = enabledTools(userId);
     const worldLookup = enabled.some(isWorldLookupToolId) ? findWorld(userId, chat.realmId) : undefined;
-    const tools = describeTools(userId, [...toolDeclarations(enabled, worldLookup), publishScene], Boolean(chat.realmId));
+    const tools = describeTools(userId, [...toolDeclarations(enabled, worldLookup), ...(pluginTools?.declarations(userId) ?? []), publishScene], Boolean(chat.realmId));
     const history = replaceId === undefined ? chat.messages : chat.messages.slice(0, -1);
     const privateTurns = store.privateTurns(userId, chat.id).filter(({ replyId }) => replyId !== replaceId);
     const notesByReply = new Map(privateTurns.flatMap(({ replyId, turn }) => {
@@ -141,8 +143,10 @@ export function createGmReply(
       const runSubagent = createSubagentBatch(privateCalls, (input, signal) => delegateTask(userId, input, signal, undefined, chat));
       const results = await Promise.all(calls.map((call) => {
         if (call.name !== publishScene.name) {
+          const id = `gm_${randomUUID()}`;
+          if (pluginTools?.hasTool(call.name)) return pluginTools.runTool(userId, chat.id, call, id, signal);
           return runToolCall(call, enabled, {
-            signal, id: `gm_${randomUUID()}`, history: callHistory,
+            signal, id, history: callHistory,
             delegateTask: runSubagent, worldLookup,
           });
         }

@@ -1,6 +1,6 @@
 import type { PluginPolicy } from '@kuroko/contracts/pluginPolicy';
-import { createTranslationPlugin } from '../plugins/translation/plugin';
-import { createTranslator } from '../plugins/translation/providers';
+import { builtinServerPlugins } from '../plugins/builtins';
+import { createServerPluginRuntime, type ServerPluginOptions } from '../plugins/runtime';
 import { createFrontendPluginRouter } from '../plugins/frontendRouter';
 import type { SavedChat } from '@kuroko/contracts/chat';
 import { personaRequestByteLimit } from '@kuroko/contracts/personas';
@@ -45,10 +45,13 @@ import { createWorldLookup } from '../realms/worldLookup';
 import { createDelegateTask, createSubagentToolDescriptions } from '../tools/delegateTask';
 import { createToolsRouter } from '../tools/toolsRouter';
 import { createToolsStore } from '../tools/toolsStore';
+import { errorBody } from '@kuroko/contracts/errors';
+import { jsonObject, record } from '../llm/json';
+import { isToolCallId, isToolName } from '../llm/readLlmRequest';
 
 export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: boolean,
   worldSearch?: { services: WorldSearchServices; signal: AbortSignal }, tokenizerCacheDir?: string, pluginPolicy: PluginPolicy = { mode: 'disabled', allowlist: [] },
-  sceneWorkerSignal?: AbortSignal,
+  sceneWorkerSignal?: AbortSignal, serverPlugins?: ServerPluginOptions,
 ) {
   const router = Router();
   const keys = createProviderKeyStore(db, vaultKey);
@@ -64,7 +67,6 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   const chatTemplate = createChatTemplate(instructions, renderPrompt, realms.instructions);
   const workers = createWorkerRuntime(db, llm, sceneWorkerSignal);
   const chats = createChatStore(db, realms.find, renderPrompt, chatTemplate, personas, personaBindings, workers.schedule);
-  const translation = createTranslationPlugin(db, vaultKey, presets, chats, chatTemplate, createTranslator(llm));
   const preparePrompt = createChatPrompt(chatTemplate, personas.selection, workers.read);
   const worldExists = (userId: number, id: string) => realms.find(userId, id) !== null;
   const tools = createToolsStore(db);
@@ -73,10 +75,14 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   const semantic = createWorldSearchManager(db, realms.find, worldSearchSettings, keys, worldSearch?.services ?? readWorldSearchServices({}));
   if (worldSearch) semantic.start(worldSearch.signal);
   const { router: authRouter, requireUser } = createAuthRouter(createAccountStore(db), secureCookie, semantic.requestCleanup);
+  const plugins = createServerPluginRuntime(db, vaultKey, {
+    findChat: chats.find,
+    renderChatTemplate: (userId, chat, template, variables) => chatTemplate(userId, chat, variables).render(template),
+  }, requireUser, builtinServerPlugins(presets, llm), serverPlugins);
   const worldLookup = createWorldLookup(realms.find, semantic);
-  const delegateTask = createDelegateTask(llm, tools, agents, renderPrompt, worldLookup, chatTemplate);
+  const delegateTask = createDelegateTask(llm, tools, agents, renderPrompt, worldLookup, chatTemplate, plugins);
   const describeTools = createSubagentToolDescriptions(agents, tools, renderPrompt);
-  const gmReply = createGmReply(chats, llm, tools.list, delegateTask, describeTools, preparePrompt, worldLookup, agents.catalog);
+  const gmReply = createGmReply(chats, llm, tools.list, delegateTask, describeTools, preparePrompt, worldLookup, agents.catalog, plugins);
 
   function countChatTokens(userId: number, chat: SavedChat, draft: string, signal: AbortSignal) {
     const preview: SavedChat = draft ? { ...chat, messages: [...chat.messages, {
@@ -84,7 +90,8 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
     }] } : chat;
     const { messages, tools: declarations } = chat.gmMode ? gmReply.prepare(userId, preview) : (() => {
       const prompt = preparePrompt(userId, preview, preview.messages);
-      return { messages: withChatInstruction(prompt.text, withChatScenes(prompt.scenes, prompt.messages)), tools: toolDeclarations(tools.list(userId)) };
+      return { messages: withChatInstruction(prompt.text, withChatScenes(prompt.scenes, prompt.messages)),
+        tools: [...toolDeclarations(tools.list(userId)), ...plugins.declarations(userId)] };
     })();
     const last = messages.at(-1);
     return tokenCounter.count(userId, {
@@ -111,11 +118,27 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   router.use('/llm', requireUser, json({ limit: '4mb' }), createLlmRouter(llm, delegateTask, describeTools, chats.find));
   router.use('/chats', requireUser, json({ limit: '8mb' }), createChatRouter(chats, gmReply,
     createChatStatus(chats.replyActivity, presets, personas, chatTemplate, tools, agents), countChatTokens, countLoggedTokens,
-    preparePrompt, workers.beforeReply, workers.statusForChat, chatTemplate, translation.transforms));
-  router.use('/plugins/translation', requireUser, json({ limit: '256kb' }), translation.router);
+    preparePrompt, workers.beforeReply, workers.statusForChat, chatTemplate, plugins.inputs, plugins.chatSaved, plugins.declarations));
+  router.get('/server-plugins', (_request, response) => { response.json({ plugins: plugins.status() }); });
+  router.get('/server-plugins/tools', requireUser, (_request, response) => { response.json({ tools: plugins.declarations(response.locals.user.id) }); });
+  router.post('/server-plugins/tool-calls', requireUser, json({ limit: '256kb' }), async (request, response) => {
+    const userId: number = response.locals.user.id;
+    const { chatId, id, recordId, name, arguments: args } = record(request.body) ?? {};
+    if (typeof chatId !== 'string' || !isToolCallId(id) || !isToolCallId(recordId) || !isToolName(name) || !jsonObject(args)) {
+      response.status(400).json(errorBody('invalid_request')); return;
+    }
+    if (!chats.find(userId, chatId)) { response.status(404).json(errorBody('chat_not_found')); return; }
+    const controller = new AbortController();
+    const close = () => controller.abort();
+    response.once('close', close);
+    try { response.json(await plugins.runTool(userId, chatId, { type: 'toolCall', id, name, arguments: args }, recordId, controller.signal)); }
+    catch (error) { if (!controller.signal.aborted) throw error; }
+    finally { response.off('close', close); }
+  });
+  router.use('/plugins', plugins.router);
   router.use('/realms', requireUser, json({ limit: realmRequestByteLimit }), createRealmRouter(realms, personas.find, semantic));
   router.use('/personas', requireUser, json({ limit: personaRequestByteLimit }), createPersonaRouter(personas, personaBindings, renderPrompt));
-  router.use('/frontend-plugins', json({ limit: '3mb' }), createFrontendPluginRouter(db, pluginPolicy, requireUser));
+  router.use('/frontend-plugins', json({ limit: '3mb' }), createFrontendPluginRouter(db, pluginPolicy, requireUser, plugins));
   router.use(json({ limit: '128kb' }));
   router.get('/health', (_request, response) => {
     response.json({ status: 'ok' });
@@ -129,5 +152,5 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   router.use('/settings/connection', requireUser, createConnectionRouter(presets, keys, connections));
   router.use('/settings/embeddings', requireUser, createWorldSearchSettingsRouter(worldSearchSettings, semantic, keys));
 
-  return router;
+  return { router, plugins };
 }

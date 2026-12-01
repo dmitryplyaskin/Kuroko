@@ -12,6 +12,7 @@ import { LlmError } from '../llm/llmErrors';
 import type { createLlmService } from '../llm/llmService';
 import type { createWorldLookup } from '../realms/worldLookup';
 import type { createToolsStore } from './toolsStore';
+import type { ServerToolRegistry } from '../plugins/runtime';
 
 const maxToolRounds = 16;
 
@@ -46,6 +47,7 @@ export function createDelegateTask(
   renderPrompt: ReturnType<typeof createPromptRenderer>,
   findWorld: ReturnType<typeof createWorldLookup>,
   chatTemplate: ReturnType<typeof createChatTemplate>,
+  pluginTools?: ServerToolRegistry,
 ) {
   return async (userId: number, { task, name: instanceName, agentId, history = [] }: DelegateTaskRequest, signal: AbortSignal,
     onActivity?: (entry: ChatActivityEntry, signal: AbortSignal) => Promise<void>, chat?: SavedChat): Promise<DelegateTaskResult> => {
@@ -91,7 +93,7 @@ export function createDelegateTask(
       ...(customInstructions ? [`Saved agent instructions:\n${customInstructions}`] : []),
     ].filter(Boolean).join('\n');
     const messages: LlmMessage[] = [{ role: 'system', content: instructions }, ...prior, { role: 'user', content: task }];
-    const declarations = toolDeclarations(allowedTools, worldLookup);
+    const declarations = [...toolDeclarations(allowedTools, worldLookup), ...(pluginTools?.declarations(userId) ?? [])];
     const trace: ChatToolCall[] = [];
     const timeout = AbortSignal.timeout(120_000);
     const runSignal = AbortSignal.any([signal, timeout]);
@@ -128,7 +130,9 @@ export function createDelegateTask(
         const results = await Promise.all(calls.map(async (call) => {
           const activity = start?.('tool', { arguments: call.arguments }, call.name);
           await activity?.ready;
-          const result = await runToolCall(call, allowedTools, { signal: runSignal, id: `sub_${randomUUID()}`, history: trace, worldLookup });
+          const id = `sub_${randomUUID()}`;
+          const result = pluginTools?.hasTool(call.name) ? await pluginTools.runTool(userId, chat?.id, call, id, runSignal)
+            : await runToolCall(call, allowedTools, { signal: runSignal, id, history: trace, worldLookup });
           await activity?.finish(result.entry.isError ? 'failed' : 'completed', {
             result: result.entry.result,
             ...(call.name !== 'getWorldEntries' && result.message.content !== result.entry.result && { modelResult: result.message.content }),

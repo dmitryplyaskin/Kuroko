@@ -17,7 +17,7 @@ export type FrontendPluginManifest = {
 };
 
 export type FrontendPluginPackage = { manifest: FrontendPluginManifest; code: string };
-export type InstalledFrontendPlugin = { manifest: FrontendPluginManifest; sha256: string };
+export type InstalledFrontendPlugin = { manifest: FrontendPluginManifest; sha256: string; managedByServer?: true };
 export const frontendPluginPackageByteLimit = 2 * 1024 * 1024;
 
 function text(value: unknown, limit: number, multiline = false): value is string {

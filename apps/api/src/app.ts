@@ -5,6 +5,7 @@ import express, { type ErrorRequestHandler } from 'express';
 import { createApiRouter } from './http/apiRouter';
 import type { PluginPolicy } from '@kuroko/contracts/pluginPolicy';
 import type { WorldSearchServices } from './realms/semantic/config';
+import type { ServerPluginOptions } from './plugins/runtime';
 
 const handleError: ErrorRequestHandler = (error: unknown, _request, response, next) => {
   if (response.headersSent) {
@@ -26,10 +27,10 @@ const handleError: ErrorRequestHandler = (error: unknown, _request, response, ne
 
 type AppOptions = { db: Database; vaultKey: Buffer; secureCookie: boolean; trustProxy?: string; webDir?: string;
   tokenizerCacheDir?: string; pluginPolicy?: PluginPolicy; sceneWorkerSignal?: AbortSignal;
-  worldSearch?: { services: WorldSearchServices; signal: AbortSignal } };
+  worldSearch?: { services: WorldSearchServices; signal: AbortSignal }; serverPlugins?: ServerPluginOptions };
 
 export function createApp({ db, vaultKey, secureCookie, trustProxy, webDir, worldSearch, tokenizerCacheDir, sceneWorkerSignal,
-  pluginPolicy = { mode: 'disabled', allowlist: [] } }: AppOptions) {
+  pluginPolicy = { mode: 'disabled', allowlist: [] }, serverPlugins }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   if (trustProxy) {
@@ -38,6 +39,7 @@ export function createApp({ db, vaultKey, secureCookie, trustProxy, webDir, worl
   app.get('/api/plugin-policy', (_request, response) => {
     response.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }).json(pluginPolicy);
   });
+  const { router, plugins } = createApiRouter(db, vaultKey, secureCookie, worldSearch, tokenizerCacheDir, pluginPolicy, sceneWorkerSignal, serverPlugins);
   app.use('/api', (request, response, next) => {
     response.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     // HTML forms cannot set this header, and cross-origin scripts require CORS permission.
@@ -46,7 +48,7 @@ export function createApp({ db, vaultKey, secureCookie, trustProxy, webDir, worl
       return;
     }
     next();
-  }, createApiRouter(db, vaultKey, secureCookie, worldSearch, tokenizerCacheDir, pluginPolicy, sceneWorkerSignal), (_request, response) => {
+  }, router, (_request, response) => {
     response.status(404).json(errorBody('api_route_not_found'));
   });
 
@@ -67,5 +69,5 @@ export function createApp({ db, vaultKey, secureCookie, trustProxy, webDir, worl
     response.status(404).json(errorBody('route_not_found'));
   });
   app.use(handleError);
-  return app;
+  return Object.assign(app, { serverPlugins: plugins });
 }

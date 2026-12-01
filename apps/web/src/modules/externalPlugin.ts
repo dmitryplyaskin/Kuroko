@@ -1,5 +1,7 @@
 import * as React from 'react';
-import { createWatch, scopeBind, type Scope } from 'effector';
+import { createStore, createWatch, scopeBind, type Scope } from 'effector';
+import { Pencil } from 'lucide-react';
+import type { ChatInputMode } from '../features/chat/extensions';
 import { notifications } from '@mantine/notifications';
 import { Button, TextInput, Textarea, Switch, Select, Stack, Group, Alert, Modal } from '@mantine/core';
 import { useUnit } from 'effector-react';
@@ -83,7 +85,9 @@ export function externalPluginDefinition(installed: InstalledFrontendPlugin, sco
         if (cancelled) { if (typeof result?.dispose === 'function') result.dispose(); throw new Error('Plugin activation was cancelled'); }
         if (typeof result?.dispose === 'function') pluginDispose = result.dispose;
         if (!result || typeof result !== 'object' || (result.actions !== undefined && !Array.isArray(result.actions)) ||
-          (result.screens !== undefined && !Array.isArray(result.screens)) || (result.settings !== undefined && !Array.isArray(result.settings)) || (result.dispose !== undefined && typeof result.dispose !== 'function')) throw new Error('Invalid plugin contributions');
+          (result.screens !== undefined && !Array.isArray(result.screens)) || (result.settings !== undefined && !Array.isArray(result.settings)) ||
+          (result.inputs !== undefined && (!installed.managedByServer || !Array.isArray(result.inputs))) ||
+          (result.presentations !== undefined && !Array.isArray(result.presentations)) || (result.dispose !== undefined && typeof result.dispose !== 'function')) throw new Error('Invalid plugin contributions');
         const contributions: WebModule['contributions'][number][] = [];
         const views: Record<string, ViewLoader> = {};
         for (const action of result.actions ?? []) {
@@ -101,6 +105,16 @@ export function externalPluginDefinition(installed: InstalledFrontendPlugin, sco
           const id = `${manifest.id}.settings.${tab.id}`;
           contributions.push({ kind: 'settings.tab', id, key: `${manifest.id}.${tab.id}`, label: tab.title, order: 80 });
           views[id] = async () => ({ default: tab.View });
+        }
+        for (const input of result.inputs ?? []) {
+          if (!validId(input.id) || !localized(input.label) || !['manual', 'manual-hidden', 'automatic'].includes(input.mode) ||
+            (input.Icon !== undefined && typeof input.Icon !== 'function')) throw new Error('Invalid input transform');
+          contributions.push({ kind: 'chat.composer.input', id: `${manifest.id}.${input.id}`, order: 100,
+            label: input.label, mode: createStore<ChatInputMode>(input.mode), Icon: input.Icon ?? Pencil });
+        }
+        for (const presentation of result.presentations ?? []) {
+          if (!validId(presentation.id) || typeof presentation.View !== 'function') throw new Error('Invalid message presentation');
+          contributions.push({ kind: 'chat.message.presentation', id: `${manifest.id}.presentation.${presentation.id}`, order: 100, View: presentation.View });
         }
         return { id: manifest.id, name: manifest.name, description: manifest.description, modules: [{ id: `${manifest.id}.module`, contributions, views }] } satisfies WebPlugin;
       } catch (error) {

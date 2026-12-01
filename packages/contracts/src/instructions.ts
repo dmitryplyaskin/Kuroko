@@ -1,9 +1,9 @@
 import type { ChatPromptContext, ChatSceneContext } from './chat';
 import type { Preset } from './presets';
-import type { LlmMessage } from './llm';
+import type { LlmMessage, LlmTool } from './llm';
 
 export type ActiveChatInstruction = { text: string | null; messages?: LlmMessage[]; openingMessage?: true; replyContext?: ChatPromptContext;
-  scenes?: ChatSceneContext[] };
+  scenes?: ChatSceneContext[]; pluginTools?: LlmTool[] };
 export type InstructionDraft = { text: string; worldId?: string | null };
 export type CreateInstructionPreset = InstructionDraft & { name: string; apply?: boolean };
 export type UpdateInstructionPreset = InstructionDraft & { revision: number };

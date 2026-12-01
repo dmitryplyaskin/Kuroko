@@ -145,7 +145,7 @@ test('saves active translation before it reaches the prompt and keeps visual tra
     expect((await (await request(path, { cookie })).json() as SavedChat).messages).toEqual([]);
     release.resolve();
     const saved = await (await commit).json() as SavedChat;
-    expect(saved.messages).toEqual([{ ...original, modelText: 'I open the gate' }]);
+    expect(saved.messages).toEqual([{ ...original, modelText: 'I open the gate', inputTransformId: translationInputTransform }]);
     expect((await (await prompt(saved.revision)).json() as ActiveChatInstruction).messages).toEqual([{ role: 'user', content: 'I open the gate' }]);
     expect(sent).toEqual(['Открываю ворота']);
 
@@ -182,7 +182,7 @@ test('saves active translation before it reaches the prompt and keeps visual tra
       messages: [...continued.messages, draft], inputTransform: { ...inputTransform, messageId: draft.id, preparedText: reviewed } } });
     expect(sentDraft.status).toBe(200);
     const afterReview = await sentDraft.json() as SavedChat;
-    expect(afterReview.messages.at(-1)).toEqual({ ...draft, modelText: reviewed });
+    expect(afterReview.messages.at(-1)).toEqual({ ...draft, modelText: reviewed, inputTransformId: translationInputTransform });
     expect((await (await prompt(afterReview.revision)).json() as ActiveChatInstruction).messages?.at(-1)).toEqual({ role: 'user', content: reviewed });
     expect(sent.slice(callsBeforePreview)).toEqual([draft.text]);
   } finally {

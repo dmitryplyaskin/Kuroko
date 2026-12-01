@@ -7,6 +7,8 @@ import { browserStorageChanged } from '../../shared/browser/preferences';
 import { readBrowserStorage, writeBrowserStorageFx } from '../../shared/browser/storage';
 import { errorCode, type ErrorCode } from '../../shared/http/api';
 import type { ChatInputMode } from '../../features/chat/extensions';
+import { chatInputConfigurationOutdated } from '../../features/chat/model';
+import { translationInputTransform } from '@kuroko/contracts/translation';
 
 const endpoint = '/plugins/translation';
 export const translationInitialized = createEvent();
@@ -27,6 +29,7 @@ const loadFailed = inActiveSession(loadFx.fail, (session) => session);
 const saveFailed = inActiveSession(saveFx.fail, ({ session }) => session);
 export const $translation = createStore<TranslationSettingsResponse | null>(null)
   .on([loaded, saved], (_, { result }) => result).reset(sessionEnded);
+export const $translationRevision = $translation.map((current) => current?.revision, { skipVoid: false });
 export const $profileDraft = createStore<TranslationSettings>(defaultTranslationSettings())
   .on([loaded, saved], (_, { result }) => result.settings)
   .on(translationProfileChanged, (settings, { direction, changes }) => ({ ...settings, [direction]: { ...settings[direction], ...changes } }))
@@ -52,6 +55,10 @@ sample({ clock: translationSettingsOpened,
 sample({ clock: translationSettingsRetried,
   source: { session: $activeSession, busy: $translationSettingsBusy },
   filter: ({ session, busy }) => Boolean(session && !busy), fn: ({ session }) => session!, target: loadFx });
+sample({ clock: chatInputConfigurationOutdated,
+  source: { session: $activeSession, busy: $translationSettingsBusy, dirty: $translationDirty },
+  filter: ({ session, busy, dirty }, id) => id === translationInputTransform && Boolean(session && !busy && !dirty),
+  fn: ({ session }) => session!, target: loadFx });
 sample({ clock: translationSettingsSaved,
   source: { session: $activeSession, current: $translation, settings: $profileDraft, key: $keyDraft, busy: $translationSettingsBusy },
   filter: ({ session, current, busy }) => Boolean(session && current && !busy),

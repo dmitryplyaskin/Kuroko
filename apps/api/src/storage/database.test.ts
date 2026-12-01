@@ -9,6 +9,7 @@ import { migrateDatabase } from './migrations';
 import { createProviderKeyStore, encryptSecret } from '../connection/providerKeyStore';
 import { createPersonaStore } from '../personas/personaStore';
 import { createWorldSearchSettingsStore } from '../realms/semantic/settingsStore';
+import { createServerPluginCatalog, packageDigest } from '../plugins/catalog';
 
 function restoreLegacyWorkerTables(db: ReturnType<typeof openDatabase>) {
   db.exec(`
@@ -52,7 +53,7 @@ test.each(['trigger', 'job_trigger'])('keeps scene jobs when migrating the versi
     }
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 45 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 47 });
       expect(migrated.query('SELECT chat_id, source_key, message_count, run_at, job_trigger FROM worker_jobs').all())
         .toEqual([{ chat_id: 'chat', source_key: 'source', message_count: 1, run_at: 123, job_trigger: 'beforeReply' }]);
     } finally {
@@ -99,7 +100,7 @@ test.each(['legacy', 'current'] as const)('upgrades the %s version 44 translatio
 
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 45 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 47 });
       expect(migrated.query('SELECT chat_id, source_key FROM translation_cache').all())
         .toEqual(layout === 'legacy' ? [] : [{ chat_id: 'chat', source_key: 'linked' }]);
       expect(migrated.query("SELECT json_extract(messages_json, '$[0].modelText') AS text FROM chats").get()).toEqual({ text: 'I open the door' });
@@ -114,6 +115,45 @@ test.each(['legacy', 'current'] as const)('upgrades the %s version 44 translatio
     }
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test.each(['early', 'current'] as const)('upgrades the %s version 46 server plugin catalog without losing package records', (layout) => {
+  const vaultKey = randomBytes(32);
+  const db = openDatabase(':memory:', vaultKey);
+  try {
+    const id = 'example.normalize';
+    const packages = ['1.0.0', '2.0.0'].map((version) => {
+      const text = JSON.stringify({ manifest: { manifestVersion: 2, id, version,
+        host: '^1.0.0', author: 'Test', name: { ru: 'Тест', en: 'Test' }, description: { ru: 'Тест', en: 'Test' },
+        capabilities: [], dependencies: {}, server: { apiVersion: 1, dataVersion: 0 } }, server: 'export function activate() { return {}; }' });
+      return { version, text, digest: packageDigest(text) };
+    });
+    const [previous, current] = packages as [typeof packages[number], typeof packages[number]];
+    const corrupt = '{';
+    const corruptDigest = packageDigest(corrupt);
+    for (const { version, text, digest } of packages) {
+      db.run('INSERT INTO server_plugin_packages (id, digest, version, package_json) VALUES (?, ?, ?, ?)', [id, digest, version, text]);
+    }
+    db.run('INSERT INTO server_plugin_packages (id, digest, version, package_json) VALUES (?, ?, ?, ?)', ['example.invalid', corruptDigest, 'unknown', corrupt]);
+    db.run('INSERT INTO server_plugin_installations (id, digest, previous_digest, last_good_digest, enabled) VALUES (?, ?, ?, ?, 0)',
+      [id, current.digest, previous.digest, previous.digest]);
+    if (layout === 'early') db.exec('ALTER TABLE server_plugin_packages DROP COLUMN version');
+    db.exec('PRAGMA user_version = 46');
+
+    migrateDatabase(db, vaultKey);
+    expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 47 });
+    const catalog = createServerPluginCatalog(db);
+    expect(catalog.list()).toMatchObject([{ id, digest: current.digest, version: current.version, previous_digest: previous.digest,
+      last_good_digest: previous.digest, enabled: 0 }]);
+    expect(catalog.read(id, previous.digest).manifest.version).toBe(previous.version);
+    expect(db.query('SELECT version, package_json FROM server_plugin_packages WHERE id = ?').get('example.invalid'))
+      .toEqual({ version: 'unknown', package_json: corrupt });
+    expect(db.query('PRAGMA foreign_key_check').all()).toEqual([]);
+    migrateDatabase(db, vaultKey);
+    expect(catalog.list()).toHaveLength(1);
+  } finally {
+    db.close();
   }
 });
 
@@ -315,7 +355,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
 
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 45 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 47 });
       expect(migrated.query('SELECT * FROM chat_author_avatars').all()).toEqual([]);
       const personas = createPersonaStore(migrated);
       expect(personas.selection(1)).toEqual({ id: null });

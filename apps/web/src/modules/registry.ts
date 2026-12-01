@@ -123,7 +123,7 @@ export function createModuleRegistry(host: HostConfiguration, plugins: readonly 
   const orderedTabs: readonly RegisteredTab[] = [...tabs.values()].sort(displayOrder);
   const pluginSettings = host.pluginSettings;
   const pluginCatalog = pluginSettings && screens.get(pluginSettings.parentScreen);
-  const registeredPlugins = plugins.map(({ definition, plugin, unavailableDependencies, blockedByPolicy, failed }) => {
+  const registeredPlugins = plugins.map(({ definition, plugin, unavailableDependencies, blockedByPolicy, blockedByServer, failed }) => {
     const ownSettings = new Set(plugin?.modules.flatMap(({ contributions }) =>
       contributions.flatMap((entry) => entry.kind === 'settings.tab' ? [entry.key] : [])));
     const settingsTabs = orderedTabs.filter(({ key }) => ownSettings.has(key));
@@ -139,7 +139,8 @@ export function createModuleRegistry(host: HostConfiguration, plugins: readonly 
     }
     return { id: definition.id, name: definition.name, description: definition.description, details: definition.details,
       source: definition.source, installed: definition.installed, failed: failed === true, dependencies: definition.dependsOn ?? [],
-      enabled: plugin !== undefined, required: definition.required === true, unavailableDependencies, blockedByPolicy,
+      enabled: plugin !== undefined || (definition.serverOnly === true && definition.server?.state === 'active'), required: definition.required === true,
+      unavailableDependencies, blockedByPolicy, blockedByServer, server: definition.server, serverOnly: definition.serverOnly,
       configurationRoute, settingsTabs };
   });
   for (const entries of extensions.values()) entries.sort(displayOrder);

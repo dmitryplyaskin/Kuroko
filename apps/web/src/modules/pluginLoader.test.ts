@@ -71,6 +71,26 @@ test('the translation plugin registers chat extensions and exposes settings only
 });
 
 
+test('a disabled server companion or broken optional builtin leaves the core available', async () => {
+  const translation = pluginDefinitions.find(({ id }) => id === 'kuroko.translation')!;
+  let imports = 0;
+  const changed = { ...translation, load: async () => { imports++; throw new Error('Optional plugin import failed'); } };
+  const definitions = pluginDefinitions.map((definition) => definition === translation ? changed : definition);
+  const blocked = definitions.map((definition) => definition === changed ? { ...changed,
+    server: { id: changed.id, source: 'builtin' as const, version: '1.0.0', state: 'disabled' as const } } : definition);
+  const blockedRegistry = createModuleRegistry(host, await loadPlugins(blocked));
+  assert.equal(imports, 0);
+  assert.equal(blockedRegistry.plugins.find(({ id }) => id === changed.id)?.blockedByServer, true);
+  const original = console.error;
+  console.error = () => undefined;
+  try {
+    const recovered = createModuleRegistry(host, await loadPlugins(definitions));
+    assert.equal(imports, 1);
+    assert.ok(recovered.plugins.find(({ id }) => id === changed.id)?.failed);
+    assert.equal(recovered.resolveRoute('#chat').screen.id, 'kuroko.chat.index');
+  } finally { console.error = original; }
+});
+
 test('instance policy prevents importing disallowed external plugins without blocking built-ins', async () => {
   const imports: string[] = [];
   const definitions = [definition('core', () => imports.push('core'), { required: true }),
