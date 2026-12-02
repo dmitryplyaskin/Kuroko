@@ -50,6 +50,32 @@ test('converts the Chat Completion order, deduplicates context markers and prese
   assert.equal(extra?.type === 'block' && extra.text, custom);
 });
 
+test('preserves inactive main prompts as disabled blocks even when no other prompt is enabled', () => {
+  const main = { identifier: 'main', name: 'Original main', content: 'Keep this text for later.' };
+  const extra = { identifier: 'extra', content: 'A different rule.' };
+  const convert = (order: unknown[]) => convertSillyTavernPreset({
+    prompts: [main, extra],
+    prompt_order: [
+      { character_id: 100000, order: [{ identifier: 'main', enabled: true }] },
+      { character_id: 100001, order },
+    ],
+  }, 'Preset.json', labels)!;
+
+  const onlyExtra = [{ identifier: 'extra', enabled: true }];
+  for (const [order, expectedText] of [
+    [[{ identifier: 'main', enabled: false }, ...onlyExtra], extra.content],
+    [onlyExtra, extra.content],
+    [[], ''],
+  ] as const) {
+    const preset = convert([...order]);
+    assert.deepEqual(preset.sections[0], { type: 'base', id: 'base', text: '' });
+    const saved = readInstructionContent(preset);
+    assert.equal(saved?.text, expectedText);
+    assert.ok(saved?.sections?.some((section) => section.type === 'block' &&
+      section.name === main.name && !section.enabled && section.text === main.content));
+  }
+});
+
 test('reads flat SillyTavern prompt exports without replacing the native transfer format', async () => {
   const alternate = (record: Record<string, unknown>) => {
     const preset = convertSillyTavernPreset(record, 'Export.json', labels);

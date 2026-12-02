@@ -45,11 +45,11 @@ function name(value: unknown) {
 function promptOrder(value: unknown[]) {
   const lists = value.flatMap((entry) => {
     const item = record(entry);
-    return item && Array.isArray(item.order) && item.order.length ? [{ id: item.character_id, order: item.order }] : [];
+    return item && Array.isArray(item.order) ? [{ id: item.character_id, order: item.order }] : [];
   });
   // Chat Completion presets can include a default order alongside the actual global order.
   return lists.find(({ id }) => id === 100001 || id === '100001')?.order ??
-    lists.find(({ id }) => id === 100000 || id === '100000')?.order ?? lists[0]?.order ?? value;
+    lists.find(({ id }) => id === 100000 || id === '100000')?.order ?? lists[0]?.order ?? (value.length ? value : undefined);
 }
 
 function promptIndex(items: unknown[]) {
@@ -67,23 +67,22 @@ export function convertSillyTavernPreset(document: Record<string, unknown>, file
     ? record(document.data) : document;
   if (!source || !Array.isArray(source.prompts) || !Array.isArray(source.prompt_order)) return;
   const prompts = promptIndex(source.prompts);
-  const order = promptIndex(promptOrder(source.prompt_order));
+  const selectedOrder = promptOrder(source.prompt_order);
+  const order = promptIndex(selectedOrder ?? []);
   if (!prompts.size && !order.size) return;
 
-  const main = prompts.get('main')?.content;
-  const base = { type: 'base', id: 'base', text: typeof main === 'string' ? main : '' } as const;
   const sections: InstructionSection[] = [];
   const contextBlocks = new Map<ContextBlock, InstructionBlock>();
   for (const id of new Set([...order.keys(), ...prompts.keys()])) {
-    if (id === 'main') {
-      if (order.has(id) || !order.size) sections.push(base);
-      continue;
-    }
     if (id === 'chatHistory' || id === 'dialogueExamples') continue;
     const prompt = prompts.get(id);
     const placement = order.get(id);
     const enabled = typeof placement?.enabled === 'boolean' ? placement.enabled
-      : (placement !== undefined || order.size === 0) && prompt?.marker !== false;
+      : (placement !== undefined || selectedOrder === undefined) && prompt?.marker !== false;
+    if (id === 'main' && enabled) {
+      sections.push({ type: 'base', id: 'base', text: typeof prompt?.content === 'string' ? prompt.content : '' });
+      continue;
+    }
     const mapped = contextByIdentifier.get(id);
     const blockId = `sillytavern-${sections.length + 1}`;
     if (mapped) {
@@ -99,6 +98,6 @@ export function convertSillyTavernPreset(document: Record<string, unknown>, file
       sections.push({ type: 'block', id: blockId, name: name(prompt.name) ?? name(id) ?? blockId, enabled, text: prompt.content });
     }
   }
-  if (!sections.includes(base)) sections.unshift(base);
+  if (!sections.some(({ type }) => type === 'base')) sections.unshift({ type: 'base', id: 'base', text: '' });
   return { name: name(filename.replace(/\.json$/i, '')) ?? 'SillyTavern', sections };
 }

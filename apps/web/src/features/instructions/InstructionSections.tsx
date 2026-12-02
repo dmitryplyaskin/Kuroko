@@ -228,6 +228,8 @@ export function InstructionSections({ sections, disabled, onEdit, baseInput, dra
       closeButtonProps={{ 'aria-label': t('common.close') }}>
       {removing && <>
         <p>{t(removing.type === 'group' ? 'instructions.dissolveHint' : 'instructions.deleteBlockHint', { name: nameOf(removing) })}</p>
+        {removing.type === 'group' && !removing.enabled && removing.blocks.some(({ enabled, text }) => enabled && text.trim()) &&
+          <p>{t('instructions.dissolveInactiveHint')}</p>}
         <Group justify="flex-end" gap="xs" mt="md">
           <Button type="button" variant="default" data-autofocus onClick={() => setRemoving(undefined)}>{t('common.cancel')}</Button>
           <Button type="button" color="red" disabled={disabled} onClick={() => remove(removing)}>

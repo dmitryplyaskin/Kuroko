@@ -3,6 +3,7 @@ import type { JsonValue } from '@kuroko/contracts/llm';
 import type { PluginAccountContext, ServerPluginActivation } from '@kuroko/plugin-sdk/server';
 import { randomUUID } from 'node:crypto';
 import { pluginJson } from './data';
+import { deadline } from './deadline';
 
 type Job = { id: number; user_id: number; name: string; payload_json: string; attempts: number };
 
@@ -32,7 +33,10 @@ export function createPluginJobs(db: Database) {
         const handler = Object.hasOwn(jobs, job.name) ? jobs[job.name] : undefined;
         try {
           if (!handler) throw new Error('No matching job handler');
-          await handler(JSON.parse(job.payload_json), context(job.user_id, jobSignal));
+          await deadline(Promise.resolve().then(() => {
+            jobSignal.throwIfAborted();
+            return handler(JSON.parse(job.payload_json), context(job.user_id, jobSignal));
+          }), jobSignal);
           jobSignal.throwIfAborted();
           finish.run(job.id, lease);
         } catch {

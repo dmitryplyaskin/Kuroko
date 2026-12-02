@@ -17,7 +17,10 @@ import type { ActiveChatInstruction } from '@kuroko/contracts/instructions';
 import { defaultConnectionSettings } from '@kuroko/contracts/connectionSettings';
 import type { PluginPolicy } from '@kuroko/contracts/pluginPolicy';
 import { createServerPluginCatalog } from './catalog';
+import { createPluginData } from './data';
+import { deadline } from './deadline';
 import { readGitHubPluginArtifact } from './githubArtifact';
+import { createPluginJobs } from './jobs';
 import type { Server } from 'node:http';
 
 const enabled: PluginPolicy = { mode: 'enabled', allowlist: [] };
@@ -90,6 +93,47 @@ function artifact(server: string, pluginId = id, version = '1.0.0', dataVersion 
     name: { ru: 'Тест', en: 'Test' }, description: { ru: 'Тестовый плагин', en: 'Test package' }, capabilities: [], dependencies,
     server: { apiVersion: 1, dataVersion }, ...(frontend && { frontend: { apiVersion: 1 } }) }, server, frontend };
 }
+
+test('continues a plugin queue after a handler misses its deadline and ignores its late result', async () => {
+  const vaultKey = randomBytes(32);
+  const db = openDatabase(':memory:', vaultKey);
+  const accounts = createAccountStore(db);
+  accounts.createUser('plugin-job-owner', 'test');
+  const { id: userId } = accounts.findAccount('plugin-job-owner')!;
+  const data = createPluginData(db, vaultKey, id);
+  const jobs = createPluginJobs(db);
+  const shutdown = new AbortController();
+  const timeout = new AbortController();
+  const originalTimeout = AbortSignal.timeout.bind(AbortSignal);
+  const timeoutMock = spyOn(AbortSignal, 'timeout').mockReturnValueOnce(timeout.signal);
+  const started = Promise.withResolvers<AbortSignal>();
+  const lateResult = Promise.withResolvers<void>();
+  const next = Promise.withResolvers<void>();
+  jobs.enqueue(id, 'slow', userId, null);
+  jobs.enqueue(id, 'next', userId, null);
+  const drain = jobs.start(id, {
+    slow(_payload, { signal }) { started.resolve(signal); return lateResult.promise; },
+    next() { next.resolve(); },
+  }, shutdown.signal, (owner, signal) => ({
+    userId: owner, signal, data: data.account(owner, signal), findChat: () => null, renderChatTemplate: () => '', enqueue: () => {},
+  }));
+  try {
+    const signal = await deadline(started.promise, originalTimeout(3000));
+    timeoutMock.mockRestore();
+    timeout.abort();
+    await deadline(next.promise, originalTimeout(3000));
+    expect(signal.aborted).toBe(true);
+    lateResult.resolve();
+    await Bun.sleep(0);
+    expect(db.query('SELECT name, attempts, lease FROM plugin_jobs').all()).toEqual([{ name: 'slow', attempts: 1, lease: null }]);
+  } finally {
+    timeoutMock.mockRestore();
+    shutdown.abort();
+    lateResult.resolve();
+    await drain();
+    db.close();
+  }
+});
 
 test('installs a bundled package, isolates data, dispatches a tool and job, and preserves data through rollback and removal', async () => {
   const env = await fixture();

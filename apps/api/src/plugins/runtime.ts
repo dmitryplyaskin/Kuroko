@@ -17,6 +17,7 @@ import { ChatInputError, type RegisteredChatInput } from '../chat/chatInputTrans
 import { readTools } from '../llm/readLlmRequest';
 import { compatiblePackage, createServerPluginCatalog, packageDigest } from './catalog';
 import { createPluginData, pluginJson } from './data';
+import { deadline } from './deadline';
 import { createPluginJobs } from './jobs';
 
 type Data = ReturnType<typeof createPluginData>;
@@ -38,15 +39,6 @@ const validPath = /^(?:\/(?:[a-zA-Z0-9_-]+|:[a-zA-Z][a-zA-Z0-9_]*))*\/?$/;
 const token = /^[a-z][a-z0-9_-]{0,63}$/;
 const allowedMethods = new Set(['GET', 'POST', 'PUT', 'DELETE']);
 const toolErrors = { disabled: 'Tool is not enabled.', failed: 'Plugin tool failed.' };
-
-function deadline<T>(work: Promise<T>, signal: AbortSignal) {
-  return new Promise<T>((resolve, reject) => {
-    try { signal.throwIfAborted(); } catch (error) { reject(error); return; }
-    const abort = () => reject(signal.reason);
-    signal.addEventListener('abort', abort, { once: true });
-    void work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
-  });
-}
 
 async function importPlugin(dir: string, id: string, code: string, signal: AbortSignal) {
   const path = join(dir, `${id}-${packageDigest(code)}-${randomUUID()}.mjs`);

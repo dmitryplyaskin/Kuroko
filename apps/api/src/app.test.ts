@@ -1055,6 +1055,36 @@ test('preserves modular instruction presets while composing enabled blocks for c
   });
 });
 
+test('saves, attaches and restores modular presets with all their text disabled', async () => {
+  const cookie = createTestSession('inactive-instruction-owner');
+  const path = '/settings/instructions';
+  const sections = [
+    { id: 'base', type: 'base', text: '' },
+    { id: 'main', type: 'block', name: 'Main', enabled: false, text: 'Disabled rule.' },
+  ];
+  const name = 'Inactive instruction';
+  const create = (parts: object[]) => request(`${path}/presets`, { method: 'POST', cookie, body: { name, sections: parts } });
+  expect((await create(sections.slice(0, 1))).status).toBe(400);
+  const created = await create(sections);
+  expect(created.status).toBe(201);
+  const { presets: [preset] } = await created.json() as InstructionSettings;
+  expect(preset).toMatchObject({ name, text: '', sections });
+  expect(await (await request(`${path}/active`, { cookie })).json()).toEqual({ text: null });
+
+  const imported = createTestSession('inactive-instruction-import');
+  const realm = await request('/realms', { method: 'POST', cookie: imported, body: {
+    specVersion: '0.1.0', id: 'inactive-instruction-realm', title: 'Island', base: 'Default context.',
+    instructions: { mode: 'replace', preset: { name, text: '', sections } },
+  } });
+  expect(realm.status).toBe(201);
+  const { id: realmId } = await realm.json() as SavedRealm;
+  expect(await (await request(path, { cookie: imported })).json()).toMatchObject({
+    activePresetId: null, presets: [{ name, text: '', sections }],
+  });
+  const chat = await (await request('/chats', { method: 'POST', cookie: imported, body: { realmId } })).json() as SavedChat;
+  expect(await (await request(`${path}/active?chat=${chat.id}`, { cookie: imported })).json()).toMatchObject({ text: null });
+});
+
 test('saves, previews and attaches instruction presets above the old text and request limits', async () => {
   const cookie = createTestSession('large-instruction-owner');
   const path = '/settings/instructions';
@@ -2492,6 +2522,13 @@ test('previews a selected world start and renders imported character aliases in 
   const chat = await (await request('/chats', { method: 'POST', cookie, body: { realmId: world.id } })).json() as SavedChat;
   expect(chat.messages[0]?.text).toBe('Здесь Лина.');
   expect(await (await request(`/settings/instructions/active?chat=${chat.id}`, { cookie })).json()).toMatchObject({ text: pier });
+  const alias = 'Имя [{{char}}].';
+  expect(await (await preview('pier', alias)).json()).toEqual({ text: 'Имя [Лина].' });
+  expect(await (await preview('gate', alias)).json()).toEqual({ text: 'Имя [].' });
+  expect(await (await request(path, { method: 'POST', cookie, body: { text: alias } })).json()).toEqual({ text: 'Имя [].' });
+  expect((await request('/settings/instructions/presets', { method: 'POST', cookie, body: { name: 'Импорт', text: alias } })).status).toBe(201);
+  const standalone = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  expect(await (await request(`/settings/instructions/active?chat=${standalone.id}`, { cookie })).json()).toMatchObject({ text: 'Имя [].' });
 });
 
 test('uses saved world variables and start context in chat and game master instructions', async () => {

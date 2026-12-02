@@ -208,10 +208,12 @@ function checkInstructions(value: unknown): RealmIssue | undefined {
     (value.preset === undefined && value.text === undefined)) return { code: 'realm_invalid', field: '/instructions' };
   if (value.text !== undefined && !readInstructionText(value.text)) return { code: 'realm_invalid', field: '/instructions/text' };
   const { preset } = value;
-  if (preset !== undefined && (!objectWithKeys(preset, ['id', 'name', 'text', 'sections']) || !readPresetName(preset.name) ||
-    !readInstructionText(preset.text, instructionPresetTextLimit) || (preset.sections !== undefined && readInstructionContent(preset)?.text !== preset.text) ||
-    (preset.id !== undefined && (typeof preset.id !== 'string' || !isWorldBinding(preset.id))))) {
-    return { code: 'realm_invalid', field: '/instructions/preset' };
+  if (preset !== undefined) {
+    const invalid = { code: 'realm_invalid', field: '/instructions/preset' } as const;
+    if (!objectWithKeys(preset, ['id', 'name', 'text', 'sections']) || !readPresetName(preset.name) || typeof preset.text !== 'string' ||
+      (preset.id !== undefined && (typeof preset.id !== 'string' || !isWorldBinding(preset.id)))) return invalid;
+    if (preset.sections === undefined ? !readInstructionText(preset.text, instructionPresetTextLimit)
+      : readInstructionContent(preset)?.text !== preset.text) return invalid;
   }
 }
 

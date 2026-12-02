@@ -88,7 +88,10 @@ export function readInstructionContent({ text: source, sections: input }: { text
     sections.push(section);
   }
   if (!sections.some(({ type }) => type === 'base')) return;
-  const text = readInstructionText(composeInstruction(sections), instructionPresetTextLimit);
+  const composed = composeInstruction(sections);
+  if (!composed && sections.some((section) => section.type === 'group'
+    ? section.blocks.some(({ text }) => text.trim()) : section.text.trim())) return { text: '', sections };
+  const text = readInstructionText(composed, instructionPresetTextLimit);
   return text ? { text, sections } : undefined;
 }
 

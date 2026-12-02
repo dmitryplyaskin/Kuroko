@@ -23,7 +23,7 @@ export function createInstructionRouter(
     const userId: number = response.locals.user.id;
     const chatId = request.query.chat;
     if (chatId === undefined) {
-      response.json({ text: store.active(userId)?.text ?? null } satisfies ActiveChatInstruction);
+      response.json({ text: store.active(userId)?.text || null } satisfies ActiveChatInstruction);
       return;
     }
     if (typeof chatId !== 'string' || !chatId) { response.status(400).json(errorBody('invalid_request')); return; }

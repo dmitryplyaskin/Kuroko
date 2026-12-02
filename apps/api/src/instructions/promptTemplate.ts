@@ -125,7 +125,7 @@ export function createPromptRenderer(
           return world;
         });
         const persona = readPersona();
-        const result = engine.renderStr(text, { ...context, vars, persona, user: persona?.name ?? '',
+        const result = engine.renderStr(text, { char: '', ...context, vars, persona, user: persona?.name ?? '',
           ...(character !== undefined && { char: character }) });
         if (result.length > outputLimit) throw new PromptTemplateError();
         return result;
