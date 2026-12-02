@@ -33,6 +33,7 @@
 
 .chat-actions { display: flex; flex: none; align-items: center; gap: 4px; }
 .chat-workspace-header > .chat-actions { margin-inline-start: auto; }
+.chat-header-actions-slot { max-inline-size: min(11rem, 32vw); max-block-size: 5rem; overflow: auto; padding: 2px; }
 
 .chat-tab {
   min-block-size: 38px;
@@ -521,6 +522,7 @@ button.chat-avatar:focus-visible img { outline: 2px solid var(--kr-accent); outl
 }
 
 .chat-composer-extension { grid-column: 1 / -1; max-block-size: min(18dvh, 8rem); overflow: auto; }
+.chat-composer-footer-slot { grid-column: 2; max-block-size: min(18dvh, 8rem); overflow: auto; padding-inline: 8px; }
 
 .chat-menu-button:global(.icon-button) {
   align-self: end;
@@ -552,7 +554,8 @@ button.chat-avatar:focus-visible img { outline: 2px solid var(--kr-accent); outl
   overflow-wrap: anywhere;
 }
 
-.chat-composer-buttons { display: flex; gap: 4px; }
+.chat-composer-buttons { display: flex; align-items: end; gap: 4px; }
+.chat-composer-actions-slot { max-inline-size: min(8rem, 20vw); max-block-size: 5rem; overflow: auto; padding: 2px; }
 .chat-draft-action:global(.icon-button) { min-inline-size: 40px; min-block-size: 40px; border-radius: var(--kr-radius-panel); }
 .chat-draft-action:global(.icon-button)[data-translated],
 .chat-presentation-active:global(.icon-button):not(:disabled),

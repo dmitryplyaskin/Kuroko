@@ -3,7 +3,7 @@ import { createStore, createWatch, scopeBind, type Scope } from 'effector';
 import { Pencil } from 'lucide-react';
 import type { ChatInputMode } from '../features/chat/extensions';
 import { notifications } from '@mantine/notifications';
-import { Button, TextInput, Textarea, Switch, Select, Stack, Group, Alert, Modal } from '@mantine/core';
+import { ActionIcon, Button, TextInput, Textarea, Switch, Select, Stack, Group, Alert, Modal } from '@mantine/core';
 import { useUnit } from 'effector-react';
 import { $builtinLocale, $interfaceLocale } from '../shared/i18n/i18n';
 import { readLocaleMessages, type InstalledFrontendPlugin, type PluginLocalizedText } from '@kuroko/contracts/frontendPlugin';
@@ -60,7 +60,7 @@ export function externalPluginDefinition(installed: InstalledFrontendPlugin, sco
       if (typeof imported.activate !== 'function') throw new Error('Plugin has no activate function');
       const host: FrontendPluginHost = {
         react: React,
-        ui: { Button, TextInput, Textarea, Switch, Select, Stack, Group, Alert, Modal },
+        ui: { ActionIcon, Button, TextInput, Textarea, Switch, Select, Stack, Group, Alert, Modal },
         useLocale: () => useUnit($builtinLocale),
         useInterfaceLocale: () => useUnit($interfaceLocale),
         async request(path, options) {
@@ -117,7 +117,7 @@ export function externalPluginDefinition(installed: InstalledFrontendPlugin, sco
         for (const action of result.chatActions ?? []) {
           if (!action || !validId(action.id) || !localized(action.label) ||
             (action.surfaces !== undefined && (!Array.isArray(action.surfaces) || !action.surfaces.length ||
-              action.surfaces.some((surface) => surface !== 'chat' && surface !== 'history')))) throw new Error('Invalid plugin chat action');
+              action.surfaces.some((surface) => surface !== 'chat' && surface !== 'history' && surface !== 'composer-menu')))) throw new Error('Invalid plugin chat action');
           const entry = { kind: 'chat.actions' as const, id: `${manifest.id}.chat-action.${action.id}`, order: 100,
             label: action.label, surfaces: action.surfaces };
           if (typeof action.View === 'function' && action.run === undefined) contributions.push({ ...entry, View: action.View });

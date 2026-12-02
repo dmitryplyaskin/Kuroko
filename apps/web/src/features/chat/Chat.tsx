@@ -230,7 +230,8 @@ export default function Chat() {
           {rows.length ? (
             <ChatHistory key={chatId} ref={history} messages={rows} renderMessage={renderMessage} />
           ) : <p className={chatClasses['chat-empty']}>{loading ? t('chat.loading') : chatId && t('chat.empty')}</p>}
-          <ChatComposer active={conversationVisible} menu={conversationVisible && <ChatMenu key={chatId} hasMessages={Boolean(rows.length)} scrollToStart={() => history.current?.scrollToStart()}
+          <ChatComposer active={conversationVisible} menu={conversationVisible && <ChatMenu key={chatId} chatId={chatId} title={chat?.title}
+            hasMessages={Boolean(rows.length)} scrollToStart={() => history.current?.scrollToStart()}
             scrollToEnd={() => history.current?.scrollToEnd()} />} />
           <ChatPortraits side={side} portraits={portraits} onClose={closePortrait} />
         </div>

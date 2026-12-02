@@ -170,7 +170,6 @@ const $saved = createStore<SavedChat | null>(null)
   .reset(activeChatDeleted, chatMissing, sessionEnded);
 export const $chatId = $saved.map((chat) => chat?.id ?? '');
 export const $chatRevision = $saved.map((chat) => chat?.revision ?? null);
-export const $chatTitle = $saved.map((chat) => chat?.title ?? '');
 export const $chatSummary = $saved.map((chat): ChatSummary | null => chat &&
   { id: chat.id, title: chat.title, realmId: chat.realmId, createdAt: chat.createdAt, updatedAt: chat.updatedAt, revision: chat.revision });
 export const $chatRealm = $saved.map((chat) => chat?.realm ?? null);

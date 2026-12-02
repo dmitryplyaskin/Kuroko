@@ -1,5 +1,5 @@
 import type * as React from 'react';
-import type { Button, TextInput, Textarea, Switch, Select, Stack, Group, Alert, Modal } from '@mantine/core';
+import type { ActionIcon, Button, TextInput, Textarea, Switch, Select, Stack, Group, Alert, Modal } from '@mantine/core';
 import type { PluginLocalizedText } from '@kuroko/contracts/frontendPlugin';
 import type { User } from '@kuroko/contracts/auth';
 import type { ChatMessage } from '@kuroko/contracts/chat';
@@ -14,7 +14,7 @@ export type FrontendPluginEvents = {
 };
 export type FrontendPluginHost = {
   react: typeof React;
-  ui: { Button: typeof Button; TextInput: typeof TextInput; Textarea: typeof Textarea; Switch: typeof Switch; Select: typeof Select; Stack: typeof Stack; Group: typeof Group; Alert: typeof Alert; Modal: typeof Modal };
+  ui: { ActionIcon: typeof ActionIcon; Button: typeof Button; TextInput: typeof TextInput; Textarea: typeof Textarea; Switch: typeof Switch; Select: typeof Select; Stack: typeof Stack; Group: typeof Group; Alert: typeof Alert; Modal: typeof Modal };
   useLocale: () => 'ru' | 'en';
   useInterfaceLocale?: () => string;
   request: (path: string, options?: { method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; body?: object }) => Promise<unknown>;
@@ -22,7 +22,7 @@ export type FrontendPluginHost = {
   on: <Event extends keyof FrontendPluginEvents>(event: Event, listener: (value: FrontendPluginEvents[Event]) => void) => () => void;
 };
 export type MessageAction = { id: string; label: PluginLocalizedText; run: (context: { text: string }) => void | Promise<void> };
-export type ChatActionSurface = 'chat' | 'history';
+export type ChatActionSurface = 'chat' | 'history' | 'composer-menu';
 export type ChatActionContext = Readonly<{ chatId: string; title: string; surface: ChatActionSurface }>;
 export type ChatActionHandler =
   | { run: (context: ChatActionContext) => void | Promise<void>; View?: never }

@@ -146,6 +146,7 @@ export default function Home() {
             </Button>}
           {needsConnection ? <Button component="a" href="#settings/connection" variant="default">{t('home.configureConnection')}</Button>
             : <Button component="a" href="#realms" onClick={realmsNavigation.browse} variant="default">{t('home.browseRealms')}</Button>}
+          <UiSlot name="home.feature.actions" inline context={{ latestChatId: latest?.id ?? null }} />
         </div>
       </div>
       <img className={showRealmCover ? `${classes.featureArt} ${classes.realmCover}` : classes.featureArt}

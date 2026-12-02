@@ -4,14 +4,20 @@ import type { PluginLocalizedText } from '@kuroko/contracts/frontendPlugin';
 type LibraryEntity = 'chat' | 'realm' | 'persona' | 'agent';
 type WorkspaceContext = { screenId: string; route: `#${string}` };
 type ChatContext = { chatId: string; title: string; realmId: string | null; locked: boolean };
+type HomeContext = { latestChatId: string | null };
+type ComposerContext = { chatId: string; draftLength: number; canAppend: boolean; appendText: (text: string) => void };
 
 export type PluginUiSlotContexts = {
   'workspace.sidebar': WorkspaceContext;
   'workspace.page': WorkspaceContext;
-  'home.widgets': { latestChatId: string | null };
+  'home.feature.actions': HomeContext;
+  'home.widgets': HomeContext;
   'chat.banner': ChatContext;
+  'chat.header.actions': ChatContext;
   'chat.tabs': ChatContext;
-  'chat.composer': { chatId: string; canAppend: boolean; appendText: (text: string) => void };
+  'chat.composer': ComposerContext;
+  'chat.composer.actions': ComposerContext;
+  'chat.composer.footer': ComposerContext;
   'chat.message.footer': { chatId: string; messageId: number; role: 'user' | 'assistant'; text: string; ready: boolean };
   'chat.log.toolbar': { chatId: string; turnCount: number };
   'library.toolbar': { entity: LibraryEntity; total: number | null; filtered: boolean };
@@ -35,10 +41,14 @@ export type PluginUiSlot = {
 export const pluginUiSlots = {
   'workspace.sidebar': true,
   'workspace.page': true,
+  'home.feature.actions': true,
   'home.widgets': true,
   'chat.banner': true,
+  'chat.header.actions': true,
   'chat.tabs': true,
   'chat.composer': true,
+  'chat.composer.actions': true,
+  'chat.composer.footer': true,
   'chat.message.footer': true,
   'chat.log.toolbar': true,
   'library.toolbar': true,

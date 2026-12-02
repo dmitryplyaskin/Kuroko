@@ -2,7 +2,7 @@ import { useI18n } from '../../shared/i18n/i18n';
 import { Button, Textarea } from '@mantine/core';
 import { ArrowUp, Square, Undo2 } from 'lucide-react';
 import { useUnit } from 'effector-react';
-import { useRef, type ReactNode, type SubmitEvent } from 'react';
+import { useId, useRef, type ReactNode, type SubmitEvent } from 'react';
 import { UiSlot } from '../../modules/UiSlot';
 import { $activeSession } from '../../platform/session/model';
 import { $toolSettingsLoadFailed, toolSettingsRetried } from '../tools/model';
@@ -29,6 +29,10 @@ export function ChatComposer({ menu, active }: { menu: ReactNode; active: boolea
     session: $activeSession, chatId: $chatId, canAppend: $chatCanAppendToDraft, append: chatDraftAppendRequested,
   });
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const formId = useId();
+  const slotContext = active && session && chatId ? {
+    chatId, draftLength: draft.length, canAppend, appendText: (text: string) => append({ session, chatId, text }),
+  } : null;
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canSend || (!draftTranslation && (loading || unavailable))) return;
@@ -46,27 +50,29 @@ export function ChatComposer({ menu, active }: { menu: ReactNode; active: boolea
   return (
     <footer className={chatClasses['chat-footer']}>
       <div className={[chatClasses['chat-composer'], chatClasses['chat-column']].join(' ')}>
-        {active && session && chatId && <UiSlot key={`composer-slot:${chatId}`} name="chat.composer" inline className={chatClasses['chat-composer-extension']}
-          context={{ chatId, canAppend, appendText: (text) => append({ session, chatId, text }) }} />}
+        {slotContext && <UiSlot key={`composer-slot:${chatId}`} name="chat.composer" inline
+          className={chatClasses['chat-composer-extension']} context={slotContext} />}
         {menu}
-        <form className={chatClasses['chat-composer-box']} onSubmit={submit}>
-          <Textarea
-            ref={textarea}
-            aria-label={t('chat.message')}
-            placeholder={t('chat.message')}
-            variant="unstyled"
-            classNames={{ input: chatClasses['chat-composer-input'] }}
-            autosize minRows={1} maxRows={6}
-            value={draft}
-            readOnly={preparing || previewing}
-            onChange={(event) => setDraft(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                event.currentTarget.form?.requestSubmit();
-              }
-            }}
-          />
+        <div className={chatClasses['chat-composer-box']}>
+          <form id={formId} onSubmit={submit}>
+            <Textarea
+              ref={textarea}
+              aria-label={t('chat.message')}
+              placeholder={t('chat.message')}
+              variant="unstyled"
+              classNames={{ input: chatClasses['chat-composer-input'] }}
+              autosize minRows={1} maxRows={6}
+              value={draft}
+              readOnly={preparing || previewing}
+              onChange={(event) => setDraft(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }
+              }}
+            />
+          </form>
           <div className={chatClasses['chat-composer-buttons']}>
             {replyId === null && !preparing && !previewing && (draftTranslation ? (
               <button type="button" className={['icon-button', chatClasses['chat-draft-action']].join(' ')} data-translated aria-label={t('chat.restoreDraft')} title={t('chat.restoreDraft')}
@@ -80,6 +86,8 @@ export function ChatComposer({ menu, active }: { menu: ReactNode; active: boolea
                 <preview.Icon size={18} aria-hidden />
               </button>
             ))}
+            {slotContext && <UiSlot key={chatId} name="chat.composer.actions" inline
+              className={chatClasses['chat-composer-actions-slot']} context={slotContext} />}
             {replyId !== null || preparing || previewing ? (
               <button type="button" className={['icon-button', chatClasses['chat-send-button']].join(' ')} data-stop aria-label={t('chat.stop')} title={t('chat.stop')}
                 onClick={() => {
@@ -89,12 +97,15 @@ export function ChatComposer({ menu, active }: { menu: ReactNode; active: boolea
                 <Square size={14} aria-hidden="true" />
               </button>
             ) : (
-              <button type="submit" className={['icon-button', chatClasses['chat-send-button']].join(' ')} disabled={!canSend || (!draftTranslation && (loading || unavailable))} aria-label={t('chat.send')} title={t('chat.send')}>
+              <button type="submit" form={formId} className={['icon-button', chatClasses['chat-send-button']].join(' ')}
+                disabled={!canSend || (!draftTranslation && (loading || unavailable))} aria-label={t('chat.send')} title={t('chat.send')}>
                 <ArrowUp size={19} aria-hidden="true" />
               </button>
             )}
           </div>
-        </form>
+        </div>
+        {slotContext && <UiSlot key={`composer-footer:${chatId}`} name="chat.composer.footer" inline
+          className={chatClasses['chat-composer-footer-slot']} context={slotContext} />}
         {(preparing || previewing) && <output className={chatClasses['chat-token-count']}>{t('chat.preparingInput')}</output>}
         {previewError && <p className={chatClasses['chat-input-error']} role="alert">{t(`error.${previewError}`)}</p>}
         {(preparationError || unavailable) && <div className={chatClasses['chat-status']}>
