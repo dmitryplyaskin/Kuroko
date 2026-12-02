@@ -813,6 +813,8 @@ export const en = {
   'instructions.groupOff': "In an inactive group",
   'instructions.groupSettings': "Settings for “{name}”",
   'instructions.enableSection': "Enable “{name}”",
+  'instructions.copySection': "Make a copy of “{name}”",
+  'instructions.copied': "Created “{name}”",
   'instructions.dragSection': "Move “{name}”",
   'instructions.moved': "Moved “{name}”",
   'instructions.dissolve': "Ungroup",

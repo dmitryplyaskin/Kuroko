@@ -2,7 +2,7 @@ import { DndContext, DragOverlay, PointerSensor, pointerWithin, useDraggable, us
 import { enabledInstructionBlocks, instructionTextLimit, type InstructionGroup, type InstructionSection } from '@kuroko/contracts/instructions';
 import { presetNameLimit, readPresetName } from '@kuroko/contracts/presets';
 import { ActionIcon, Button, Group, Modal, NativeSelect, Switch, TextInput, Tooltip, UnstyledButton } from '@mantine/core';
-import { ArrowDown, ArrowUp, ChevronDown, FileText, Folder, GripVertical, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, Copy, FileText, Folder, GripVertical, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useRef, useState, type ReactNode, type Ref } from 'react';
 import { newLocalId } from '../../shared/browser/id';
 import { useI18n } from '../../shared/i18n/i18n';
@@ -60,6 +60,17 @@ export function InstructionSections({ sections, disabled, onEdit, baseInput, dra
     setAnnouncement(t('instructions.moved', { name: nameOf(section) }));
   }
 
+  function copy(section: InstructionSection) {
+    const copyId = newLocalId();
+    const name = t('realms.copyRecordTitle', { title: nameOf(section) }).slice(0, presetNameLimit).toWellFormed().trimEnd();
+    onEdit({ kind: 'copy', id: section.id, copyId, name });
+    if (section.type === 'group' && collapsed.has(section.id)) {
+      setCollapsed((previous) => new Set([...previous, copyId]));
+    }
+    setAnnouncement(t('instructions.copied', { name }));
+    requestAnimationFrame(() => document.getElementById(`instruction-row-${copyId}`)?.focus());
+  }
+
   function restoreRemoveFocus() {
     const id = removeFocus.current;
     removeFocus.current = null;
@@ -112,32 +123,8 @@ export function InstructionSections({ sections, disabled, onEdit, baseInput, dra
       </div>}
       {section.type !== 'group' && <PromptTextarea scope="chat" label={t(section.type === 'base' ? 'instructions.text' : 'instructions.blockText')}
         ref={section.type === 'base' ? baseInput : undefined} value={section.text} readOnly={disabled}
-        minRows={section.type === 'base' ? 4 : 2} autosize maxRows={20} maxLength={instructionTextLimit} resize="vertical"
+        minRows={section.type === 'base' ? 5 : 3} autosize maxRows={20} maxLength={instructionTextLimit} resize="vertical"
         onChange={(event) => onEdit({ kind: 'update', id: section.id, patch: { text: event.currentTarget.value } })} />}
-      {(up || down || section.type !== 'base') && <div className={classes.fieldActions}>
-        {(up || down) && <ActionIcon.Group>
-          <Tooltip label={t('realms.moveUp')}>
-            <ActionIcon type="button" variant="default" size={36} className={classes.moveButton}
-              aria-disabled={disabled || !up} data-disabled={disabled || !up || undefined}
-              tabIndex={disabled || !up ? -1 : undefined} aria-label={t('realms.moveUp')}
-              onClick={() => { if (!disabled && up) move(section, up); }}>
-              <ArrowUp size={16} aria-hidden="true" />
-            </ActionIcon>
-          </Tooltip>
-          <Tooltip label={t('realms.moveDown')}>
-            <ActionIcon type="button" variant="default" size={36} className={classes.moveButton}
-              aria-disabled={disabled || !down} data-disabled={disabled || !down || undefined}
-              tabIndex={disabled || !down ? -1 : undefined} aria-label={t('realms.moveDown')}
-              onClick={() => { if (!disabled && down) move(section, down); }}>
-              <ArrowDown size={16} aria-hidden="true" />
-            </ActionIcon>
-          </Tooltip>
-        </ActionIcon.Group>}
-        {section.type !== 'base' && <Button type="button" variant="subtle" size="xs" color="var(--kr-danger)"
-          id={`instruction-remove-${section.id}`} className={classes.removeButton} aria-haspopup="dialog"
-          leftSection={<Trash2 size={16} aria-hidden="true" />} disabled={disabled}
-          onClick={(event) => { removeFocus.current = event.currentTarget.id; setRemoving(section); }}>{removeLabel}</Button>}
-      </div>}
     </div>;
 
     return <li key={section.id} className={groupSection ? classes.group : classes.entry} data-instruction-section={section.id}>
@@ -147,18 +134,45 @@ export function InstructionSections({ sections, disabled, onEdit, baseInput, dra
           if (groupExpanded) setCollapsed((previous) => new Set([...previous, section.id]));
           else showGroup(section.id);
         } : toggleEditor}
-        actions={groupSection && <Tooltip label={groupLabel}>
-          <ActionIcon type="button" variant="subtle" className={classes.rowControl} disabled={disabled}
-            aria-label={groupLabel} aria-expanded={editing} aria-controls={editing ? editorId : undefined} onClick={() => {
-              if (groupExpanded) toggleEditor();
-              else {
-                showGroup(section.id);
-                setOpenEditors((previous) => new Set([...previous, section.id]));
-              }
-            }}>
-            <Pencil size={16} aria-hidden="true" />
-          </ActionIcon>
-        </Tooltip>}
+        actions={<>
+          {(up || down) && <ActionIcon.Group>
+            {([{ destination: up, label: t('realms.moveUp'), Icon: ArrowUp },
+              { destination: down, label: t('realms.moveDown'), Icon: ArrowDown }]).map(({ destination, label, Icon }) =>
+              <Tooltip key={label} label={label}>
+                <ActionIcon type="button" variant="subtle" className={classes.rowControl} aria-label={label}
+                  aria-disabled={disabled || !destination} data-disabled={disabled || !destination || undefined}
+                  tabIndex={disabled || !destination ? -1 : undefined}
+                  onClick={() => { if (!disabled && destination) move(section, destination); }}>
+                  <Icon size={16} aria-hidden="true" />
+                </ActionIcon>
+              </Tooltip>)}
+          </ActionIcon.Group>}
+          {groupSection && <Tooltip label={groupLabel}>
+            <ActionIcon type="button" variant="subtle" className={classes.rowControl} disabled={disabled}
+              aria-label={groupLabel} aria-expanded={editing} aria-controls={editing ? editorId : undefined} onClick={() => {
+                if (groupExpanded) toggleEditor();
+                else {
+                  showGroup(section.id);
+                  setOpenEditors((previous) => new Set([...previous, section.id]));
+                }
+              }}>
+              <Pencil size={16} aria-hidden="true" />
+            </ActionIcon>
+          </Tooltip>}
+          <Tooltip label={t('realms.copyRecord')}>
+            <ActionIcon type="button" variant="subtle" className={classes.rowControl} disabled={disabled}
+              aria-label={t('instructions.copySection', { name })} onClick={() => copy(section)}>
+              <Copy size={16} aria-hidden="true" />
+            </ActionIcon>
+          </Tooltip>
+          {section.type !== 'base' && <Tooltip label={removeLabel}>
+            <ActionIcon type="button" variant="subtle" color="var(--kr-danger)" id={`instruction-remove-${section.id}`}
+              aria-label={removeLabel} aria-haspopup="dialog" disabled={disabled}
+              onClick={(event) => { removeFocus.current = event.currentTarget.id; setRemoving(section); }}>
+              <Trash2 size={16} aria-hidden="true" />
+            </ActionIcon>
+          </Tooltip>}
+        </>}
         onEnable={(enabled) => onEdit({ kind: 'update', id: section.id, patch: { enabled } })}
         onMove={(direction) => {
           const destination = direction === 'up' ? up : down;
@@ -214,7 +228,7 @@ export function InstructionSections({ sections, disabled, onEdit, baseInput, dra
       closeButtonProps={{ 'aria-label': t('common.close') }}>
       {removing && <>
         <p>{t(removing.type === 'group' ? 'instructions.dissolveHint' : 'instructions.deleteBlockHint', { name: nameOf(removing) })}</p>
-        <Group justify="flex-end" gap="xs">
+        <Group justify="flex-end" gap="xs" mt="md">
           <Button type="button" variant="default" data-autofocus onClick={() => setRemoving(undefined)}>{t('common.cancel')}</Button>
           <Button type="button" color="red" disabled={disabled} onClick={() => remove(removing)}>
             {t(removing.type === 'group' ? 'instructions.dissolve' : 'instructions.deleteBlock')}
@@ -271,11 +285,13 @@ function SectionRow({ section, name, index, parent, disabled, dragged, expanded,
       </span>
     </UnstyledButton>
     {parent && !parent.enabled && <span className={classes.srOnly} id={`instruction-group-off-${section.id}`}>{t('instructions.groupOff')}</span>}
-    {actions}
-    {base ? <span className={classes.alwaysOn}>{t('instructions.alwaysOn')}</span>
-      : <Switch aria-label={t('instructions.enableSection', { name })} classNames={{ track: classes.switchTrack }}
-        disabled={disabled} checked={section.enabled}
-        onChange={(event) => onEnable(event.currentTarget.checked)} />}
+    <div className={classes.rowActions}>{actions}</div>
+    <div className={classes.rowStatus}>
+      {base ? <span className={classes.alwaysOn}>{t('instructions.alwaysOn')}</span>
+        : <Switch aria-label={t('instructions.enableSection', { name })} classNames={{ track: classes.switchTrack }}
+          disabled={disabled} checked={section.enabled}
+          onChange={(event) => onEnable(event.currentTarget.checked)} />}
+    </div>
     <DropZone id={`before:${section.id}`} position="before" enabled={canDrop} destination={{ groupId: parent?.id, index }} />
     {group && <DropZone id={`inside:${section.id}`} position="inside" enabled={canDrop && canNest}
       destination={{ groupId: section.id, index: section.blocks.length }} />}

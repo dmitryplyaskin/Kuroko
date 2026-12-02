@@ -4,6 +4,7 @@ export type SectionDestination = { groupId?: string; index: number };
 export type InstructionSectionEdit =
   | { kind: 'add'; section: InstructionBlock | InstructionGroup; groupId?: string }
   | { kind: 'update'; id: string; patch: { name?: string; text?: string; enabled?: boolean } }
+  | { kind: 'copy'; id: string; copyId: string; name: string }
   | { kind: 'move'; id: string; destination: SectionDestination }
   | { kind: 'remove'; id: string };
 
@@ -45,13 +46,25 @@ export function editInstructionSections(sections: InstructionSection[], edit: In
     return [{ ...section, blocks: section.blocks.filter(({ id }) => id !== edit.id) }];
   });
 
-  const { groupId, index } = edit.destination;
   const source = sections.find((section): section is InstructionGroup =>
     section.type === 'group' && section.blocks.some(({ id }) => id === edit.id));
   const from = (source?.blocks ?? sections).findIndex(({ id }) => id === edit.id);
   const item = (source?.blocks ?? sections)[from];
+  if (!item) return sections;
+  if (edit.kind === 'copy') {
+    const { copyId: id, name } = edit;
+    if (item.type === 'group') return insert(sections, {
+      ...item, id, name, blocks: item.blocks.map((block, index) => ({ ...block, id: `${id}-${index}` })),
+    }, from + 1);
+    const copy: InstructionBlock = { type: 'block', id, name, text: item.text, enabled: item.type === 'base' || item.enabled };
+    return source ? sections.map((section) =>
+      section === source ? { ...source, blocks: insert(source.blocks, copy, from + 1) } : section)
+      : insert(sections, copy, from + 1);
+  }
+
+  const { groupId, index } = edit.destination;
   const destination = groupId ? findGroup(sections, groupId) : undefined;
-  if (!item || (groupId && (!destination || item.type !== 'block'))) return sections;
+  if (groupId && (!destination || item.type !== 'block')) return sections;
   const position = source === destination && from < index ? index - 1 : index;
   if (source === destination && from === position) return sections;
 

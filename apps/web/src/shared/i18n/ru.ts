@@ -811,6 +811,8 @@ export const ru = {
   'instructions.groupOff': "В выключенной группе",
   'instructions.groupSettings': "Настройки группы «{name}»",
   'instructions.enableSection': "Включить «{name}»",
+  'instructions.copySection': "Создать копию «{name}»",
+  'instructions.copied': "Создана «{name}»",
   'instructions.dragSection': "Переместить «{name}»",
   'instructions.moved': "Позиция «{name}» изменена",
   'instructions.dissolve': "Распустить группу",
