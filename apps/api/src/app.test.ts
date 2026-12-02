@@ -3894,6 +3894,91 @@ test('supports an OpenAI-compatible custom base URL without a key and blocks una
   }
 });
 
+test('uses Custom API keys only for their confirmed origin and keeps legacy secrets through confirmation', async () => {
+  const username = 'custom-key-owner';
+  const owner = accounts.createUser(username, await Bun.password.hash(password, { algorithm: 'argon2id', memoryCost: 8192, timeCost: 1 }))!;
+  const cookie = issueTestSession(username);
+  const origin = 'https://8.8.8.8';
+  const apiKey = 'custom-key-fixture';
+  const name = 'Test connection key';
+  const baseUrl = origin + '/v1';
+  const otherOrigin = origin + ':8443';
+  const add = (address?: string) => request(`${connectionPath}/keys/custom`, {
+    method: 'POST', cookie, body: { name, apiKey, origin: address },
+  });
+  expect((await add()).status).toBe(400);
+  const created = await add(origin + '/v2');
+  expect(created.status).toBe(201);
+  const key = await created.json() as ProviderKey;
+  expect(key).toEqual({ id: expect.any(String), name, provider: 'custom', origin });
+  const presetPath = `${connectionPath}/presets`;
+  const settings = { ...defaultConnectionSettings, model: 'local-model', baseUrl };
+  const save = (url: string) => request(presetPath, { method: 'POST', cookie, body: {
+    provider: 'custom', name: 'Custom connection', keyId: key.id, settings: { ...settings, baseUrl: url },
+  } });
+  expect(await (await save(otherOrigin)).json()).toEqual({ code: 'custom_api_key_origin_mismatch' });
+  const saved = await save(baseUrl);
+  expect(saved.status).toBe(201);
+  const { activePresetId } = await saved.json() as ConnectionState;
+  const confirm = (address: string, currentPassword?: string) => request(`${connectionPath}/keys/custom/${key.id}/origin`, {
+    method: 'PUT', cookie, body: { origin: address, currentPassword },
+  });
+  const models = (url: string) => request(`${connectionPath}/models`, {
+    method: 'POST', cookie, body: { provider: 'custom', keyId: key.id, baseUrl: url },
+  });
+  const generate = () => request(generatePath, { method: 'POST', cookie, body: { messages: greeting } });
+  const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const count = () => request(`/chats/${chat.id}/token-count`, { method: 'POST', cookie, body: { revision: chat.revision, draft: 'Test' } });
+  const encrypted = () => db.query<{ value: Uint8Array }, [number, string]>('SELECT encrypted_value AS value FROM secrets WHERE user_id = ? AND id = ?')
+    .get(owner.id, key.id)?.value;
+  const originalValue = encrypted();
+  expect(originalValue).toBeDefined();
+  const calls: string[] = [];
+  const upstream = mockGeneration((url, init) => {
+    expect(url.origin).toBe(origin);
+    expect(new Headers(init?.headers).get('Authorization')).toBe(`Bearer ${apiKey}`);
+    calls.push(url.pathname);
+    if (url.pathname.endsWith('/models')) return Response.json({ data: [{ id: 'local-model' }] });
+    if (url.pathname.endsWith('/tokenize')) return Response.json({ count: 7 });
+    return Response.json({ choices: [{ message: { role: 'assistant', content: 'Test reply' }, finish_reason: 'stop' }] });
+  });
+  try {
+    // Recreate the unconfirmed metadata of a key carried over from the previous schema.
+    db.run('UPDATE provider_keys SET custom_origin = NULL WHERE id = ?', [key.id]);
+    expect(await (await models(baseUrl)).json()).toEqual({ code: 'custom_api_key_origin_required' });
+    expect(await (await generate()).json()).toEqual({ code: 'custom_api_key_origin_required' });
+    expect(await (await count()).json()).toEqual({ kind: 'unavailable' });
+    expect(calls).toHaveLength(0);
+    expect(await (await confirm(origin)).json()).toEqual({ code: 'current_password_invalid', field: 'currentPassword' });
+    expect(await (await confirm(origin, 'invalid-password')).json()).toEqual({ code: 'current_password_invalid', field: 'currentPassword' });
+    const confirmed = await confirm(origin + '/v2', password);
+    expect(confirmed.status).toBe(200);
+    const metadata = await confirmed.json() as ConnectionState;
+    expect(metadata.keys).toEqual([key]);
+    expect(metadata.presets).toContainEqual(expect.objectContaining({ id: activePresetId, keyId: key.id }));
+    expect(encrypted()).toEqual(originalValue);
+    expect((await confirm(origin, password)).status).toBe(200);
+    expect((await confirm(otherOrigin, password)).status).toBe(409);
+    expect(await (await models(otherOrigin)).json()).toEqual({ code: 'custom_api_key_origin_mismatch' });
+    expect(calls).toHaveLength(0);
+
+    expect(await (await models(origin + '/v2')).json()).toEqual({ models: [{ id: 'local-model' }] });
+    expect((await generate()).status).toBe(200);
+    expect(await (await count()).json()).toMatchObject({ kind: 'provider', inputTokens: 7 });
+    expect(calls).toEqual(['/v2/models', '/v1/chat/completions', '/tokenize']);
+
+    // An older preset can still reference a formerly shared key with a different address.
+    db.run('UPDATE connection_presets SET settings_json = ? WHERE user_id = ? AND id = ?',
+      [JSON.stringify({ ...settings, baseUrl: otherOrigin }), owner.id, activePresetId]);
+    calls.length = 0;
+    expect(await (await generate()).json()).toEqual({ code: 'custom_api_key_origin_mismatch' });
+    expect(await (await count()).json()).toEqual({ kind: 'unavailable' });
+    expect(calls).toHaveLength(0);
+  } finally {
+    upstream.mockRestore();
+  }
+});
+
 test('generates JSON with the active or selected owned preset and applies per-request parameters', async () => {
   const cookie = createTestSession('llm-owner');
   const other = createTestSession('llm-other');

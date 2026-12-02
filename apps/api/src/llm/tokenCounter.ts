@@ -35,6 +35,8 @@ export function createTokenCounter(
 ) {
   const findTokenizer = createOpenRouterTokenizerCatalog(connections.openrouter);
   const loadTokenizer = createHuggingFaceTokenizers(cacheDir);
+  const keyFor = (userId: number, { provider, keyId, baseUrl }: ConnectionPreset) =>
+    keyId ? keys.resolve(userId, provider, keyId, baseUrl).apiKey : undefined;
 
   async function count(userId: number, input: CountInput, signal: AbortSignal): Promise<ChatTokenCount> {
     const settings = presets.find(userId);
@@ -57,7 +59,7 @@ export function createTokenCounter(
       return { kind: 'estimate', inputTokens: 3 + parts.reduce((sum, value) => sum + value, toolTokens),
         draftTokens: input.draft === undefined ? undefined : encode(input.draft), contextTokens: contextTokens ?? undefined };
     }
-    const apiKey = settings.keyId ? keys.getForProvider(userId, provider, settings.keyId)?.trim() : undefined;
+    const apiKey = keyFor(userId, settings);
     const key = isApiKey(apiKey) ? apiKey : '';
     const nativeSignal = AbortSignal.any([signal, AbortSignal.timeout(9_000)]);
 
@@ -145,7 +147,7 @@ export function createTokenCounter(
   async function countOpening(userId: number, opening: LlmAssistantMessage, signal: AbortSignal) {
     const settings = presets.find(userId);
     if (!settings) return;
-    const apiKey = settings.keyId ? keys.getForProvider(userId, settings.provider, settings.keyId)?.trim() : undefined;
+    const apiKey = keyFor(userId, settings);
     if (settings.keyId && !isApiKey(apiKey)) return;
     const count = await beforeAbort(textCounter(settings, apiKey ?? '', signal), signal);
     if (count) return countText(count, assistantText(opening));

@@ -2,8 +2,9 @@ import { errorBody } from '@kuroko/contracts/errors';
 import { isPresetRevision, readPresetName } from '@kuroko/contracts/presets';
 import { Router, type RequestHandler, type Response } from 'express';
 import {
-  isApiKey, isModelId, isProvider, isTokenizerRepo, readConnectionName, readConnectionSettings, readCustomBaseUrl,
+  isApiKey, isModelId, isProvider, isTokenizerRepo, readConnectionName, readConnectionSettings, readCustomApiOrigin, readCustomBaseUrl,
 } from '@kuroko/contracts/connectionSettings';
+import type { PasswordConfirmation } from '../auth/authRouter';
 import type { createConnectionStore } from './connectionStore';
 import type { ProviderConnections } from './providerConnections';
 import { listOpenRouterEndpoints, listProviderModels } from './providerModels';
@@ -13,7 +14,7 @@ import { createPresetRouter, respondToPresetWrite } from '../http/presetRouter';
 const missingKey = errorBody('provider_key_not_found');
 
 export function createConnectionRouter(
-  store: ReturnType<typeof createConnectionStore>, keys: ProviderKeyStore, connections: ProviderConnections,
+  store: ReturnType<typeof createConnectionStore>, keys: ProviderKeyStore, connections: ProviderConnections, passwordConfirmation: PasswordConfirmation,
 ) {
   const router = Router();
   const save: RequestHandler<{ id?: string }> = (request, response) => {
@@ -44,7 +45,10 @@ export function createConnectionRouter(
 
     const userId: number = response.locals.user.id;
     const result = store.save(userId, { ...identity, provider, settings, keyId });
-    if (result === 'missing-key') response.status(404).json(missingKey);
+    if (result === 'provider_key_not_found') response.status(404).json(missingKey);
+    else if (result === 'custom_api_key_origin_required' || result === 'custom_api_key_origin_mismatch') {
+      response.status(422).json(errorBody(result));
+    }
     else respondToPresetWrite(response, result, () => store.read(userId), id ? 200 : 201);
   };
 
@@ -61,13 +65,39 @@ export function createConnectionRouter(
       response.status(400).json(errorBody('provider_key_invalid'));
       return;
     }
+    const origin = provider === 'custom' ? readCustomApiOrigin(request.body?.origin) : undefined;
+    if (provider === 'custom' && !origin) {
+      response.status(400).json(errorBody('custom_api_url_invalid', 'origin'));
+      return;
+    }
 
-    const key = keys.create(response.locals.user.id, provider, name, apiKey);
+    const key = keys.create(response.locals.user.id, provider, name, apiKey, origin);
     if (!key) {
       response.status(409).json(errorBody('provider_key_name_taken'));
       return;
     }
     response.status(201).json(key);
+  });
+
+  router.put('/keys/custom/:id/origin', passwordConfirmation.limitAttempts, async (request, response) => {
+    const { id } = request.params;
+    if (!isIdentifier(id)) {
+      response.status(404).json(missingKey);
+      return;
+    }
+    const origin = readCustomApiOrigin(request.body?.origin);
+    if (!origin) {
+      response.status(400).json(errorBody('custom_api_url_invalid', 'origin'));
+      return;
+    }
+    const authorized = await passwordConfirmation.verify(request, response);
+    if (!authorized) return;
+    const userId: number = response.locals.user.id;
+    const result = keys.confirmOrigin(userId, id, origin, authorized);
+    if (result === 'auth_required') response.status(401).json(errorBody(result));
+    else if (result === 'provider_key_not_found') response.status(404).json(missingKey);
+    else if (result === 'custom_api_key_origin_mismatch') response.status(409).json(errorBody(result));
+    else response.json(store.read(userId));
   });
 
   router.delete('/keys/:provider/:id', (request, response) => {
@@ -83,8 +113,9 @@ export function createConnectionRouter(
   router.post('/models', async (request, response) => {
     const provider: unknown = request.body?.provider;
     const keyId: unknown = request.body?.keyId;
+    const id = isIdentifier(keyId) ? keyId : undefined;
     const anonymous = provider === 'custom' && (keyId === null || keyId === '');
-    if (!isProvider(provider) || (!anonymous && !isIdentifier(keyId))) {
+    if (!isProvider(provider) || (!anonymous && !id)) {
       response.status(400).json(errorBody('model_catalog_selection_invalid'));
       return;
     }
@@ -94,11 +125,12 @@ export function createConnectionRouter(
       return;
     }
 
-    const apiKey = anonymous ? '' : isIdentifier(keyId) ? keys.getForProvider(response.locals.user.id, provider, keyId)?.trim() : undefined;
-    if (apiKey === undefined) {
-      response.status(404).json(missingKey);
+    const auth = id ? keys.resolve(response.locals.user.id, provider, id, baseUrl) : { apiKey: '' };
+    if (auth.code) {
+      response.status(auth.code === 'provider_key_not_found' ? 404 : 422).json(errorBody(auth.code));
       return;
     }
+    const { apiKey } = auth;
     if (!anonymous && !isApiKey(apiKey)) {
       response.status(400).json(errorBody('model_catalog_key_invalid'));
       return;

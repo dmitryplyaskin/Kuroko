@@ -76,7 +76,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   const worldSearchSettings = createWorldSearchSettingsStore(db, keys);
   const semantic = createWorldSearchManager(db, realms.find, worldSearchSettings, keys, worldSearch?.services ?? readWorldSearchServices({}));
   if (worldSearch) semantic.start(worldSearch.signal);
-  const { router: authRouter, requireUser } = createAuthRouter(createAccountStore(db), secureCookie, semantic.requestCleanup);
+  const { router: authRouter, requireUser, passwordConfirmation } = createAuthRouter(createAccountStore(db), secureCookie, semantic.requestCleanup);
   const plugins = createServerPluginRuntime(db, vaultKey, {
     findChat: chats.find,
     renderChatTemplate: (userId, chat, template, variables) => chatTemplate(userId, chat, variables).render(template),
@@ -152,7 +152,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   router.use('/settings/chat', requireUser, createChatSettingsRouter(createChatSettingsStore(db)));
   router.use('/settings/tools', requireUser, createToolsRouter(tools, presets.listPresets));
   router.use('/settings/workers', requireUser, createWorkerSettingsRouter(workers, presets));
-  router.use('/settings/connection', requireUser, createConnectionRouter(presets, keys, connections));
+  router.use('/settings/connection', requireUser, createConnectionRouter(presets, keys, connections, passwordConfirmation));
   router.use('/settings/embeddings', requireUser, createWorldSearchSettingsRouter(worldSearchSettings, semantic, keys));
 
   return { router, plugins };

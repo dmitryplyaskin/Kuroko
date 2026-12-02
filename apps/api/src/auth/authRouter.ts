@@ -166,8 +166,18 @@ export function createAuthRouter(accounts: ReturnType<typeof createAccountStore>
     response.clearCookie(cookieName, cookieOptions).status(204).end();
   });
 
-  return { router, requireUser };
+  return { router, requireUser, passwordConfirmation: {
+    limitAttempts,
+    async verify(request: Request, response: Response) {
+      const { id }: User = response.locals.user;
+      const sessionHash: string = response.locals.sessionHash;
+      const passwordHash = await confirmPassword(id, request.body?.currentPassword, response);
+      if (passwordHash) return () => accounts.verifiedSessionStillActive(id, sessionHash, passwordHash);
+    },
+  } };
 }
+
+export type PasswordConfirmation = ReturnType<typeof createAuthRouter>['passwordConfirmation'];
 
 function matchesAccount(request: Request, user: User) {
   // A browser tab may still show an old account after another tab changes the session cookie.

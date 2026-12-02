@@ -2,7 +2,7 @@ import { useI18n } from '../../shared/i18n/i18n';
 import { ActionIcon, Autocomplete, Button, NativeSelect, NumberInput, TextInput, Tooltip } from '@mantine/core';
 import { ChevronDown, KeyRound } from 'lucide-react';
 import { useUnit } from 'effector-react';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useId, useRef } from 'react';
 import {
   connectionParameterRanges, customUrlLimit, isConnectionChoice, isModelId, isOptionalConnectionNumber, isProvider, isTokenizerRepo, providers, readCustomBaseUrl,
   type ConnectionNumericField,
@@ -34,7 +34,8 @@ export default function ConnectionSettings() {
     endpoints: $openRouterEndpoints, loadEndpoints: connectionEndpointsRequested,
     closeTab: connectionTabClosed, keyManagerOpen: $keyManagerOpen, openKeyManager: keyManagerOpened, dismissKeyManager: keyManagerClosed,
   });
-  const { draft, keyId, providerKeys } = selection;
+  const { draft, keyId, providerKeys, keyOriginIssue } = selection;
+  const keyIssueId = useId();
   const keyManagerTrigger = useRef<HTMLButtonElement>(null);
 
   const closeKeyManager = useCallback(() => {
@@ -112,7 +113,7 @@ export default function ConnectionSettings() {
     <>
       <div className={classes['connection-preset']}>
         <PresetControls presets={load.data.presets} selectedId={load.data.activePresetId} disabled={saving || keyPending}
-          saveDisabled={loadingModels || loadingEndpoints} hasUnsavedChanges={dirty} model={connectionPresetControls} />
+          saveDisabled={loadingModels || loadingEndpoints || Boolean(keyOriginIssue)} hasUnsavedChanges={dirty} model={connectionPresetControls} />
       </div>
       <div className={classes['connection-columns']}>
         <fieldset className={['field-group', classes['connection-group']].join(' ')} disabled={saving}>
@@ -130,6 +131,7 @@ export default function ConnectionSettings() {
           )}
           <div className={classes['connection-key-control']}>
             <NativeSelect label={t('common.apiKey')} value={keyId} data={keyOptions}
+              aria-invalid={Boolean(keyOriginIssue) || undefined} aria-describedby={keyOriginIssue ? keyIssueId : undefined}
               onChange={(event) => updateDraft({ keyId: event.currentTarget.value })} />
             <Tooltip label={t('connection.providerKeys', { provider: providerLabel })} events={{ hover: true, focus: true, touch: false }}>
               <ActionIcon ref={keyManagerTrigger} type="button" variant="default" size={44} aria-label={t('connection.manageKeys', { provider: providerLabel })}
@@ -137,6 +139,7 @@ export default function ConnectionSettings() {
                 <KeyRound size={19} aria-hidden="true" />
               </ActionIcon>
             </Tooltip>
+            {keyOriginIssue && <p id={keyIssueId} role="alert" className={classes['connection-error']}>{t(`error.${keyOriginIssue}`)}</p>}
           </div>
           <Autocomplete label={t('common.model')} required description={models.length
             ? t('connection.modelListHint') : t('connection.modelIdHint')}
@@ -147,7 +150,7 @@ export default function ConnectionSettings() {
             onChange={(value) => updateDraft({ model: value })} />
           {modelLimits && <p className={classes['connection-hint']}>{t('connection.modelLimits', { limits: modelLimits })}</p>}
           <div className={classes['connection-catalog']}>
-            <Button type="button" variant="default" loading={loadingModels} onClick={loadModels}>
+            <Button type="button" variant="default" loading={loadingModels} disabled={Boolean(keyOriginIssue)} onClick={loadModels}>
               {models.length ? t('connection.refreshModels') : t('connection.loadModels')}
             </Button>
             {catalog.status === 'error' && <p className={classes['connection-error']} role="alert">{t(`error.${catalog.code}`)}</p>}
@@ -217,7 +220,7 @@ export default function ConnectionSettings() {
       </div>
 
       {keyManagerOpen && (
-        <ProviderKeysDialog provider={provider} keys={providerKeys} onClose={closeKeyManager} />
+        <ProviderKeysDialog provider={provider} keys={providerKeys} baseUrl={draft.baseUrl} selectedId={keyId} onClose={closeKeyManager} />
       )}
     </>
   );

@@ -51,16 +51,19 @@ export function createConnectionStore(db: Database, keys: ProviderKeyStore) {
   const save = db.transaction((userId: number, input: PresetWrite) => {
     const { id, provider, settings, keyId } = input;
     const json = JSON.stringify(settings);
+    let repeated = false;
     if (id !== undefined) {
       const current = find.get(userId, id);
       if (!current) return 'missing-preset';
       if (input.revision !== current.revision) {
-        const repeated = input.revision + 1 === current.revision && current.provider === provider &&
+        repeated = input.revision + 1 === current.revision && current.provider === provider &&
           current.settings_json === json && current.key_id === keyId;
-        return repeated ? 'saved' : 'conflict';
+        if (!repeated) return 'conflict';
       }
     } else if (findByName.get(userId, input.name)) return 'duplicate';
-    if (keyId && !keys.has(userId, provider, keyId)) return 'missing-key';
+    const keyIssue = keyId && keys.issue(userId, provider, keyId, settings.baseUrl);
+    if (keyIssue) return keyIssue;
+    if (repeated) return 'saved';
 
     deactivate.run(userId);
     if (id !== undefined) update.run(provider, json, keyId, userId, id);

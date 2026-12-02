@@ -1,6 +1,8 @@
 import { attach, combine, createEffect, createEvent, createStore, sample, type StoreValue } from 'effector';
 import {
-  isApiKey, readConnectionName, type ConnectionState, type Provider, type ProviderKey, type SaveConnectionPreset, type UpdateConnectionPreset,
+  customKeyOriginIssue, isApiKey, readConnectionName, readCustomApiOrigin,
+  type ConfirmProviderKeyOrigin, type ConnectionState, type CreateProviderKey, type Provider, type ProviderKey,
+  type SaveConnectionPreset, type UpdateConnectionPreset,
 } from '@kuroko/contracts/connectionSettings';
 import { openRouterReasoningFields, providerSamplingFields } from '@kuroko/contracts/generationSettings';
 import { readPresetName, type PresetAction, type PresetManagementAction } from '@kuroko/contracts/presets';
@@ -14,16 +16,18 @@ import { $modelCatalog, $openRouterEndpoints, catalogInvalidated, catalogRequest
 
 type Page = { session: ActiveSession; controller: AbortController };
 type LoadState = { status: 'loading' } | { status: 'error'; code: ErrorCode } | { status: 'ready'; data: ConnectionState };
-type KeySubmission = { status: 'idle' | 'added' | 'removed' } | { status: 'error'; code: ErrorCode };
+type KeySubmission = { status: 'idle' | 'added' | 'removed' | 'confirmed' } | { status: 'error'; code: ErrorCode };
 type KeyAction = { kind: 'deleteKey'; id: string }
-  | { kind: 'addKey'; name: FormDataEntryValue | null; apiKey: FormDataEntryValue | null };
+  | { kind: 'addKey'; name: FormDataEntryValue | null; apiKey: FormDataEntryValue | null; origin?: FormDataEntryValue | null }
+  | { kind: 'confirmKeyOrigin'; id: string; origin: FormDataEntryValue | null; currentPassword: FormDataEntryValue | null };
 type Mutation = ({ kind: 'savePreset' } & ({
   id?: never; preset: SaveConnectionPreset;
 } | {
   id: string; preset: UpdateConnectionPreset;
 }))
   | { kind: 'managePreset'; action: PresetManagementAction }
-  | { kind: 'addKey'; provider: Provider; presetId: string; name: string; apiKey: string }
+  | { kind: 'addKey'; provider: Provider; presetId: string; key: CreateProviderKey }
+  | { kind: 'confirmKeyOrigin'; id: string; confirmation: ConfirmProviderKeyOrigin }
   | { kind: 'deleteKey'; provider: Provider; id: string };
 type MutationRequest = { page: Page; mutation: Mutation; editorVersion: number; draftSnapshot?: ConnectionDraft | null };
 
@@ -40,6 +44,8 @@ export const keyManagerOpened = createEvent();
 export const keyManagerClosed = createEvent();
 export const keyDeleteOpened = createEvent<ProviderKey>();
 export const keyDeleteClosed = createEvent();
+export const keyOriginOpened = createEvent<ProviderKey>();
+export const keyOriginClosed = createEvent();
 export const keyErrorCleared = createEvent();
 
 const $page = createStore<Page | null>(null);
@@ -75,20 +81,23 @@ export const mutateConnectionFx = createEffect(async ({ page, mutation }: Mutati
     case 'addKey':
       return {
         kind: mutation.kind, presetId: mutation.presetId,
-        key: await connectionApi.addKey(session, mutation.provider, mutation.name, mutation.apiKey),
+        key: await connectionApi.addKey(session, mutation.provider, mutation.key),
       };
+    case 'confirmKeyOrigin':
+      return { kind: mutation.kind, state: await connectionApi.confirmKeyOrigin(session, mutation.id, mutation.confirmation) };
     case 'deleteKey':
       return { kind: mutation.kind, state: await connectionApi.deleteKey(session, mutation.provider, mutation.id) };
   }
 });
 
 type PendingMutation = { page: Page; kind: Mutation['kind'] };
+const isKeyMutation = (kind?: Mutation['kind']) => kind === 'addKey' || kind === 'deleteKey' || kind === 'confirmKeyOrigin';
 const $mutation = createStore<PendingMutation | null>(null)
   .on(mutateConnectionFx, (_, { page, mutation }) => ({ page, kind: mutation.kind }))
   .on(mutateConnectionFx.finally, (current, { params }) => current?.page === params.page ? null : current)
   .reset(sessionEnded);
 export const $presetPending = $mutation.map((mutation) => mutation?.kind === 'savePreset' || mutation?.kind === 'managePreset');
-export const $keyPending = $mutation.map((mutation) => mutation?.kind === 'addKey' || mutation?.kind === 'deleteKey');
+export const $keyPending = $mutation.map((mutation) => isKeyMutation(mutation?.kind));
 
 const connectionLoadDone = inActiveSession(loadConnectionFx.done, ({ session }) => session);
 const connectionLoadFailed = inActiveSession(loadConnectionFx.fail, ({ session }) => session);
@@ -169,10 +178,12 @@ const $draftBaseline = createStore<ConnectionDraft | null>(null).reset(sessionEn
 const $draft = combine($editedDraft, $activePreset, (edited, preset) => edited ?? createDraft(preset ?? undefined));
 const $providerKeys = combine($data, $draft, (data, draft) => data?.keys.filter(({ provider }) => provider === draft.provider) ?? []);
 const $keyId = combine($draft, $providerKeys, (draft, keys) => keys.some(({ id }) => id === draft.keyId) ? draft.keyId : '');
+const $keyOriginIssue = combine($draft, $providerKeys, $keyId, (draft, keys, keyId) =>
+  draft.provider === 'custom' && keyId ? customKeyOriginIssue(keys.find(({ id }) => id === keyId)?.origin, draft.baseUrl) : undefined);
 
 export const $connectionSelection = combine({
   presetId: $presetId, activePreset: $activePreset, draft: $draft,
-  providerKeys: $providerKeys, keyId: $keyId,
+  providerKeys: $providerKeys, keyId: $keyId, keyOriginIssue: $keyOriginIssue,
 });
 
 const providerChanged = sample({
@@ -212,7 +223,8 @@ const draftChanged = sample({
 const keyAppliedToDraft = sample({
   clock: editorMutationDone,
   source: $connectionSelection,
-  filter: ({ presetId, draft }, result) => result.kind === 'addKey' && result.presetId === presetId && result.key.provider === draft.provider,
+  filter: ({ presetId, draft }, result) => result.kind === 'addKey' && result.presetId === presetId && result.key.provider === draft.provider &&
+    (draft.provider !== 'custom' || !customKeyOriginIssue(result.key.origin, draft.baseUrl)),
   fn: ({ draft }, result) => ({ baseline: draft, draft: { ...draft, keyId: result.kind === 'addKey' ? result.key.id : draft.keyId } }),
 });
 
@@ -242,7 +254,7 @@ sample({ clock: draftChanged, filter: ({ resetCatalog }) => resetCatalog, target
 sample({ clock: draftChanged, filter: ({ resetEndpoints }) => resetEndpoints, target: endpointsInvalidated });
 sample({
   clock: editorMutationDone,
-  filter: (result) => result.kind === 'addKey' || result.kind === 'deleteKey',
+  filter: (result) => isKeyMutation(result.kind),
   target: [catalogInvalidated, endpointsInvalidated],
 });
 
@@ -258,6 +270,7 @@ export const connectionPresetChangeFx = attach({
     let mutation: Mutation;
     if (action.kind === 'create' || action.kind === 'update') {
       if (catalog.status === 'loading' || endpoints.status === 'loading') return false;
+      if (selection.keyOriginIssue) throw new ApiError(422, selection.keyOriginIssue);
       const { draft, keyId } = selection;
       const model = catalog.status === 'ready' ? catalog.models.find(({ id }) => id === draft.model.trim()) : undefined;
       const endpoint = endpoints.status === 'ready' ? endpoints.endpoints.find(({ tag }) => tag === draft.openrouterProvider) : undefined;
@@ -284,7 +297,7 @@ export const connectionPresetControls = createPresetControlsModel(connectionPres
 sample({
   clock: connectionModelsRequested,
   source: $actionContext,
-  filter: ({ page, pending, load }) => page !== null && !pending && load.status === 'ready',
+  filter: ({ page, pending, load, selection }) => page !== null && !pending && load.status === 'ready' && !selection.keyOriginIssue,
   fn: ({ page, selection: { draft, keyId } }) => ({
     session: page!.session, provider: draft.provider, keyId, baseUrl: draft.provider === 'custom' ? draft.baseUrl.trim() : undefined,
   }),
@@ -307,7 +320,18 @@ function prepareAction({ draft, presetId }: StoreValue<typeof $connectionSelecti
       if (!name || !isApiKey(apiKey) || name.includes(apiKey)) {
         return { code: 'provider_key_invalid' };
       }
-      return { mutation: { kind: action.kind, provider: draft.provider, presetId, name, apiKey } };
+      const origin = draft.provider === 'custom' ? readCustomApiOrigin(action.origin) : undefined;
+      if (draft.provider === 'custom' && !origin) return { code: 'custom_api_url_invalid' };
+      return { mutation: { kind: action.kind, provider: draft.provider, presetId, key: { name, apiKey, origin } } };
+    }
+    case 'confirmKeyOrigin': {
+      const origin = readCustomApiOrigin(action.origin);
+      const { currentPassword } = action;
+      if (!origin) return { code: 'custom_api_url_invalid' };
+      if (typeof currentPassword !== 'string' || !currentPassword || currentPassword.length > 128) {
+        return { code: 'current_password_invalid' };
+      }
+      return { mutation: { kind: action.kind, id: action.id, confirmation: { origin, currentPassword } } };
     }
     case 'deleteKey':
       return { mutation: { kind: action.kind, provider: draft.provider, id: action.id } };
@@ -320,6 +344,8 @@ const actionPrepared = sample({
   filter: ({ page, pending, load, selection }, action) => {
     if (!page || pending || load.status !== 'ready') return false;
     if (action.kind === 'deleteKey') return selection.providerKeys.some(({ id }) => id === action.id);
+    if (action.kind === 'confirmKeyOrigin') return selection.draft.provider === 'custom' &&
+      selection.providerKeys.some(({ id, origin }) => id === action.id && !origin);
     return true;
   },
   fn: ({ page, selection, editorVersion }, action) => ({ page: page!, editorVersion, result: prepareAction(selection, action) }),
@@ -334,14 +360,15 @@ export const $keySubmission = createStore<KeySubmission>({ status: 'idle' })
   .on(editorMutationDone, (current, result) => {
     if (result.kind === 'addKey') return { status: 'added' };
     if (result.kind === 'deleteKey') return { status: 'removed' };
+    if (result.kind === 'confirmKeyOrigin') return { status: 'confirmed' };
     return current;
   })
-  .on(mutationFailed, (current, { kind, code }) => kind === 'addKey' || kind === 'deleteKey'
+  .on(mutationFailed, (current, { kind, code }) => isKeyMutation(kind)
     ? { status: 'error', code } : current)
-  .on(mutateConnectionFx, (current, { mutation }) => mutation.kind === 'addKey' || mutation.kind === 'deleteKey'
+  .on(mutateConnectionFx, (current, { mutation }) => isKeyMutation(mutation.kind)
     ? { status: 'idle' } : current)
   .on(keyErrorCleared, (current) => current.status === 'error' ? { status: 'idle' } : current)
-  .reset(keyManagerOpened, keyDeleteOpened, editorReset);
+  .reset(keyManagerOpened, keyDeleteOpened, keyOriginOpened, editorReset);
 
 export const $keyManagerOpen = createStore(false)
   .on(keyManagerOpened, () => true)
@@ -352,3 +379,8 @@ export const $keyBeingDeleted = createStore<ProviderKey | null>(null)
   .on(keyDeleteOpened, (_, key) => key)
   .on(mutationDone, (key, result) => result.kind === 'deleteKey' ? null : key)
   .reset(keyManagerOpened, keyManagerClosed, keyDeleteClosed, editorReset);
+
+export const $keyBeingConfirmed = createStore<ProviderKey | null>(null)
+  .on(keyOriginOpened, (_, key) => key)
+  .on(editorMutationDone, (key, result) => result.kind === 'confirmKeyOrigin' ? null : key)
+  .reset(keyManagerOpened, keyManagerClosed, keyOriginClosed, editorReset);

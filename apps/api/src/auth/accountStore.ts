@@ -63,6 +63,7 @@ export function createAccountStore(db: Database) {
     findSessionUser: (tokenHash: string) => findSessionUser.get(tokenHash, Date.now()),
     deleteSession: (tokenHash: string) => deleteSession.run(tokenHash),
     issueSession: issueSession.immediate,
+    verifiedSessionStillActive,
     changePassword: changePassword.immediate,
     deleteAccount: deleteAccount.immediate,
   };

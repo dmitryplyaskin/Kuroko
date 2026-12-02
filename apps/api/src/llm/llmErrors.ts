@@ -11,6 +11,8 @@ const errors = {
   provider_unavailable: 502,
   provider_protocol: 502,
   custom_api_address_blocked: 422,
+  custom_api_key_origin_required: 422,
+  custom_api_key_origin_mismatch: 422,
   timeout: 504,
   internal_error: 500,
 } as const satisfies Record<LlmErrorCode, number>;

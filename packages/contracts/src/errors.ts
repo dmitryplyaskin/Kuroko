@@ -1,6 +1,7 @@
 export const llmErrorCodes = [
   'invalid_request', 'missing_preset', 'missing_key', 'provider_rejected', 'provider_rate_limit',
   'provider_unavailable', 'provider_protocol', 'custom_api_address_blocked', 'payload_too_large', 'timeout', 'internal_error',
+  'custom_api_key_origin_required', 'custom_api_key_origin_mismatch',
 ] as const;
 
 export const apiErrorCodes = [

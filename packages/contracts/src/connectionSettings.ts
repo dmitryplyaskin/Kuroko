@@ -35,7 +35,9 @@ export type ConnectionSettings = ConnectionParameters & {
 export type SaveConnectionPreset = { name: string; provider: Provider; settings: ConnectionSettings; keyId: string | null };
 export type UpdateConnectionPreset = Omit<SaveConnectionPreset, 'name'> & { revision: number };
 export type ConnectionPreset = ConnectionSettings & Preset & Pick<UpdateConnectionPreset, 'provider' | 'keyId' | 'revision'>;
-export type ProviderKey = { id: string; name: string; provider: Provider };
+export type ProviderKey = { id: string; name: string; provider: Provider; origin?: string | null };
+export type CreateProviderKey = { name: string; apiKey: string; origin?: string };
+export type ConfirmProviderKeyOrigin = { origin: string; currentPassword: string };
 export type ConnectionState = {
   activePresetId: string | null;
   presets: ConnectionPreset[];
@@ -59,6 +61,16 @@ export function readCustomBaseUrl(value: unknown): string | undefined {
     url.username || url.password || url.href.includes('?') || url.href.includes('#')) return;
   const base = `${url.origin}${url.pathname.replace(/\/+$/, '').replace(/\/chat\/completions$/, '')}/`;
   if (base.length <= customUrlLimit) return base;
+}
+
+export function readCustomApiOrigin(value: unknown): string | undefined {
+  const baseUrl = readCustomBaseUrl(value);
+  return baseUrl ? new URL(baseUrl).origin : undefined;
+}
+
+export function customKeyOriginIssue(origin: string | null | undefined, baseUrl: unknown) {
+  if (!origin) return 'custom_api_key_origin_required' as const;
+  if (readCustomApiOrigin(baseUrl) !== origin) return 'custom_api_key_origin_mismatch' as const;
 }
 
 export function isOpenRouterProvider(value: unknown): value is string {

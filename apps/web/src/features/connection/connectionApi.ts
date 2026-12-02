@@ -1,4 +1,5 @@
-import type { ConnectionState, OpenRouterEndpoint, Provider, ProviderKey, ProviderModel, SaveConnectionPreset, UpdateConnectionPreset } from '@kuroko/contracts/connectionSettings';
+import type { ConfirmProviderKeyOrigin, ConnectionState, CreateProviderKey, OpenRouterEndpoint, Provider, ProviderKey, ProviderModel,
+  SaveConnectionPreset, UpdateConnectionPreset } from '@kuroko/contracts/connectionSettings';
 import type { PresetManagementAction } from '@kuroko/contracts/presets';
 import type { ActiveSession } from '../../platform/session/model';
 import { sessionRequest } from '../../platform/session/request';
@@ -20,8 +21,10 @@ export const connectionApi = {
     sessionRequest<{ models: ProviderModel[] }>(session, `${path}/models`, { method: 'POST', body: { provider, keyId, baseUrl }, signal }),
   endpoints: (session: ActiveSession, model: string, keyId: string, signal: AbortSignal) =>
     sessionRequest<{ endpoints: OpenRouterEndpoint[] }>(session, `${path}/openrouter/endpoints`, { method: 'POST', body: { model, keyId }, signal }),
-  addKey: (session: ActiveSession, provider: Provider, name: string, apiKey: string) =>
-    sessionRequest<ProviderKey>(session, keysPath(provider), { method: 'POST', body: { name, apiKey } }),
+  addKey: (session: ActiveSession, provider: Provider, key: CreateProviderKey) =>
+    sessionRequest<ProviderKey>(session, keysPath(provider), { method: 'POST', body: key }),
+  confirmKeyOrigin: (session: ActiveSession, id: string, confirmation: ConfirmProviderKeyOrigin) =>
+    sessionRequest<ConnectionState>(session, `${keysPath('custom')}/${encodeURIComponent(id)}/origin`, { method: 'PUT', body: confirmation }),
   deleteKey: (session: ActiveSession, provider: Provider, id: string) =>
     sessionRequest<ConnectionState>(session, `${keysPath(provider)}/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };

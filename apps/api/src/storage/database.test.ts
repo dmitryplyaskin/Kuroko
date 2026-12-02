@@ -53,7 +53,7 @@ test.each(['trigger', 'job_trigger'])('keeps scene jobs when migrating the versi
     }
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 50 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 51 });
       expect(migrated.query('SELECT chat_id, source_key, message_count, run_at, job_trigger FROM worker_jobs').all())
         .toEqual([{ chat_id: 'chat', source_key: 'source', message_count: 1, run_at: 123, job_trigger: 'beforeReply' }]);
     } finally {
@@ -100,7 +100,7 @@ test.each(['legacy', 'current'] as const)('upgrades the %s version 44 translatio
 
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 50 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 51 });
       expect(migrated.query('SELECT chat_id, source_key FROM translation_cache').all())
         .toEqual(layout === 'legacy' ? [] : [{ chat_id: 'chat', source_key: 'linked' }]);
       expect(migrated.query("SELECT json_extract(messages_json, '$[0].modelText') AS text FROM chats").get()).toEqual({ text: 'I open the door' });
@@ -142,7 +142,7 @@ test.each(['early', 'current'] as const)('upgrades the %s version 46 server plug
     db.exec('PRAGMA user_version = 46');
 
     migrateDatabase(db, vaultKey);
-    expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 50 });
+    expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 51 });
     const catalog = createServerPluginCatalog(db);
     expect(catalog.list()).toMatchObject([{ id, digest: current.digest, version: current.version, previous_digest: previous.digest,
       last_good_digest: previous.digest, enabled: 0 }]);
@@ -169,7 +169,7 @@ test('upgrades a version 47 database with an installed JavaScript plugin', () =>
       PRAGMA user_version = 47;
     `);
     migrateDatabase(db, vaultKey);
-    expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 50 });
+    expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 51 });
     expect(db.query('SELECT id, code, sha256, locale FROM frontend_plugins').get())
       .toEqual({ id: 'example.legacy', code: 'export {}', sha256: 'checksum', locale: null });
   } finally {
@@ -377,7 +377,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
 
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 50 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 51 });
       expect(migrated.query('SELECT * FROM chat_author_avatars').all()).toEqual([]);
       const personas = createPersonaStore(migrated);
       expect(personas.selection(1)).toEqual({ id: null });
@@ -436,6 +436,30 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
     }
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('preserves the encrypted value of a version 50 Custom API key while requiring address confirmation', () => {
+  const vaultKey = randomBytes(32);
+  const db = openDatabase(':memory:', vaultKey);
+  const id = 'legacy-custom-id';
+  const encrypted = encryptSecret(vaultKey, 1, id, 'legacy-key-fixture');
+  try {
+    db.exec(`
+      ALTER TABLE provider_keys DROP COLUMN custom_origin;
+      PRAGMA user_version = 50;
+      INSERT INTO users (id, username, username_key, password_hash) VALUES (1, 'Legacy', 'legacy', 'fixture-hash');
+    `);
+    db.run('INSERT INTO secrets (id, user_id, name, encrypted_value, created_at) VALUES (?, 1, ?, ?, 1)', [id, 'Legacy', encrypted]);
+    db.run("INSERT INTO provider_keys (id, secret_id, provider) VALUES (?, ?, 'custom')", [id, id]);
+    migrateDatabase(db, vaultKey);
+    const keys = createProviderKeyStore(db, vaultKey);
+    expect(keys.list(1)).toEqual([{ id, name: 'Legacy', provider: 'custom', origin: null }]);
+    expect(keys.resolve(1, 'custom', id, 'https://example.com/v1')).toEqual({ code: 'custom_api_key_origin_required' });
+    expect(Buffer.from(db.query<{ encrypted_value: Uint8Array }, [string]>('SELECT encrypted_value FROM secrets WHERE id = ?')
+      .get(id)!.encrypted_value).equals(encrypted)).toBe(true);
+  } finally {
+    db.close();
   }
 });
 

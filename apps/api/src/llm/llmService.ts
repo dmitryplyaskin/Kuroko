@@ -25,7 +25,9 @@ export function createLlmService(
       if (!preset) throw new LlmError('missing_preset');
       const { id, provider } = preset;
       validateParameterOverrides(provider, request.parameters);
-      const apiKey = preset.keyId ? keys.getForProvider(userId, provider, preset.keyId)?.trim() : undefined;
+      const auth = preset.keyId ? keys.resolve(userId, provider, preset.keyId, preset.baseUrl) : undefined;
+      if (auth?.code && auth.code !== 'provider_key_not_found') throw new LlmError(auth.code);
+      const apiKey = auth?.apiKey;
       if ((provider !== 'custom' || preset.keyId) && !isApiKey(apiKey)) throw new LlmError('missing_key');
       if (provider === 'custom' && !preset.baseUrl) throw new LlmError('invalid_request');
 
