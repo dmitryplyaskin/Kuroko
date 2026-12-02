@@ -110,7 +110,8 @@ export function createPromptRenderer(
       };
     }
 
-    function evaluate(text: string, vars: WorldFields, currentWorld: () => WorldFields | null, readPersona = readActivePersona, character?: string) {
+    function evaluate(text: string, vars: WorldFields, currentWorld: () => WorldFields | null, readPersona = readActivePersona,
+      character?: string, outputLimit = 64_000) {
       return withEngine((engine) => {
         engine.addFunction('clamp', clamp);
         engine.addFunction('world', (id?: unknown, startId?: unknown, personaId?: unknown) => {
@@ -126,7 +127,7 @@ export function createPromptRenderer(
         const persona = readPersona();
         const result = engine.renderStr(text, { ...context, vars, persona, user: persona?.name ?? '',
           ...(character !== undefined && { char: character }) });
-        if (result.length > 64_000) throw new PromptTemplateError();
+        if (result.length > outputLimit) throw new PromptTemplateError();
         return result;
       });
     }
@@ -245,10 +246,10 @@ export function createPromptRenderer(
       return world;
     }
 
-    function readText(text: string): string {
+    function readText(text: string, { outputLimit }: { outputLimit?: number } = {}): string {
       if (!hasTemplateSyntax(text)) return text;
       const world = currentWorld();
-      return evaluate(text, currentVariables().fields(), currentWorld, undefined, world ? worldCharacters.get(world) : undefined);
+      return evaluate(text, currentVariables().fields(), currentWorld, undefined, world ? worldCharacters.get(world) : undefined, outputLimit);
     }
 
     return Object.assign(readText, { variables: () => currentVariables().list() });

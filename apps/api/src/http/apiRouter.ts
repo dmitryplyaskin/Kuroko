@@ -3,6 +3,7 @@ import { builtinServerPlugins } from '../plugins/builtins';
 import { createServerPluginRuntime, type ServerPluginOptions } from '../plugins/runtime';
 import { createFrontendPluginRouter } from '../plugins/frontendRouter';
 import type { SavedChat } from '@kuroko/contracts/chat';
+import { instructionPresetRequestByteLimit } from '@kuroko/contracts/instructions';
 import { personaRequestByteLimit } from '@kuroko/contracts/personas';
 import { realmRequestByteLimit } from '@kuroko/contracts/realms';
 import { toolDeclarations } from '@kuroko/tool-runtime';
@@ -139,6 +140,8 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   router.use('/realms', requireUser, json({ limit: realmRequestByteLimit }), createRealmRouter(realms, personas.find, semantic));
   router.use('/personas', requireUser, json({ limit: personaRequestByteLimit }), createPersonaRouter(personas, personaBindings, renderPrompt));
   router.use('/frontend-plugins', json({ limit: '3mb' }), createFrontendPluginRouter(db, pluginPolicy, requireUser, plugins));
+  router.use('/settings/instructions', requireUser, json({ limit: instructionPresetRequestByteLimit }),
+    createInstructionRouter(instructions, chats.find, realms.find, renderPrompt, preparePrompt));
   router.use(json({ limit: '128kb' }));
   router.get('/health', (_request, response) => {
     response.json({ status: 'ok' });
@@ -146,7 +149,6 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   router.use('/auth', authRouter);
   router.use('/agents', requireUser, createAgentsRouter(agents, worldExists, renderPrompt));
   router.use('/settings/chat', requireUser, createChatSettingsRouter(createChatSettingsStore(db)));
-  router.use('/settings/instructions', requireUser, createInstructionRouter(instructions, chats.find, realms.find, renderPrompt, preparePrompt));
   router.use('/settings/tools', requireUser, createToolsRouter(tools, presets.listPresets));
   router.use('/settings/workers', requireUser, createWorkerSettingsRouter(workers, presets));
   router.use('/settings/connection', requireUser, createConnectionRouter(presets, keys, connections));

@@ -1,6 +1,6 @@
 import type { SavedChat } from '@kuroko/contracts/chat';
 import { errorBody } from '@kuroko/contracts/errors';
-import { isWorldBinding, readInstructionContent, readInstructionText, type ActiveChatInstruction, type CreateInstructionPreset,
+import { instructionPresetTextLimit, isWorldBinding, readInstructionContent, readInstructionText, type ActiveChatInstruction, type CreateInstructionPreset,
   type InstructionPreview, type InstructionPreviewWorld } from '@kuroko/contracts/instructions';
 import { isPresetRevision, readPresetName } from '@kuroko/contracts/presets';
 import { orderedRealmRecords, type SavedRealm } from '@kuroko/contracts/realms';
@@ -49,7 +49,7 @@ export function createInstructionRouter(
     response.json({ title, starts: orderedRealmRecords(starts ?? []).map(({ record: { id, title } }) => ({ id, title })) } satisfies InstructionPreviewWorld);
   });
   router.post('/preview', (request, response) => {
-    const text = readInstructionText(request.body?.text);
+    const text = readInstructionText(request.body?.text, instructionPresetTextLimit);
     const { chatTitle, gmMode, agentName, worldId, startId } = request.body ?? {};
     if (!text || !isWorldBinding(worldId) || (agentName !== undefined && (typeof agentName !== 'string' || agentName.length > 128 || !agentName.isWellFormed())) ||
         (chatTitle !== undefined && (typeof chatTitle !== 'string' || chatTitle.length > 128 || !chatTitle.isWellFormed())) ||
@@ -71,7 +71,8 @@ export function createInstructionRouter(
     const context = agentName !== undefined ? { agent: { name: agentName } }
       : { chat: { title: chatTitle ?? 'Example scene', gm_mode: gmMode ?? false } };
     try {
-      response.json({ text: render(userId, context, worldId, startId)(text).trim() } satisfies InstructionPreview);
+      const outputLimit = agentName === undefined ? instructionPresetTextLimit : undefined;
+      response.json({ text: render(userId, context, worldId, startId)(text, { outputLimit }).trim() } satisfies InstructionPreview);
     } catch (error) {
       if (!(error instanceof PromptTemplateError)) throw error;
       response.status(422).json(error.body);

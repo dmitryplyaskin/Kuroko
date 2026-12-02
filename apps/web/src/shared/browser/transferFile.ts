@@ -10,7 +10,8 @@ export function fileRecord(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-export async function readTransferFile(file: File, collection: Collection): Promise<unknown[]> {
+export async function readTransferFile(file: File, collection: Collection,
+  alternate?: (document: Record<string, unknown>) => unknown[] | undefined): Promise<unknown[]> {
   const bytes = await file.arrayBuffer().catch(() => { throw new ApiError(0, 'realm_file_unreadable'); });
   let document: unknown;
   try {
@@ -18,9 +19,12 @@ export async function readTransferFile(file: File, collection: Collection): Prom
   } catch {
     throw new ApiError(400, 'realm_file_invalid_json');
   }
-  const { format, version, items } = fileRecord(document);
-  if (format !== `kuroko.${collection}` || version !== 1 || !Array.isArray(items)) throw new ApiError(400, 'transfer_file_format');
-  return items;
+  const record = fileRecord(document);
+  const { format, version, items } = record;
+  if (format === `kuroko.${collection}` && version === 1 && Array.isArray(items)) return items;
+  const converted = format === undefined ? alternate?.(record) : undefined;
+  if (converted) return converted;
+  throw new ApiError(400, 'transfer_file_format');
 }
 
 export function downloadTransferFile(collection: Collection, items: readonly unknown[], name?: string) {

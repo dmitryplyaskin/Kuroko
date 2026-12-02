@@ -1,5 +1,5 @@
 import { DndContext, DragOverlay, PointerSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors } from '@dnd-kit/core';
-import { enabledInstructionBlocks, instructionTextLimit, type InstructionGroup, type InstructionSection } from '@kuroko/contracts/instructions';
+import { enabledInstructionBlocks, instructionPresetTextLimit, type InstructionGroup, type InstructionSection } from '@kuroko/contracts/instructions';
 import { presetNameLimit, readPresetName } from '@kuroko/contracts/presets';
 import { ActionIcon, Button, Group, Modal, NativeSelect, Switch, TextInput, Tooltip, UnstyledButton } from '@mantine/core';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, FileText, Folder, GripVertical, Pencil, Plus, Trash2 } from 'lucide-react';
@@ -123,7 +123,7 @@ export function InstructionSections({ sections, disabled, onEdit, baseInput, dra
       </div>}
       {section.type !== 'group' && <PromptTextarea scope="chat" label={t(section.type === 'base' ? 'instructions.text' : 'instructions.blockText')}
         ref={section.type === 'base' ? baseInput : undefined} value={section.text} readOnly={disabled}
-        minRows={section.type === 'base' ? 5 : 3} autosize maxRows={20} maxLength={instructionTextLimit} resize="vertical"
+        minRows={section.type === 'base' ? 5 : 3} autosize maxRows={20} maxLength={instructionPresetTextLimit} resize="vertical"
         onChange={(event) => onEdit({ kind: 'update', id: section.id, patch: { text: event.currentTarget.value } })} />}
     </div>;
 

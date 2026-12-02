@@ -21,20 +21,22 @@ export type InstructionPreview = { text: string };
 export type InstructionPreviewWorld = { title: string; starts: Pick<RealmStart, 'id' | 'title'>[] };
 
 export const instructionTextLimit = 16_000;
+export const instructionPresetTextLimit = 128_000;
+export const instructionPresetRequestByteLimit = 2 * 1024 * 1024;
 
 export function hasTemplateSyntax(text: string): boolean {
   return /\{[{%#]|^[\t ]*@ /m.test(text);
 }
 
-export function readInstructionText(value: unknown): string | undefined {
-  if (isInstructionText(value)) {
+export function readInstructionText(value: unknown, limit = instructionTextLimit): string | undefined {
+  if (isInstructionText(value, limit)) {
     const text = value.trim();
     if (text) return hasTemplateSyntax(value) ? value : text;
   }
 }
 
-function isInstructionText(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= instructionTextLimit && value.isWellFormed();
+function isInstructionText(value: unknown, limit: number): value is string {
+  return typeof value === 'string' && value.length <= limit && value.isWellFormed();
 }
 
 export function enabledInstructionBlocks(sections: InstructionSection[]): (InstructionBase | InstructionBlock)[] {
@@ -51,7 +53,7 @@ export function composeInstruction(sections: InstructionSection[]) {
 
 export function readInstructionContent({ text: source, sections: input }: { text?: unknown; sections?: unknown }): InstructionContent | undefined {
   if (input === undefined) {
-    const text = readInstructionText(source);
+    const text = readInstructionText(source, instructionPresetTextLimit);
     return text ? { text } : undefined;
   }
   if (!Array.isArray(input)) return;
@@ -64,12 +66,12 @@ export function readInstructionContent({ text: source, sections: input }: { text
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,120}$/.test(id) || ids.has(id)) return;
     ids.add(id);
     if (type === 'base') {
-      if (!insideGroup && id === 'base' && isInstructionText(text)) return { type, id, text };
+      if (!insideGroup && id === 'base' && isInstructionText(text, instructionPresetTextLimit)) return { type, id, text };
       return;
     }
     const name = readPresetName(label);
     if (id === 'base' || !name || typeof enabled !== 'boolean') return;
-    if (type === 'block' && isInstructionText(text)) return { type, id, name, enabled, text };
+    if (type === 'block' && isInstructionText(text, instructionPresetTextLimit)) return { type, id, name, enabled, text };
     if (type !== 'group' || insideGroup || !Array.isArray(blocks)) return;
     const children: InstructionBlock[] = [];
     for (const child of blocks) {
@@ -86,7 +88,7 @@ export function readInstructionContent({ text: source, sections: input }: { text
     sections.push(section);
   }
   if (!sections.some(({ type }) => type === 'base')) return;
-  const text = readInstructionText(composeInstruction(sections));
+  const text = readInstructionText(composeInstruction(sections), instructionPresetTextLimit);
   return text ? { text, sections } : undefined;
 }
 

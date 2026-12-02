@@ -6,7 +6,7 @@ import type { AgentDraft, SavedAgent } from '@kuroko/contracts/agents';
 import { sceneSnapshotData, type ChatActivityTurn, type ChatListItem, type ChatMessage, type ChatNavigationResult, type ChatSceneState, type ChatSnapshot, type ChatStatus, type ChatToolCall, type ChatVariable, type SavedChat } from '@kuroko/contracts/chat';
 import { defaultChatSettings } from '@kuroko/contracts/chatSettings';
 import { defaultConnectionSettings, type ConnectionState, type ProviderKey } from '@kuroko/contracts/connectionSettings';
-import { instructionTextLimit, type ActiveChatInstruction, type InstructionBase, type InstructionGroup,
+import { instructionPresetTextLimit, type ActiveChatInstruction, type InstructionBase, type InstructionGroup,
   type InstructionSettings } from '@kuroko/contracts/instructions';
 import type { JsonObject, LlmCompletion, LlmRequest } from '@kuroko/contracts/llm';
 import { personaPageSize, type CreatePersona, type PersonaBindingChange, type PersonaList, type SavedPersona } from '@kuroko/contracts/personas';
@@ -953,7 +953,7 @@ test('manages private chat instruction presets and reads the current selection a
   const invalidText = await create('Диалог', '  ');
   expect(invalidText.status).toBe(400);
   expect(await invalidText.json()).toEqual({ code: 'instruction_text_invalid', field: 'text' });
-  expect((await create('Диалог', 'x'.repeat(instructionTextLimit + 1))).status).toBe(400);
+  expect((await create('Диалог', 'x'.repeat(instructionPresetTextLimit + 1))).status).toBe(400);
   const created = await create(' Диалог ', `  ${instruction}  `);
   expect(created.status).toBe(201);
   const { activePresetId, presets: [preset] } = await created.json() as InstructionSettings;
@@ -1053,6 +1053,32 @@ test('preserves modular instruction presets while composing enabled blocks for c
   expect(await (await request(path, { cookie: imported })).json()).toMatchObject({
     activePresetId: null, presets: [{ name: 'Модульный', text, sections }],
   });
+});
+
+test('saves, previews and attaches instruction presets above the old text and request limits', async () => {
+  const cookie = createTestSession('large-instruction-owner');
+  const path = '/settings/instructions';
+  const rendered = 'Я'.repeat(70_000);
+  const text = rendered + '{{ user }}';
+  const disabled = { id: 'disabled', type: 'block', name: 'Резерв', enabled: false, text: 'Ж'.repeat(30_000) };
+  const sections = [{ id: 'base', type: 'base', text }, disabled];
+  const created = await request(`${path}/presets`, { method: 'POST', cookie, body: { name: 'Длинный пресет', sections } });
+  expect(created.status).toBe(201);
+  const { presets: [preset] } = await created.json() as InstructionSettings;
+  expect(preset).toMatchObject({ text, sections });
+  const preview = await request(`${path}/preview`, { method: 'POST', cookie, body: { text } });
+  expect(preview.status).toBe(200);
+  expect(await preview.json()).toEqual({ text: rendered });
+  const realm = await request('/realms', { method: 'POST', cookie, body: {
+    specVersion: '0.1.0', id: 'long-instruction-realm', title: 'Город', base: 'Начало',
+    instructions: { mode: 'replace', preset: { id: preset!.id, name: preset!.name, sections, text } },
+  } });
+  expect(realm.status).toBe(201);
+  const { id: realmId } = await realm.json() as SavedRealm;
+  const chat = await (await request('/chats', { method: 'POST', cookie, body: { realmId } })).json() as SavedChat;
+  const response = await request(`${path}/active?chat=${chat.id}`, { cookie });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ text: rendered });
 });
 
 test('stores chats by account and rejects stale writes without losing the saved history', async () => {

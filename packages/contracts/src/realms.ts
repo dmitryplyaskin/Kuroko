@@ -1,5 +1,5 @@
 import { readAvatar as readRealmAvatar } from './avatar';
-import { isWorldBinding, readInstructionContent, readInstructionText, type InstructionContent } from './instructions';
+import { instructionPresetTextLimit, isWorldBinding, readInstructionContent, readInstructionText, type InstructionContent } from './instructions';
 import { personaDescriptionLimit } from './personas';
 import { readPresetName } from './presets';
 import { readVariables, type Variable as RealmVariable } from './variables';
@@ -209,7 +209,7 @@ function checkInstructions(value: unknown): RealmIssue | undefined {
   if (value.text !== undefined && !readInstructionText(value.text)) return { code: 'realm_invalid', field: '/instructions/text' };
   const { preset } = value;
   if (preset !== undefined && (!objectWithKeys(preset, ['id', 'name', 'text', 'sections']) || !readPresetName(preset.name) ||
-    !readInstructionText(preset.text) || (preset.sections !== undefined && readInstructionContent(preset)?.text !== preset.text) ||
+    !readInstructionText(preset.text, instructionPresetTextLimit) || (preset.sections !== undefined && readInstructionContent(preset)?.text !== preset.text) ||
     (preset.id !== undefined && (typeof preset.id !== 'string' || !isWorldBinding(preset.id))))) {
     return { code: 'realm_invalid', field: '/instructions/preset' };
   }

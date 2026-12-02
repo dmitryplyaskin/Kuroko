@@ -10,6 +10,7 @@ import { sessionRequest } from '../../platform/session/request';
 import { ApiError, errorCode, type ErrorCode } from '../../shared/http/api';
 import { downloadTransferFile, fileRecord, importItems, readTransferFile, transferItemLabel } from '../../shared/browser/transferFile';
 import { editInstructionSections, type InstructionSectionEdit } from './editInstructionSections';
+import { convertSillyTavernPreset, type SillyTavernPresetLabels } from './sillyTavernPreset';
 
 type Change = PresetAction | { kind: 'clear' };
 type Draft = { sections: InstructionSection[]; worldId?: string | null; worldTitle?: string; revision?: number; baseId?: string };
@@ -31,8 +32,11 @@ function createInstruction(session: ActiveSession, input: CreateInstructionPrese
 }
 
 export const instructionTransfer = createFileTransfer({
-  async importFile(session, file) {
-    const entries = await readTransferFile(file, 'instructions');
+  async importFile(session, file, { labels }: { kind: 'import'; file: File; labels: SillyTavernPresetLabels }) {
+    const entries = await readTransferFile(file, 'instructions', (document) => {
+      const preset = convertSillyTavernPreset(document, file.name, labels);
+      return preset && [preset];
+    });
     let data = await requestInstructionSettings(session);
     const report = await importItems(entries, session.signal, transferItemLabel, async (value) => {
       const input = fileRecord(value);

@@ -1,5 +1,5 @@
 import { Alert, Button, Group } from '@mantine/core';
-import { composeInstruction, instructionTextLimit, readInstructionContent, readInstructionText } from '@kuroko/contracts/instructions';
+import { composeInstruction, instructionPresetTextLimit, readInstructionContent, readInstructionText } from '@kuroko/contracts/instructions';
 import { useUnit } from 'effector-react';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../shared/i18n/i18n';
@@ -24,7 +24,10 @@ export default function Instructions() {
       </div>
       <Group gap="xs">
         <FileTransferButtons pending={transfer.pending} disabled={view.status !== 'ready'} exportDisabled={view.status === 'ready' && !view.data.presets.length}
-          onImport={(file) => request({ kind: 'import', file })} onExport={() => request({ kind: 'export' })} />
+          onImport={(file) => request({ kind: 'import', file, labels: {
+            lorebook: t('realms.part.lorebook'), characters: t('realms.part.characters'),
+            persona: t('instructions.personaContext'), scenario: t('realms.scenario'),
+          } })} onExport={() => request({ kind: 'export' })} />
       </Group>
     </header>
     <ImportFeedback {...transfer} />
@@ -62,12 +65,12 @@ function InstructionEditor() {
       saveDisabled={!valid} hasUnsavedChanges={dirty} model={instructionPresetControls} />
     <PromptTemplateControls text={text} disabled={saving} worldId={worldId} worldTitle={worldTitle}
       onUpdate={({ world, code }) => {
-        const next = code ? insertPromptCode(input.current, baseText, code, instructionTextLimit) : undefined;
+        const next = code ? insertPromptCode(input.current, baseText, code, instructionPresetTextLimit) : undefined;
         if (code && next === undefined) return false;
         editWorld({ baseText: next, ...(world !== undefined && { worldId: world?.id ?? null, worldTitle: world?.title }) });
         return true;
       }} />
-    {text.trim() && !readInstructionText(text) && <Alert color="red" role="alert">{t('error.instruction_text_invalid')}</Alert>}
+    {text.trim() && !readInstructionText(text, instructionPresetTextLimit) && <Alert color="red" role="alert">{t('error.instruction_text_invalid')}</Alert>}
     <InstructionSections key={activePresetId} sections={sections} disabled={saving} baseInput={input} onEdit={editSection}
       draftHint={t(activePresetId ? 'instructions.editHint' : 'instructions.createHint')} />
     {activePresetId ? <Button variant="default" disabled={saving}

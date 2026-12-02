@@ -4,17 +4,18 @@ import { ApiError, errorCode, type ErrorCode } from '../shared/http/api';
 import { $activeSession, inActiveSession, protectedRequestFailed, sessionEnded, type ActiveSession } from './session/model';
 
 type ExportRequest = { kind: 'export'; name?: string; id?: string };
-type Request = { kind: 'import'; file: File } | ExportRequest;
+type ImportRequest = { kind: 'import'; file: File };
 type Imported<T> = { report: ImportReport; data: T };
-type State = { pending?: Request['kind']; report?: ImportReport; error?: ErrorCode; exportId?: string };
+type State = { pending?: ImportRequest['kind'] | ExportRequest['kind']; report?: ImportReport; error?: ErrorCode; exportId?: string };
 
-export function createFileTransfer<T>({ importFile, exportFile }: {
-  importFile: (session: ActiveSession, file: File) => Promise<Imported<T>>;
+export function createFileTransfer<T, Import extends ImportRequest = ImportRequest>({ importFile, exportFile }: {
+  importFile: (session: ActiveSession, file: File, request: Import) => Promise<Imported<T>>;
   exportFile: (session: ActiveSession, request: ExportRequest) => void | Promise<void>;
 }) {
+  type Request = Import | ExportRequest;
   const requested = createEvent<Request>();
   const run = createEffect(async ({ session, request }: { session: ActiveSession; request: Request }) => {
-    if (request.kind === 'import') return importFile(session, request.file);
+    if (request.kind === 'import') return importFile(session, request.file, request);
     await exportFile(session, request);
   });
   const done = inActiveSession(run.done, ({ session }) => session);

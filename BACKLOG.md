@@ -126,6 +126,8 @@
 
 ## Инструкции и настройки
 
+- [ ] Продумать перенос `dialogueExamples` из пресетов SillyTavern. Сейчас импорт пропускает эту запись. [Импорт пресета](apps/web/src/features/instructions/sillyTavernPreset.ts)
+- [ ] Исследовать совместимость макросов SillyTavern, например `getvar` и `setvar`, с шаблонами инструкций Kuroko. [Импорт пресета](apps/web/src/features/instructions/sillyTavernPreset.ts)
 - [x] Добавить модульные пресеты инструкций с перемещаемой основой, переключателями блоков и групп одного уровня, перетаскиванием и предпросмотром. [Редактор](apps/web/src/features/instructions/InstructionSections.tsx) · [Сборка инструкции](packages/contracts/src/instructions.ts)
 - [x] Сворачивать группу инструкции целиком вместе с её редактором настроек. При повторном раскрытии восстанавливать открытые поля и черновики. [Редактор](apps/web/src/features/instructions/InstructionSections.tsx)
 - [x] Добавить отступ между пояснением и кнопками подтверждения при удалении блока или роспуске группы. [Редактор](apps/web/src/features/instructions/InstructionSections.tsx)
