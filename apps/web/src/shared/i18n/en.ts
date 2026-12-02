@@ -262,7 +262,7 @@ export const en = {
   'translation.toolbar': "In the message toolbar",
   'translation.menu': "In the More actions menu",
   'translation.showDraftButton': "Show the manual translation button next to Send",
-  'translation.translateOwnMessages': "Show translated player messages in the reading language",
+  'translation.translateOwnMessages': "Show the original text of sent player messages",
   'translation.llmPrompt': "Translation prompt",
   'translation.resetPrompt': "Reset to default prompt",
   'translation.templateTarget': "Target language code for this translation.",

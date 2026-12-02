@@ -260,7 +260,7 @@ export const ru = {
   'translation.toolbar': "На панели сообщения",
   'translation.menu': "В меню «Другие действия»",
   'translation.showDraftButton': "Показывать кнопку ручного перевода рядом с отправкой",
-  'translation.translateOwnMessages': "Показывать переведённые реплики игрока на языке чтения",
+  'translation.translateOwnMessages': "Показывать оригинал отправленных реплик игрока",
   'translation.llmPrompt': "Промпт перевода",
   'translation.resetPrompt': "Восстановить промпт по умолчанию",
   'translation.templateTarget': "Код языка назначения для этого перевода.",
