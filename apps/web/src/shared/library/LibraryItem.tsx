@@ -16,13 +16,14 @@ export function LibraryAvatar({ src, placeholder, lazy, className }: {
   </span>;
 }
 
-export function LibraryItem({ title, excerpt, avatar, metadata, tags, actions, openLabel, disabled, onOpen }: {
+export function LibraryItem({ title, excerpt, avatar, metadata, tags, actions, supplement, openLabel, disabled, onOpen }: {
   title: string;
   excerpt: string;
   avatar: ReactNode;
   metadata: ReactNode;
   tags?: string[];
   actions: ReactNode;
+  supplement?: ReactNode;
   openLabel?: string;
   disabled?: boolean;
   onOpen: () => void;
@@ -45,6 +46,7 @@ export function LibraryItem({ title, excerpt, avatar, metadata, tags, actions, o
       <ChevronRight size={16} aria-hidden="true" />
     </button>
     <div className={classes['library-item-actions']}>{actions}</div>
+    {supplement}
   </li>;
 }
 

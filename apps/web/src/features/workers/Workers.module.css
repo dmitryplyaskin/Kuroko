@@ -96,3 +96,4 @@
   .result summary { flex-wrap: wrap; }
   .result summary time { flex-basis: 100%; text-align: start; margin-inline-start: 28px; }
 }
+.extension { margin-block: 16px; }

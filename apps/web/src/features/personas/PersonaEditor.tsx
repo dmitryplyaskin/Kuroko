@@ -8,6 +8,7 @@ import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog'
 import { ExportJsonButton, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import { useI18n, type MessageKey } from '../../shared/i18n/i18n';
 import { LibraryAvatar } from '../../shared/library/LibraryItem';
+import { LibraryEditorSlot } from '../../shared/library/LibrarySlots';
 import library from '../../shared/library/Library.module.css';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
 import { VariableFields } from '../../shared/variables/VariableFields';
@@ -61,7 +62,7 @@ export function PersonaEditor({ editor }: { editor: ReadyPersonaEditor }) {
     form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
   }, [issue]);
 
-  return <form ref={form} className={classes.editor} noValidate onSubmit={(event) => {
+  return <><form ref={form} className={classes.editor} noValidate onSubmit={(event) => {
     event.preventDefault();
     if (canSave) save();
   }}>
@@ -151,5 +152,7 @@ export function PersonaEditor({ editor }: { editor: ReadyPersonaEditor }) {
         {!conflict && <Button type="button" color="red" loading={deleting} onClick={remove}>{t('common.delete')}</Button>}
       </Group>
     </Modal>}
-  </form>;
+  </form>
+    <LibraryEditorSlot entity="persona" id={saved?.id ?? null} title={draft.name} dirty={dirty} busy={busy} />
+  </>;
 }

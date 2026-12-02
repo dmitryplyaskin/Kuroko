@@ -1,3 +1,5 @@
+.widgets { margin-block-start: 20px; }
+
 .feature {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, .85fr);

@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
 import { ExportJsonButton, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import { useI18n, type MessageKey } from '../../shared/i18n/i18n';
+import { LibraryEditorSlot } from '../../shared/library/LibrarySlots';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
 import { insertPromptCode, PromptTemplateControls } from '../../shared/prompt-templates/PromptTemplateControls';
 import { AgentToolPicker } from '../tools/AgentToolPicker';
@@ -60,7 +61,7 @@ export function AgentEditor() {
     return t('agents.textCount', { count: number.format(value.length), limit: number.format(limit) });
   }
 
-  return <form className={classes['agent-editor']} noValidate onSubmit={(event) => {
+  return <><form className={classes['agent-editor']} noValidate onSubmit={(event) => {
     event.preventDefault();
     if (!confirmLeave && !confirmDelete) save();
   }}>
@@ -166,7 +167,9 @@ export function AgentEditor() {
         <Button type="button" variant="default" onClick={compare}>{t('common.retryLoad')}</Button>
       </> : <output>{t('common.loading')}</output>}
     </Modal>}
-  </form>;
+  </form>
+    <LibraryEditorSlot entity="agent" id={agent?.id ?? null} title={draft.name} dirty={dirty} busy={busy} />
+  </>;
 }
 
 const comparisonLabels: Record<typeof agentComparisonFields[number], MessageKey> = {

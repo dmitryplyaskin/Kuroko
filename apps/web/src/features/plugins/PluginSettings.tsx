@@ -3,6 +3,7 @@ import { ArrowLeft } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { usePlugins } from '../../modules/ModuleExtensions';
 import { ModuleView } from '../../modules/ModuleView';
+import { UiSlot } from '../../modules/UiSlot';
 import { readReloadedSettingsTab, takeReloadedSettingsTab } from '../../modules/settingsNavigation';
 import { useI18n } from '../../shared/i18n/i18n';
 import classes from './Plugins.module.css';
@@ -16,18 +17,25 @@ export function PluginSettings({ id }: { id: string }) {
   const current = tabs?.find(({ key }) => key === selected) ?? tabs?.[0];
   useEffect(() => { takeReloadedSettingsTab(); }, []);
 
+  function renderTab(tab: NonNullable<typeof current>) {
+    return <>
+      <ModuleView entry={tab} />
+      <UiSlot name="settings.panel" className={classes.settingsExtension} context={{ tabKey: tab.key, pluginId: id }} />
+    </>;
+  }
+
   return <>
     <a className={classes.back} href="#plugins"><ArrowLeft size={16} aria-hidden="true" />{t('plugins.back')}</a>
     <header className="page-heading">
       <h1 tabIndex={-1}>{plugin ? pluginText(plugin.name) : t('plugins.label')}</h1>
       {plugin && <p>{pluginText(plugin.description)}</p>}
     </header>
-    {tabs && current && (tabs.length === 1 ? <ModuleView entry={current} /> :
+    {tabs && current && (tabs.length === 1 ? renderTab(current) :
       <Tabs value={current.key} onChange={select} keepMounted={false} color="var(--kr-accent)">
         <Tabs.List aria-label={t('settings.tabs')}>
           {tabs.map(({ key, label }) => <Tabs.Tab key={key} value={key}>{pluginText(label)}</Tabs.Tab>)}
         </Tabs.List>
-        {tabs.map((tab) => <Tabs.Panel key={tab.id} value={tab.key} pt="lg"><ModuleView entry={tab} /></Tabs.Panel>)}
+        {tabs.map((tab) => <Tabs.Panel key={tab.id} value={tab.key} pt="lg">{renderTab(tab)}</Tabs.Panel>)}
       </Tabs>)}
   </>;
 }

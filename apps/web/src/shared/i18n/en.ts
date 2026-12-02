@@ -1396,6 +1396,7 @@ export const en = {
   'error.number_integer_min': "Enter a whole number of at least {min}.",
   'error.number_range': "Enter a number from {min} to {max}.",
   'error.message_action_failed': "Could not complete the action.",
+  'error.chat_action_failed': "Could not complete the chat plugin action.",
   'error.image_load_failed': "Could not load the image.",
   'error.clipboard_write_failed': "Could not copy the text.",
   'error.module_load_failed': "Could not load this section.",

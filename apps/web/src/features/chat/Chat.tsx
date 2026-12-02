@@ -4,6 +4,8 @@ import { createWatch } from 'effector';
 import { useProvidedScope, useUnit } from 'effector-react';
 import { Bot, List, MessageSquare } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useModuleExtensions } from '../../modules/ModuleExtensions';
+import { UiSlot, UiSlotView } from '../../modules/UiSlot';
 import { chatActivityView } from './ChatActivity';
 import { AgentConversation, AgentToolbar, ChatAgents } from './ChatAgents';
 import { ChatComposer } from './ChatComposer';
@@ -40,7 +42,7 @@ type Preview = { kind: 'preview'; image: ChatImage };
 type Delete = { kind: 'delete'; message: Message };
 
 export default function Chat() {
-  const { t } = useI18n();
+  const { t, pluginText } = useI18n();
   const scheme = useComputedColorScheme('light');
   const [dialog, setDialog] = useState<Preview | Delete>();
   const [selectedTab, setSelectedTab] = useState<{ entry: ChatEntry | null; value: string | null }>();
@@ -77,10 +79,14 @@ export default function Chat() {
   const jumpOnSend = useRef(false);
   const focusAfterDelete = useRef(false);
   const { entries, agents } = useMemo(() => chatActivityView(activity, messages), [activity, messages]);
-  const tab = selectedTab?.entry === entry ? selectedTab.value : entry?.tab ?? 'chat';
-  const activeTab = tab === 'agents' && !agents.length ? 'chat' : tab;
+  const pluginTabs = useModuleExtensions('chat.tabs');
   const currentAgentView = agentView?.entry === entry ? agentView : undefined;
   const agent = currentAgentView && agents.find(({ key }) => key === currentAgentView.key);
+  const pluginContext = chat && !loading && !agent && !missing
+    ? { chatId, title: chat.title || t('chat.untitled'), realmId: chat.realmId ?? null, locked } : null;
+  const tab = selectedTab?.entry === entry ? selectedTab.value : entry?.tab ?? 'chat';
+  const activeTab = tab === 'log' || (tab === 'agents' && agents.length > 0) ||
+    (pluginContext && pluginTabs.some(({ id }) => id === tab)) ? tab : 'chat';
   const conversationVisible = visible && activeTab === 'chat' && !agent;
   const logVisible = visible && activeTab === 'log';
   const setTokenView = useUnit(chatTokenViewChanged);
@@ -197,27 +203,34 @@ export default function Chat() {
               {t('chat.agents')}
             </Tabs.Tab>
           )}
+          {pluginContext && pluginTabs.map(({ id, title }) => <Tabs.Tab key={id} value={id}
+            className={`${chatClasses['chat-tab']} ${chatClasses['chat-plugin-tab']}`}>
+            <bdi>{pluginText(title)}</bdi>
+          </Tabs.Tab>)}
         </Tabs.List>
-        {chat && !agent && <ChatActions chat={chat} locked={locked} surface="chat" onOpenLog={() => openLog(chat.id)}
+        {chat && !agent && <ChatActions key={chat.id} chat={chat} locked={locked} surface="chat" onOpenLog={() => openLog(chat.id)}
           realm={realm ? { id: realm.id, title: realm.title, disabled: realms.disabled(realm.id), onOpen: () => realms.open(realm.id) } : undefined} />}
       </header>
-      {(missing || loadError || saveError) && (
-        <div className={chatClasses['chat-status']}>
-          {missing && <p role="alert">{t('chat.deletedElsewhere')}</p>}
-          {(loadError || saveError) && <>
-            <p role="alert">{t(`error.${loadError ?? saveError!}`)}</p>
-            <Button type="button" size="compact-sm" variant="default" disabled={loading} onClick={loadError ? retryLoad : retrySave}>
-              {t(loadError || saveError === 'chat_conflict' ? 'common.retryLoad' : 'chat.retrySave')}
-            </Button>
-          </>}
-        </div>
-      )}
+      <div className={chatClasses['chat-header-extras']}>
+        {(missing || loadError || saveError) && (
+          <div className={chatClasses['chat-status']}>
+            {missing && <p role="alert">{t('chat.deletedElsewhere')}</p>}
+            {(loadError || saveError) && <>
+              <p role="alert">{t(`error.${loadError ?? saveError!}`)}</p>
+              <Button type="button" size="compact-sm" variant="default" disabled={loading} onClick={loadError ? retryLoad : retrySave}>
+                {t(loadError || saveError === 'chat_conflict' ? 'common.retryLoad' : 'chat.retrySave')}
+              </Button>
+            </>}
+          </div>
+        )}
+        {visible && pluginContext && <UiSlot key={chatId} name="chat.banner" className={chatClasses['chat-banner']} context={pluginContext} />}
+      </div>
       <Tabs.Panel className={chatClasses['chat-conversation-pane']} value="chat">
         <div className={chatClasses['chat-conversation']} hidden={Boolean(agent)}>
           {rows.length ? (
             <ChatHistory key={chatId} ref={history} messages={rows} renderMessage={renderMessage} />
           ) : <p className={chatClasses['chat-empty']}>{loading ? t('chat.loading') : chatId && t('chat.empty')}</p>}
-          <ChatComposer menu={conversationVisible && <ChatMenu key={chatId} hasMessages={Boolean(rows.length)} scrollToStart={() => history.current?.scrollToStart()}
+          <ChatComposer active={conversationVisible} menu={conversationVisible && <ChatMenu key={chatId} hasMessages={Boolean(rows.length)} scrollToStart={() => history.current?.scrollToStart()}
             scrollToEnd={() => history.current?.scrollToEnd()} />} />
           <ChatPortraits side={side} portraits={portraits} onClose={closePortrait} />
         </div>
@@ -235,6 +248,11 @@ export default function Chat() {
           <ChatAgents agents={agents} onSelect={selectAgent} />
         </Tabs.Panel>
       )}
+      {pluginContext && pluginTabs.map((tab) => <Tabs.Panel key={tab.id} value={tab.id}
+        className={chatClasses['chat-plugin-pane']} data-plugin-slot="chat.tabs">
+        {visible && activeTab === tab.id && <UiSlotView key={chatId} name="chat.tabs" entry={tab} context={pluginContext}
+          loading={<output>{t('common.loading')}</output>} fallback={<p role="alert">{t('error.module_load_failed')}</p>} />}
+      </Tabs.Panel>)}
       <output className={chatClasses['chat-sr-only']}>{announcement && t(announcement)}</output>
 
       <ChatManagementDialog surface="chat" />

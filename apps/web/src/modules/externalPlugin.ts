@@ -10,9 +10,9 @@ import { readLocaleMessages, type InstalledFrontendPlugin, type PluginLocalizedT
 import { api } from '../shared/http/api';
 import { $activeSession, sessionStarted, sessionEnded, protectedRequestFailed, type ActiveSession } from '../platform/session/model';
 import { sessionRequest } from '../platform/session/request';
-import type { PluginDefinition, ViewLoader, WebModule, WebPlugin } from './contracts';
+import type { ExtensionContribution, PluginDefinition, ViewLoader, WebModule, WebPlugin } from './contracts';
 
-import type { ActivateFrontendPlugin, FrontendPluginHost } from '@kuroko/plugin-sdk';
+import { pluginUiSlots, type ActivateFrontendPlugin, type FrontendPluginHost, type PluginUiSlot, type PluginUiSlotName } from '@kuroko/plugin-sdk';
 
 type PluginModule = { activate?: ActivateFrontendPlugin };
 function localized(value: unknown): value is PluginLocalizedText {
@@ -22,6 +22,14 @@ function localized(value: unknown): value is PluginLocalizedText {
     typeof text.en === 'string' && text.en.length > 0 && text.en.length <= 100;
 }
 const validId = (value: unknown): value is string => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value);
+
+function registerUiSlot(pluginId: string, entry: PluginUiSlot): ExtensionContribution<PluginUiSlotName> {
+  if (!entry || typeof entry.slot !== 'string' || !Object.hasOwn(pluginUiSlots, entry.slot) || !validId(entry.id) ||
+    typeof entry.View !== 'function' || (entry.order !== undefined && !Number.isSafeInteger(entry.order)) ||
+    (entry.slot === 'chat.tabs' && !localized(entry.title))) throw new Error('Invalid plugin UI slot');
+  // The contribution kind preserves the correspondence between the view and the slot context.
+  return { ...entry, kind: entry.slot, id: `${pluginId}.ui-slot.${entry.slot}.${entry.id}`, order: entry.order ?? 100 } as ExtensionContribution<PluginUiSlotName>;
+}
 
 export function externalPluginDefinition(installed: InstalledFrontendPlugin, scope: Scope, disposers: Map<string, () => void>): PluginDefinition {
   const { manifest, sha256 } = installed;
@@ -94,14 +102,27 @@ export function externalPluginDefinition(installed: InstalledFrontendPlugin, sco
         if (cancelled) { if (typeof result?.dispose === 'function') result.dispose(); throw new Error('Plugin activation was cancelled'); }
         if (typeof result?.dispose === 'function') pluginDispose = result.dispose;
         if (!result || typeof result !== 'object' || (result.actions !== undefined && !Array.isArray(result.actions)) ||
+          (result.chatActions !== undefined && !Array.isArray(result.chatActions)) ||
+          (result.slots !== undefined && !Array.isArray(result.slots)) ||
           (result.screens !== undefined && !Array.isArray(result.screens)) || (result.settings !== undefined && !Array.isArray(result.settings)) ||
           (result.inputs !== undefined && (!installed.managedByServer || !Array.isArray(result.inputs))) ||
           (result.presentations !== undefined && !Array.isArray(result.presentations)) || (result.dispose !== undefined && typeof result.dispose !== 'function')) throw new Error('Invalid plugin contributions');
         const contributions: WebModule['contributions'][number][] = [];
         const views: Record<string, ViewLoader> = {};
+        for (const entry of result.slots ?? []) contributions.push(registerUiSlot(manifest.id, entry));
         for (const action of result.actions ?? []) {
           if (!validId(action.id) || !localized(action.label) || typeof action.run !== 'function') throw new Error('Invalid plugin action');
           contributions.push({ kind: 'chat.message.actions', id: `${manifest.id}.action.${action.id}`, label: action.label, order: 100, run: action.run });
+        }
+        for (const action of result.chatActions ?? []) {
+          if (!action || !validId(action.id) || !localized(action.label) ||
+            (action.surfaces !== undefined && (!Array.isArray(action.surfaces) || !action.surfaces.length ||
+              action.surfaces.some((surface) => surface !== 'chat' && surface !== 'history')))) throw new Error('Invalid plugin chat action');
+          const entry = { kind: 'chat.actions' as const, id: `${manifest.id}.chat-action.${action.id}`, order: 100,
+            label: action.label, surfaces: action.surfaces };
+          if (typeof action.View === 'function' && action.run === undefined) contributions.push({ ...entry, View: action.View });
+          else if (typeof action.run === 'function' && action.View === undefined) contributions.push({ ...entry, run: action.run });
+          else throw new Error('Invalid plugin chat action handler');
         }
         for (const screen of result.screens ?? []) {
           if (!validId(screen.id) || !localized(screen.title) || typeof screen.View !== 'function') throw new Error('Invalid plugin screen');

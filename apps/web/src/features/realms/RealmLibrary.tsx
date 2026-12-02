@@ -10,6 +10,7 @@ import { useI18n } from '../../shared/i18n/i18n';
 import { ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import { LibraryPagination, LibraryViewSwitch } from '../../shared/library/LibraryControls';
 import { LibraryItem } from '../../shared/library/LibraryItem';
+import { LibraryItemSlot, LibraryToolbarSlot } from '../../shared/library/LibrarySlots';
 import library from '../../shared/library/Library.module.css';
 import { $chatLocked, realmChatCreateRequested } from '../chat/model';
 import { $realmFavoriteError, $realmList, listRealmsFx } from './model';
@@ -124,6 +125,7 @@ export function RealmLibrary({ session, criteria, onCriteria, onOpen, onCreate }
         <div id={panelId} hidden={!filtersOpen}>
           {filtersOpen && <RealmFiltersPanel filters={filters} onChange={changeFilters} />}
         </div>
+        <LibraryToolbarSlot entity="realm" total={data?.total ?? null} filtered={narrowed} />
         <div className={library['library-results']} aria-busy={!matching || matching.status === 'loading'}>
           {(!matching || (matching.status === 'loading' && !data)) && <output className={library['library-message']}>{t('realms.loading')}</output>}
           {matching?.status === 'error' && <div className={[library['library-message'], library['library-state']].join(' ')}>
@@ -175,6 +177,7 @@ function RealmLibraryItem({ item, disabled, chatLocked, onOpen, onChat }: {
   const { t, number, locale } = useI18n();
   const modified = new Date(item.updatedAt);
   return <LibraryItem title={item.title} excerpt={item.excerpt} tags={item.tags} disabled={disabled} onOpen={onOpen}
+    supplement={<LibraryItemSlot entity="realm" id={item.id} title={item.title} />}
     avatar={<RealmAvatar src={item.hasAvatar ? `/api/realms/${encodeURIComponent(item.id)}/avatar` : undefined} kind="realm" lazy />}
     metadata={<>
       <span className={library['library-item-counts']}>

@@ -1,0 +1,11 @@
+.slot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.slot.inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.entry { min-inline-size: 0; max-inline-size: 100%; }
+.entry:empty, .slot:not(:has(> .entry:not(:empty))) { display: none; }

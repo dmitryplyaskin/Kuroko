@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
 import { useI18n, type MessageKey } from '../../shared/i18n/i18n';
 import { LibraryBackButton } from '../../shared/library/LibraryControls';
+import { LibraryEditorSlot } from '../../shared/library/LibrarySlots';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
 import {
   $realmEditorDirty, $realmExportPending, $realmFavoriteError, newRealmId, realmEditorActionRequested, realmEditorClosed, realmEditorDeleteErrorCleared,
@@ -75,7 +76,7 @@ export function RealmEditor({ editor }: { editor: RealmEditorState }) {
   const invalidSectionEntry = section && invalidPart === 'sections' && invalidEntry !== undefined &&
     draft.sections?.[Number(invalidRecord)]?.id === section.id
     ? Number(invalidEntry) : undefined;
-  return (
+  return <>
     <form className={classes['realms-editor']} onSubmit={(event) => {
       event.preventDefault();
       if (!busy && !dialog) action('save');
@@ -179,7 +180,8 @@ export function RealmEditor({ editor }: { editor: RealmEditorState }) {
         </div>
       </Modal>
     </form>
-  );
+    <LibraryEditorSlot entity="realm" id={saved?.id ?? null} title={draft.title} dirty={dirty || unsavedImport} busy={busy} />
+  </>;
 }
 
 function issueMessage({ code, field }: RealmSaveIssue): MessageKey {

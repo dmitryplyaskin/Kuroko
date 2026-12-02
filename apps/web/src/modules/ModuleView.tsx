@@ -1,26 +1,10 @@
 import { Button } from '@mantine/core';
 import { LocalizedText } from '../shared/i18n/LocalizedText';
 import { useI18n } from '../shared/i18n/i18n';
-import { Component, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import type { RegisteredScreen, RegisteredTab } from './registry';
 import { reloadSettingsTab } from './settingsNavigation';
-
-class ViewErrorBoundary extends Component<{ children: ReactNode; actions?: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  render() {
-    return this.state.failed
-      ? <div className="module-view-status">
-        <p role="alert"><LocalizedText id="error.module_load_failed" /></p>
-        {this.props.actions}
-      </div>
-      : this.props.children;
-  }
-}
+import { ViewErrorBoundary } from './ViewErrorBoundary';
 
 function ViewReady({ onReady }: { onReady: () => void }) {
   useEffect(onReady, [onReady]);
@@ -45,10 +29,12 @@ export function ModuleView({ entry, onReady }: {
   }
 
   return (
-    <ViewErrorBoundary key={`${entry.id}:${attempt}`} actions={
+    <ViewErrorBoundary key={`${entry.id}:${attempt}`} fallback={<div className="module-view-status">
+      <p role="alert"><LocalizedText id="error.module_load_failed" /></p>
       <Button variant="default" mt="xs" onClick={attempt ? reload : retry}>
         {t(attempt ? 'common.reloadPage' : 'common.retryLoad')}
-      </Button>}>
+      </Button>
+    </div>}>
       <Suspense fallback={<output className="module-view-status">{t(loadingLabel)}</output>}>
         <View />
         {onReady && <ViewReady onReady={onReady} />}

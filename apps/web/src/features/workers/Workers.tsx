@@ -10,6 +10,7 @@ import { $activeSession } from '../../platform/session/model';
 import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
 import type { ErrorCode } from '../../shared/http/api';
 import { useI18n } from '../../shared/i18n/i18n';
+import { UiSlot } from '../../modules/UiSlot';
 import library from '../../shared/library/Library.module.css';
 import { LibraryBackButton } from '../../shared/library/LibraryControls';
 import {
@@ -43,8 +44,12 @@ export default function Workers() {
   useEffect(() => { page.current?.querySelector('h1')?.focus(); }, [editorKey]);
 
   return <section ref={page} className={classes.page} aria-labelledby="workers-title">
-    {editing && state ? <WorkerEditor key={editorKey} state={state} initial={editing.saved} draft={editing.draft}
-      busy={busy} error={error} close={close} changeDraft={changeDraft} request={request} /> : <>
+    {editing && state ? <>
+      <WorkerEditor key={editorKey} state={state} initial={editing.saved} draft={editing.draft}
+        busy={busy} error={error} close={close} changeDraft={changeDraft} request={request} />
+      <UiSlot key={`workers-slot:${editorKey}`} name="workers.panel" className={classes.extension}
+        context={{ mode: 'editor', workerId: editing.saved?.id ?? null }} />
+    </> : <>
       <header className={`page-heading ${classes.libraryHeading}`}>
         <div>
           <h1 id="workers-title" tabIndex={-1}>{t('workers.label')}</h1>
@@ -53,6 +58,7 @@ export default function Workers() {
         {state && <Button leftSection={<Plus size={16} aria-hidden="true" />} disabled={Boolean(busy)}
           onClick={() => edit(undefined)}>{t('workers.create')}</Button>}
       </header>
+      <UiSlot name="workers.panel" className={classes.extension} context={{ mode: 'list', workerId: null }} />
       {error && <div className={classes.feedback}>
         <p role="alert">{t(`error.${error}`)}</p>
         <Button variant="default" onClick={() => open()}>{t('common.retryLoad')}</Button>

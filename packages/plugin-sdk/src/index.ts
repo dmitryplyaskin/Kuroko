@@ -3,8 +3,10 @@ import type { Button, TextInput, Textarea, Switch, Select, Stack, Group, Alert, 
 import type { PluginLocalizedText } from '@kuroko/contracts/frontendPlugin';
 import type { User } from '@kuroko/contracts/auth';
 import type { ChatMessage } from '@kuroko/contracts/chat';
+import type { PluginUiSlot } from './uiSlots';
 
 export type { FrontendPluginManifest, FrontendPluginPackage, PluginLocalizedText, LocalePack } from '@kuroko/contracts/frontendPlugin';
+export { pluginUiSlots, type PluginUiSlot, type PluginUiSlotContexts, type PluginUiSlotName, type PluginUiSlotProps, type PluginUiSlotView } from './uiSlots';
 export type FrontendPluginEvents = {
   'session.started': { user: User };
   'session.ended': undefined;
@@ -20,6 +22,12 @@ export type FrontendPluginHost = {
   on: <Event extends keyof FrontendPluginEvents>(event: Event, listener: (value: FrontendPluginEvents[Event]) => void) => () => void;
 };
 export type MessageAction = { id: string; label: PluginLocalizedText; run: (context: { text: string }) => void | Promise<void> };
+export type ChatActionSurface = 'chat' | 'history';
+export type ChatActionContext = Readonly<{ chatId: string; title: string; surface: ChatActionSurface }>;
+export type ChatActionHandler =
+  | { run: (context: ChatActionContext) => void | Promise<void>; View?: never }
+  | { run?: never; View: React.ComponentType<{ context: ChatActionContext; close: () => void }> };
+export type PluginChatAction = ChatActionHandler & { id: string; label: PluginLocalizedText; surfaces?: readonly ChatActionSurface[] };
 export type PluginScreen = { id: string; title: PluginLocalizedText; View: React.ComponentType };
 export type PluginChatInput = { id: string; label: PluginLocalizedText; mode: 'manual' | 'manual-hidden' | 'automatic';
   Icon?: React.ComponentType<{ size: number; 'aria-hidden': true }> };
@@ -34,6 +42,8 @@ export type MessagePresentationProps = {
 export type PluginMessagePresentation = { id: string; View: React.ComponentType<MessagePresentationProps> };
 export type FrontendPluginActivation = {
   actions?: MessageAction[];
+  chatActions?: PluginChatAction[];
+  slots?: PluginUiSlot[];
   screens?: PluginScreen[];
   settings?: PluginScreen[];
   inputs?: PluginChatInput[];

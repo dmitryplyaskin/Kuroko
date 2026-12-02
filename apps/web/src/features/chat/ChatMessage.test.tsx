@@ -70,7 +70,9 @@ test('runs toolbar and registered menu actions for the selected message and keep
   });
   const container = document.createElement('div');
   document.body.append(container);
-  const root = createRoot(container as unknown as HTMLElement);
+  const presentationError = new Error('Presentation failed');
+  const caught: unknown[] = [];
+  const root = createRoot(container as unknown as HTMLElement, { onCaughtError: (error) => caught.push(error) });
   const scope = fork();
 
   function NoticeOutput() {
@@ -85,6 +87,8 @@ test('runs toolbar and registered menu actions for the selected message and keep
       isVisible: () => { throw new Error('Extension failed'); }, run: () => assert.fail('Hidden action ran'),
     }, { kind: 'chat.message.actions', id: 'test.receive-text', label: 'chat.messageText', order: 5,
       run: ({ text }) => { received.push(text); },
+    }, { kind: 'chat.message.presentation', id: 'test.broken-presentation', order: 4,
+      View: () => { throw presentationError; },
     }],
   } satisfies WebModule;
   const registry = createModuleRegistry(corePlugin, [testModule], [meowPlugin]);
@@ -143,6 +147,12 @@ test('runs toolbar and registered menu actions for the selected message and keep
       }} onDelete={noop} onPreview={noop} />;
   }
 
+  const diagnostics: unknown[] = [];
+  const originalError = console.error;
+  console.error = (...args: unknown[]) => {
+    if (args[0] === 'chat_message_presentation_failed') diagnostics.push(args[1]);
+    else originalError(...args);
+  };
   try {
     await act(async () => {
       root.render(
@@ -150,7 +160,7 @@ test('runs toolbar and registered menu actions for the selected message and keep
           <MantineProvider>
             <ModuleExtensionsProvider registry={registry}>
               {texts.map((text, id) => (
-                <ChatMessage key={id} message={{ id, text, time: 0, role: 'user' }} username="Пользователь"
+                <ChatMessage key={id} chatId={id === 1 ? 'test.chat' : undefined} message={{ id, text, time: 0, role: 'user' }} username="Пользователь"
                   onToggleReasoning={noop} onEdit={noop} onDraftChange={noop}
                   onCancelEdit={noop} onSaveEdit={noop} onDelete={(message) => deleted.push(message.id)} onPreview={noop} />
               ))}
@@ -161,6 +171,9 @@ test('runs toolbar and registered menu actions for the selected message and keep
         </Provider>,
       );
     });
+    assert.deepEqual(caught, [presentationError]);
+    assert.deepEqual(diagnostics, [{ id: 'test.broken-presentation', error: presentationError }]);
+    assert.match(articleFor(1).querySelector('[data-chat-content]')?.textContent ?? '', /Выбранное сообщение/);
     const toolbar = articleFor(3).querySelector('[role=group]');
     assert.ok(toolbar?.previousElementSibling?.hasAttribute('data-chat-content'));
     assert.ok(toolbar?.lastElementChild?.querySelector('output'));
@@ -245,6 +258,7 @@ test('runs toolbar and registered menu actions for the selected message and keep
     assert.equal(document.querySelector('[data-notice]')?.textContent, 'Could not copy the text.');
     assert.deepEqual(menuItems().map((item) => item.textContent), ['Message text', 'Meow']);
   } finally {
+    console.error = originalError;
     await act(async () => { root.unmount(); notifications.clean(); });
     await window.happyDOM.close();
     for (const [key, descriptor] of originalGlobals) {

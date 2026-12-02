@@ -8,6 +8,7 @@ import { useUnit } from 'effector-react';
 import { ModuleIcon } from '../modules/ModuleIcon';
 import { ModuleExtensionsProvider } from '../modules/ModuleExtensions';
 import { ModuleView } from '../modules/ModuleView';
+import { UiSlot } from '../modules/UiSlot';
 import type { ModuleRegistry, RegisteredScreen } from '../modules/registry';
 import { SettingsNavigationProvider } from '../modules/settingsNavigation';
 import { isConfirmedReload } from '../platform/browser/reload';
@@ -24,7 +25,11 @@ function Screen({ entry, active }: { entry: RegisteredScreen; active: boolean })
     });
   }, [entry.layout]);
 
-  const view = <ModuleView entry={entry} onReady={focusHeading} />;
+  const view = <>
+    <ModuleView entry={entry} onReady={focusHeading} />
+    {entry.layout !== 'viewport' && <UiSlot name="workspace.page" className="workspace-page-slot"
+      context={{ screenId: entry.id, route: entry.route }} />}
+  </>;
   return (
     <div ref={container} className="workspace-screen" hidden={!active}>
       {entry.retainAfterVisit ? <Activity mode={active ? 'visible' : 'hidden'}>{view}</Activity> : view}
@@ -82,33 +87,35 @@ export function Workspace({ user, registry, model }: {
   }
 
   return (
-    <div className="workspace" data-menu-collapsed={menuCollapsed || undefined}>
-      <button type="button" className="skip-link" onClick={focusContent}>{t('workspace.skipContent')}</button>
-      <aside className="workspace-sidebar">
-        <div className="workspace-sidebar-header">
-          <Brand />
-          <button type="button" className="icon-button menu-toggle" aria-expanded={!menuCollapsed}
-            aria-controls="workspace-menu" aria-label={menuLabel} title={menuLabel}
-            onClick={toggleMenu}>
-            <MenuIcon size={16} aria-hidden="true" />
-          </button>
-        </div>
-        <nav id="workspace-menu" className="workspace-nav" aria-label={t('workspace.navigation')}>
-          <div className="workspace-nav-group">{mainLinks}</div>
-          <div className="workspace-nav-group">{footerLinks}</div>
-        </nav>
-        <Profile user={user} />
-      </aside>
-      <main className="workspace-content page-container" data-layout={screen.layout} ref={main} tabIndex={-1}>
-        <ModuleExtensionsProvider registry={registry} hasUnsavedChanges={hasUnsavedChanges}>
+    <ModuleExtensionsProvider registry={registry} hasUnsavedChanges={hasUnsavedChanges}>
+      <div className="workspace" data-menu-collapsed={menuCollapsed || undefined}>
+        <button type="button" className="skip-link" onClick={focusContent}>{t('workspace.skipContent')}</button>
+        <aside className="workspace-sidebar">
+          <div className="workspace-sidebar-header">
+            <Brand />
+            <button type="button" className="icon-button menu-toggle" aria-expanded={!menuCollapsed}
+              aria-controls="workspace-menu" aria-label={menuLabel} title={menuLabel}
+              onClick={toggleMenu}>
+              <MenuIcon size={16} aria-hidden="true" />
+            </button>
+          </div>
+          <nav id="workspace-menu" className="workspace-nav" aria-label={t('workspace.navigation')}>
+            <div className="workspace-nav-group">{mainLinks}</div>
+            <div className="workspace-nav-group">{footerLinks}</div>
+          </nav>
+          <Profile user={user} />
+          {!menuCollapsed && <UiSlot name="workspace.sidebar" className="workspace-sidebar-slot"
+            context={{ screenId: screen.id, route: screen.route }} />}
+        </aside>
+        <main className="workspace-content page-container" data-layout={screen.layout} ref={main} tabIndex={-1}>
           <SettingsNavigationProvider value={settings}>
             {renderedScreens.map((entry) => {
               const active = entry.id === screen.id;
               return (active || retainedScreens.has(entry.id)) && <Screen key={entry.id} entry={entry} active={active} />;
             })}
           </SettingsNavigationProvider>
-        </ModuleExtensionsProvider>
-      </main>
-    </div>
+        </main>
+      </div>
+    </ModuleExtensionsProvider>
   );
 }

@@ -3,24 +3,29 @@
     "manifestVersion": 1,
     "apiVersion": 1,
     "id": "example.frontend-check",
-    "version": "1.0.0",
+    "version": "1.2.0",
     "name": {
       "ru": "Проверка фронтенда",
       "en": "Frontend check"
     },
     "description": {
-      "ru": "Пример экрана, уведомления и действия над сообщением",
-      "en": "Example screen, notification, and message action"
+      "ru": "Пример вкладки чата, виджета главной, вставки в черновик и отметок в истории",
+      "en": "Example chat tab, dashboard widget, draft insertion, and history annotations"
     },
     "author": "Kuroko",
     "capabilities": [
       "workspace.screen",
       "chat.message.actions",
-      "data.changed"
+      "chat.actions",
+      "data.changed",
+      "home.widgets",
+      "chat.tabs",
+      "chat.composer",
+      "library.item"
     ],
     "dependencies": [
       "kuroko.core"
     ]
   },
-  "code": "export function activate(host) {\n  const { createElement, useEffect, useState } = host.react;\n  let total = 0;\n  const stop = host.on('data.changed', () => { total += 1; });\n  function Screen() {\n    const [count, setCount] = useState(total);\n    useEffect(() => host.on('data.changed', () => setCount(total)), []);\n    return createElement('section', null,\n      createElement('header', { className: 'page-heading' },\n        createElement('h1', { tabIndex: -1 }, 'Проверка плагина'),\n        createElement('p', null, 'Этот экран предоставлен отдельным фронтенд-плагином.')),\n      createElement('p', null, `Событий изменения данных в этой вкладке: ${count}`),\n      createElement(host.ui.Button, { type: 'button', onClick: () => host.notify('Плагин работает') }, 'Проверить уведомление'));\n  }\n  return {\n    dispose: stop,\n    screens: [{ id: 'index', title: { ru: 'Проверка плагина', en: 'Plugin test' }, View: Screen }],\n    actions: [{ id: 'hello', label: { ru: 'Проверить плагин', en: 'Test plugin' }, run: () => host.notify('Плагин работает') }],\n  };\n}\n"
+  "code": "export function activate(host) {\n  const { createElement, useEffect, useState, useSyncExternalStore } = host.react;\n  const notes = new Map();\n  const listeners = new Set();\n  const notifyNotes = () => { for (const listener of listeners) listener(); };\n  const subscribeNotes = (listener) => { listeners.add(listener); return () => listeners.delete(listener); };\n  const clearNotes = () => { notes.clear(); notifyNotes(); };\n  const stopSession = host.on('session.ended', clearNotes);\n  let total = 0;\n  const stop = host.on('data.changed', () => { total += 1; });\n  function Screen() {\n    const [count, setCount] = useState(total);\n    useEffect(() => host.on('data.changed', () => setCount(total)), []);\n    return createElement('section', null,\n      createElement('header', { className: 'page-heading' },\n        createElement('h1', { tabIndex: -1 }, 'Проверка плагина'),\n        createElement('p', null, 'Этот экран предоставлен отдельным фронтенд-плагином.')),\n      createElement('p', null, `Событий изменения данных в этой вкладке: ${count}`),\n      createElement(host.ui.Button, { type: 'button', onClick: () => host.notify('Плагин работает') }, 'Проверить уведомление'));\n  }\n  function Note({ context: { chatId, title }, close }) {\n    const ru = host.useLocale() === 'ru';\n    const [text, setText] = useState(() => notes.get(chatId) ?? '');\n    return createElement('form', { onSubmit(event) {\n      event.preventDefault();\n      if (text.trim()) notes.set(chatId, text);\n      else notes.delete(chatId);\n      notifyNotes();\n      if (close) close();\n      else host.notify(ru ? 'Заметка сохранена' : 'Note saved');\n    } }, createElement(host.ui.Stack, null,\n      createElement(host.ui.Textarea, {\n        label: ru ? 'Заметка для «' + title + '»' : 'Note for “' + title + '”',\n        value: text, onChange: (event) => setText(event.currentTarget.value),\n        autosize: true, minRows: 3, maxRows: 8, maxLength: 5000, 'data-autofocus': Boolean(close),\n      }),\n      createElement(host.ui.Group, { justify: 'flex-end' },\n        close && createElement(host.ui.Button, { type: 'button', variant: 'default', onClick: close }, ru ? 'Отмена' : 'Cancel'),\n        createElement(host.ui.Button, { type: 'submit' }, ru ? 'Сохранить' : 'Save'))));\n  }\n  function ChatNoteTab({ context }) {\n    return createElement(Note, { context });\n  }\n\n  function ChatNoteMark({ context }) {\n    const ru = host.useLocale() === 'ru';\n    const note = useSyncExternalStore(subscribeNotes, () => context.entity === 'chat' ? notes.get(context.id) : undefined);\n    return note ? createElement('small', null, ru ? 'Есть заметка' : 'Has a note') : null;\n  }\n\n  function NoteSummary() {\n    const ru = host.useLocale() === 'ru';\n    const count = useSyncExternalStore(subscribeNotes, () => notes.size);\n    return count ? createElement(host.ui.Alert, { variant: 'default' }, ru ? 'Чатов с заметками: ' + count : 'Chats with notes: ' + count) : null;\n  }\n\n  function DraftPrompt({ context }) {\n    const ru = host.useLocale() === 'ru';\n    return createElement(host.ui.Button, {\n      type: 'button', size: 'compact-sm', variant: 'default', disabled: !context.canAppend,\n      onClick: () => context.appendText(ru ? 'Что я вижу вокруг?' : 'What can I see around me?'),\n    }, ru ? 'Спросить об окружении' : 'Ask about the surroundings');\n  }\n  return {\n    dispose() { stop(); stopSession(); clearNotes(); },\n    slots: [\n      { slot: 'home.widgets', id: 'notes-summary', View: NoteSummary },\n      { slot: 'chat.tabs', id: 'notes', title: { ru: 'Заметка', en: 'Note' }, View: ChatNoteTab },\n      { slot: 'chat.composer', id: 'surroundings', View: DraftPrompt },\n      { slot: 'library.item', id: 'notes-mark', View: ChatNoteMark },\n    ],\n    chatActions: [{ id: 'note', label: { ru: 'Заметка к чату', en: 'Chat note' }, View: Note }],\n    screens: [{ id: 'index', title: { ru: 'Проверка плагина', en: 'Plugin test' }, View: Screen }],\n    actions: [{ id: 'hello', label: { ru: 'Проверить плагин', en: 'Test plugin' }, run: () => host.notify('Плагин работает') }],\n  };\n}\n"
 }

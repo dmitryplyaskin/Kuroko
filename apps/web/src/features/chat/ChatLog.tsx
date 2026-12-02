@@ -5,6 +5,7 @@ import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, typ
 import type { ChatMessage } from '@kuroko/contracts/chat';
 import type { JsonValue } from '@kuroko/contracts/llm';
 import { scratchpadToolId } from '@kuroko/contracts/tools';
+import { UiSlot } from '../../modules/UiSlot';
 import { useI18n } from '../../shared/i18n/i18n';
 import { activityObject, ActivityStatus, type ActivityEntry } from './ChatActivity';
 import { chatPromptMessages } from './chatApi';
@@ -273,7 +274,10 @@ export const ChatLog = memo(function ChatLog({ chatId, entries, messages, liveRe
     [entries, messages, instruction, openingTokens, visible]);
   const turns = liveReply ? withLiveLogReply(baseTurns, liveReply) : baseTurns;
   return <ChatLogView visible={visible} turns={turns} emptyMessage={t(gmMode ? 'chat.gmModeDescription' : 'chat.logEmpty')} onOpenAgent={onOpenAgent}
-    controls={chatId ? <PromptPreviewControl messages={messages} state={state} reload={() => load(chatId)} gmMode={gmMode} /> : undefined} />;
+    controls={chatId ? <>
+      <PromptPreviewControl messages={messages} state={state} reload={() => load(chatId)} gmMode={gmMode} />
+      {visible && <UiSlot name="chat.log.toolbar" inline context={{ chatId, turnCount: turns.length }} />}
+    </> : undefined} />;
 });
 
 export function ChatLogView({ turns, emptyMessage, visible, onOpenAgent, controls }: {

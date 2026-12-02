@@ -3,8 +3,10 @@ import { chatMessageText, type ChatRealm, type ChatReplyVariants, type ChatReply
 import { isSubagentTool, readSubagentName, readSubagentResultName, scratchpadToolId } from '@kuroko/contracts/tools';
 import { Button, Menu, VisuallyHidden } from '@mantine/core';
 import { Bot, Check, ChevronLeft, ChevronRight, Copy, Ellipsis, Globe, LoaderCircle, Pencil, RotateCw, Trash2 } from 'lucide-react';
-import { memo, useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, Suspense, useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useModuleExtensions } from '../../modules/ModuleExtensions';
+import { UiSlot } from '../../modules/UiSlot';
+import { ViewErrorBoundary } from '../../modules/ViewErrorBoundary';
 import type { ErrorCode } from '../../shared/http/api';
 import { notify } from '../../shared/notifications/notifications';
 import { activityObject } from './ChatActivity';
@@ -173,16 +175,22 @@ type Props = PortraitControls & {
 export const ChatMessage = memo(function ChatMessage(props: Props) {
   const { chatId, message, phase, editor, presentationActive = true } = props;
   const slot = useModuleExtensions('chat.message.presentation')[0];
-  const Render = slot?.View;
   const blocks = displayMessageBlocks(message);
-  if (!Render || !chatId || editor) return <ChatMessageBody {...props} blocks={blocks} />;
-  return <Render chatId={chatId} message={message} ready={!phase} active={presentationActive}
-    texts={blocks.flatMap((block) => block.kind === 'text' ? [block.text] : [])}
-    render={(texts, control) => <ChatMessageBody {...props} blocks={blocks} displayedTexts={texts} control={control} />} />;
+  const original = <ChatMessageBody {...props} blocks={blocks} />;
+  if (!slot || !chatId || editor) return original;
+  const { View } = slot;
+  return <ViewErrorBoundary key={`${slot.id}:${chatId}:${message.id}`} fallback={original}
+    onError={(error) => console.error('chat_message_presentation_failed', { id: slot.id, error })}>
+    <Suspense fallback={original}>
+      <View chatId={chatId} message={message} ready={!phase} active={presentationActive}
+        texts={blocks.flatMap((block) => block.kind === 'text' ? [block.text] : [])}
+        render={(texts, control) => <ChatMessageBody {...props} blocks={blocks} displayedTexts={texts} control={control} />} />
+    </Suspense>
+  </ViewErrorBoundary>;
 });
 
 function ChatMessageBody({
-  message, username, userAvatar, realm, phase, activeSubagents, locked, editor, expandedReasoning, onToggleReasoning,
+  chatId, presentationActive, message, username, userAvatar, realm, phase, activeSubagents, locked, editor, expandedReasoning, onToggleReasoning,
   onEdit, onDraftChange, onSaveEdit, onSaveOriginalEdit, onCancelEdit, onRegenerate, variants, onSelectVariant, onDelete, onPreview, activePortrait, onAvatarToggle,
   blocks: sourceBlocks, displayedTexts, control,
 }: Props & { blocks: ReturnType<typeof displayMessageBlocks>; displayedTexts?: readonly string[]; control?: MessagePresentationControl }) {
@@ -385,6 +393,8 @@ function ChatMessageBody({
           <ChatPicture image={image} />
         </button>
       )}
+      {chatId && presentationActive !== false && !editor && <UiSlot name="chat.message.footer" inline
+        className={chatClasses['chat-message-extension']} context={{ chatId, messageId: id, role: message.role, text, ready: !phase }} />}
     </ChatMessageFrame>
   );
 }

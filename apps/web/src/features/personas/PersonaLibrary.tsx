@@ -11,6 +11,7 @@ import { FileTransferButtons, ImportFeedback } from '../../shared/file-transfer/
 import { LibraryPagination, LibraryViewSwitch } from '../../shared/library/LibraryControls';
 import { LibraryAvatar, LibraryFavoriteButton, LibraryItem } from '../../shared/library/LibraryItem';
 import library from '../../shared/library/Library.module.css';
+import { LibraryItemSlot, LibraryToolbarSlot } from '../../shared/library/LibrarySlots';
 import { personaCreated, personaOpened } from './editorModel';
 import {
   $personaCriteria, $personaFavorite, $personaList, listPersonasFx, personaCriteriaChanged, personaFavoriteChanged, personaPageChanged,
@@ -94,6 +95,7 @@ export function PersonaLibrary({ session }: { session: ActiveSession }) {
             onChange={(event) => change({ variables: event.currentTarget.value as PersonaListQuery['variables'] })} />
         </div>
       </div>
+      <LibraryToolbarSlot entity="persona" total={data?.total ?? null} filtered={narrowed} />
       {favorite.error && <p className={library['library-message']} role="alert">{t(`error.${favorite.error}`)}</p>}
       {selection.error && <div className={`${library['library-message']} ${library['library-state']}`}>
         <p className={classes.error} role="alert">{t(`error.${selection.error}`)}</p>
@@ -115,6 +117,7 @@ export function PersonaLibrary({ session }: { session: ActiveSession }) {
             {data.items.map(({ id, revision, name, excerpt, hasAvatar, variableCount, favorite: starred }) => {
               const active = selection.selected?.id === id;
               return <LibraryItem key={id} title={name} excerpt={excerpt} openLabel={t('personas.openNamed', { name })} onOpen={() => open(id)}
+                supplement={<LibraryItemSlot entity="persona" id={id} title={name} />}
                 avatar={<LibraryAvatar lazy placeholder={<UserRound size={20} />}
                   src={hasAvatar ? personaAvatarUrl(id, revision) : undefined} />}
                 metadata={<>

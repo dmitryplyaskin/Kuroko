@@ -7,6 +7,7 @@ import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import cover from '../../assets/last-train.webp';
 import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
 import { useI18n } from '../../shared/i18n/i18n';
+import { UiSlot } from '../../modules/UiSlot';
 import { LibraryAvatar } from '../../shared/library/LibraryItem';
 import { $chatLocked, chatOpenRequested } from '../chat/model';
 import { personaAvatarUrl } from '../personas/requests';
@@ -152,6 +153,7 @@ export default function Home() {
         onError={showRealmCover ? () => setFailedCover(realmCover) : undefined} />
     </section>
 
+    <UiSlot name="home.widgets" className={classes.widgets} context={{ latestChatId: latest?.id ?? null }} />
     <div className={classes.columns}>
       <div className={classes.column}>
         <section className={classes.panel} aria-labelledby="home-recent-chats">

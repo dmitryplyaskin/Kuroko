@@ -3,6 +3,7 @@ import { composeInstruction, instructionPresetTextLimit, readInstructionContent,
 import { useUnit } from 'effector-react';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../shared/i18n/i18n';
+import { UiSlot } from '../../modules/UiSlot';
 import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
 import { PresetControls } from '../../shared/presets/PresetControls';
 import { FileTransferButtons, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
@@ -65,6 +66,7 @@ function InstructionEditor() {
     <PresetControls presets={presets} selectedId={baseId ?? null} disabled={saving} onExport={(id) => request({ kind: 'export', id })}
       saveDisabled={!valid} hasUnsavedChanges={dirty} model={instructionPresetControls} selectionFeedback="instructions.selected" />
     {baseId && <InstructionBindingControls id={baseId} disabled={saving} />}
+    <UiSlot key={baseId} name="instructions.panel" context={{ presetId: baseId ?? null, realmId: worldId ?? null, dirty }} />
     <PromptTemplateControls text={text} disabled={saving} worldId={worldId} worldTitle={worldTitle}
       onUpdate={({ world, code }) => {
         const next = code ? insertPromptCode(input.current, baseText, code, instructionPresetTextLimit) : undefined;

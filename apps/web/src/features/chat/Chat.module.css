@@ -29,7 +29,7 @@
   background: var(--kr-surface);
 }
 
-.chat-tabs { align-self: end; gap: 3px; padding-block-start: var(--chat-tab-inset); }
+.chat-tabs { align-self: end; min-inline-size: 0; max-inline-size: 100%; gap: 3px; padding-block-start: var(--chat-tab-inset); }
 
 .chat-actions { display: flex; flex: none; align-items: center; gap: 4px; }
 .chat-workspace-header > .chat-actions { margin-inline-start: auto; }
@@ -47,6 +47,8 @@
 }
 
 .chat-tab:focus-visible { outline-offset: -3px; }
+.chat-plugin-tab { max-inline-size: min(100%, 18rem); }
+.chat-plugin-tab bdi { white-space: normal; overflow-wrap: anywhere; }
 .chat-tab[data-active] {
   border-color: var(--kr-border);
   border-block-end-color: var(--kr-canvas);
@@ -67,6 +69,11 @@
   padding: 6px var(--chat-gutter);
 }
 .chat-status p { margin: 0; color: var(--kr-danger); }
+
+.chat-header-extras { grid-area: status; min-inline-size: 0; }
+.chat-banner { max-block-size: min(24dvh, 12rem); overflow: auto; padding: 8px var(--chat-gutter); }
+.chat-plugin-pane { grid-area: content; min-inline-size: 0; min-block-size: 0; overflow: auto; padding: 16px var(--chat-gutter); }
+.chat-message-extension { margin-block-start: 8px; }
 
 .chat-conversation-pane, .chat-agents-pane {
   grid-area: content;
@@ -512,6 +519,8 @@ button.chat-avatar:focus-visible img { outline: 2px solid var(--kr-accent); outl
   align-items: end;
   gap: 6px 8px;
 }
+
+.chat-composer-extension { grid-column: 1 / -1; max-block-size: min(18dvh, 8rem); overflow: auto; }
 
 .chat-menu-button:global(.icon-button) {
   align-self: end;

@@ -3,20 +3,22 @@ import { Button, Textarea } from '@mantine/core';
 import { ArrowUp, Square, Undo2 } from 'lucide-react';
 import { useUnit } from 'effector-react';
 import { useRef, type ReactNode, type SubmitEvent } from 'react';
+import { UiSlot } from '../../modules/UiSlot';
+import { $activeSession } from '../../platform/session/model';
 import { $toolSettingsLoadFailed, toolSettingsRetried } from '../tools/model';
 import { useChatInputTransforms } from './extensions';
 import {
   $chatError, $chatCanSend, $chatCanTranslateDraft, $chatDraft, $chatTokenCount, $replyId, $chatPreparingInput, $chatPreparationError,
   $chatPreparingDraft, $chatDraftTranslation, $chatDraftPreviewError, chatDraftTranslationRequested, chatDraftRestored,
-  chatDraftChanged, chatSendRequested, chatPreparedSendRequested, chatStopRequested,
+  $chatId, $chatCanAppendToDraft, chatDraftAppendRequested, chatDraftChanged, chatSendRequested, chatPreparedSendRequested, chatStopRequested,
 } from './model';
 import chatClasses from './Chat.module.css';
 
-export function ChatComposer({ menu }: { menu: ReactNode }) {
+export function ChatComposer({ menu, active }: { menu: ReactNode; active: boolean }) {
   const { t, number, pluginText } = useI18n();
   const { automatic, preview, loading, unavailable } = useChatInputTransforms();
   const { draft, error, canSend, canTranslateDraft, countState, replyId, preparing, previewing, draftTranslation, previewError,
-    preparationError, toolsLoadFailed, retryTools, setDraft, send, prepare, translateDraft, restoreDraft, stop } = useUnit({
+    preparationError, toolsLoadFailed, retryTools, setDraft, send, prepare, translateDraft, restoreDraft, stop, session, chatId, canAppend, append } = useUnit({
     draft: $chatDraft, error: $chatError, canSend: $chatCanSend, canTranslateDraft: $chatCanTranslateDraft, replyId: $replyId,
     toolsLoadFailed: $toolSettingsLoadFailed, retryTools: toolSettingsRetried,
     setDraft: chatDraftChanged, send: chatSendRequested, prepare: chatPreparedSendRequested, stop: chatStopRequested,
@@ -24,6 +26,7 @@ export function ChatComposer({ menu }: { menu: ReactNode }) {
     previewing: $chatPreparingDraft, draftTranslation: $chatDraftTranslation, previewError: $chatDraftPreviewError,
     translateDraft: chatDraftTranslationRequested, restoreDraft: chatDraftRestored,
     countState: $chatTokenCount,
+    session: $activeSession, chatId: $chatId, canAppend: $chatCanAppendToDraft, append: chatDraftAppendRequested,
   });
   const textarea = useRef<HTMLTextAreaElement>(null);
   function submit(event: SubmitEvent<HTMLFormElement>) {
@@ -43,6 +46,8 @@ export function ChatComposer({ menu }: { menu: ReactNode }) {
   return (
     <footer className={chatClasses['chat-footer']}>
       <div className={[chatClasses['chat-composer'], chatClasses['chat-column']].join(' ')}>
+        {active && session && chatId && <UiSlot key={`composer-slot:${chatId}`} name="chat.composer" inline className={chatClasses['chat-composer-extension']}
+          context={{ chatId, canAppend, appendText: (text) => append({ session, chatId, text }) }} />}
         {menu}
         <form className={chatClasses['chat-composer-box']} onSubmit={submit}>
           <Textarea

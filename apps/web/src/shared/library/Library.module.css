@@ -64,6 +64,9 @@
 .library-list[data-view='list'] > li + li { border-block-start: 1px solid var(--kr-border); }
 .library-list > li:has(.library-item:enabled:hover) { background: var(--kr-hover); }
 .library-item-actions { display: flex; gap: 4px; }
+.library-toolbar-slot { padding: 8px 16px; border-block-end: 1px solid var(--kr-border); }
+.library-item-slot { position: relative; grid-column: 1 / -1; padding: 0 12px 12px; }
+.library-editor-slot { margin-block-start: 16px; }
 .library-list[data-view='list'] .library-item-actions { margin-inline-end: 16px; }
 .library-favorite { --ai-radius: var(--kr-radius-control); color: var(--kr-muted); }
 .library-favorite[aria-pressed='true'] { background: var(--kr-accent-surface); color: var(--kr-accent); }

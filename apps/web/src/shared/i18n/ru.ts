@@ -1394,6 +1394,7 @@ export const ru = {
   'error.number_integer_min': "Введите целое число от {min}.",
   'error.number_range': "Введите число от {min} до {max}.",
   'error.message_action_failed': "Не удалось выполнить действие.",
+  'error.chat_action_failed': "Не удалось выполнить действие плагина для чата.",
   'error.image_load_failed': "Не удалось открыть изображение.",
   'error.clipboard_write_failed': "Не удалось скопировать текст.",
   'error.module_load_failed': "Не удалось загрузить этот раздел.",

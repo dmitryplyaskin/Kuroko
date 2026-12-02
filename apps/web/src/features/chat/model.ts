@@ -562,6 +562,19 @@ export const $chatCanSend = $composer.map(canSend);
 export const $chatCanTranslateDraft = $composer.map(canTranslateDraft);
 export const chatTokenViewChanged = createEvent<'chat' | 'log' | 'hidden'>();
 const $tokenView = createStore<'chat' | 'log' | 'hidden'>('hidden').on(chatTokenViewChanged, (_, view) => view).reset(chatHidden, sessionEnded);
+
+export const chatDraftAppendRequested = createEvent<{ session: ActiveSession; chatId: string; text: string }>();
+export const $chatCanAppendToDraft = combine($composer, $tokenView, $chatDraftTranslation, $chatPreparingInput,
+  (composer, view, translation, preparing) => view === 'chat' && !translation && !preparing && canUseComposer(composer));
+sample({ clock: chatDraftAppendRequested, source: { composer: $composer, allowed: $chatCanAppendToDraft },
+  filter: ({ composer, allowed }, { session, chatId, text }) => allowed && composer.session === session && composer.chatId === chatId &&
+    typeof text === 'string' && text.trim().length > 0 && text.isWellFormed(),
+  fn: ({ composer: { draft } }, { text }) => {
+    const separator = draft && !draft.endsWith('\n') && !text.startsWith('\n') ? '\n' : '';
+    return draft + separator + text;
+  }, target: chatDraftChanged,
+});
+
 type TokenCountRequest = { session: ActiveSession; id: string; revision: number; draft: string; controller: AbortController };
 type TokenCountState = { request: TokenCountRequest } & (
   { status: 'loading' } | { status: 'ready'; count: ChatTokenCount } | { status: 'error' }

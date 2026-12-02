@@ -35,9 +35,9 @@ import {
 } from '../features/tools/model';
 import {
   $activeSubagents, $chatActivity, $chatAnnouncement, $chatDraft, $chatError, $chatGmMode, $chatId, $chatRegenerateId, $chatReplyVariants,
-  $chatCanSend, $chatLocked, $chatMissing, $chatPreparingInput, $chatRows, $chats, $replyId, $replyPhase, $savedChatList, $unlinkedChat,
-  chatCreateRequested, chatDraftChanged, chatDraftRestored, chatDraftTranslationRequested, chatGmModeChanged, chatHidden,
-  chatOpenRequested, chatPreparedSendRequested, chatSendRequested, chatShown, chatStopRequested,
+  $chatCanAppendToDraft, $chatCanSend, $chatLocked, $chatMissing, $chatPreparingInput, $chatRows, $chats, $replyId, $replyPhase, $savedChatList, $unlinkedChat,
+  chatCreateRequested, chatDraftAppendRequested, chatDraftChanged, chatDraftRestored, chatDraftTranslationRequested, chatGmModeChanged, chatHidden,
+  chatOpenRequested, chatPreparedSendRequested, chatSendRequested, chatShown, chatStopRequested, chatTokenViewChanged,
   messageDeleteRequested, messageEditChanged, messageEditRequested, messageEditSubmitted, messageRegenerateRequested, realmChatCreateRequested, replyVariantRequested,
 } from '../features/chat/model';
 import { translationInputTransform } from '@kuroko/contracts/translation';
@@ -334,6 +334,39 @@ async function openChat() {
   await allSettled(chatShown, { scope });
   return scope;
 }
+
+test('composer extensions only append to the draft for the visible chat in the active session', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = withSavedChats(async () => assert.fail('Appending a draft must not send a request'));
+  try {
+    const scope = await openChat();
+    const session = scope.getState($activeSession)!;
+    const chatId = scope.getState($chatId);
+    assert.ok(chatId);
+    await allSettled(chatTokenViewChanged, { scope, params: 'chat' });
+    await allSettled(chatDraftChanged, { scope, params: 'My draft' });
+    assert.equal(scope.getState($chatCanAppendToDraft), true);
+    await allSettled(chatDraftAppendRequested, { scope, params: { session, chatId, text: 'Additional line' } });
+    assert.equal(scope.getState($chatDraft), 'My draft\nAdditional line');
+
+    await allSettled(chatDraftAppendRequested, { scope, params: { session, chatId: 'another-chat', text: 'Wrong chat' } });
+    await allSettled(chatTokenViewChanged, { scope, params: 'log' });
+    await allSettled(chatDraftAppendRequested, { scope, params: { session, chatId, text: 'Hidden composer' } });
+    assert.equal(scope.getState($chatCanAppendToDraft), false);
+    assert.equal(scope.getState($chatDraft), 'My draft\nAdditional line');
+
+    await allSettled(sessionEndRequested, { scope, params: { session } });
+    await allSettled(sessionUserReceived, { scope, params: user });
+    await allSettled(chatShown, { scope });
+    await allSettled(chatTokenViewChanged, { scope, params: 'chat' });
+    assert.equal(scope.getState($chatId), chatId);
+    assert.equal(scope.getState($chatCanAppendToDraft), true);
+    await allSettled(chatDraftAppendRequested, { scope, params: { session, chatId, text: 'Earlier session' } });
+    assert.equal(scope.getState($chatDraft), '');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 function withSavedChats(
   generate: typeof fetch, publishScene?: (chat: SavedChat) => Promise<string>, activeInstruction: () => string | null = () => null,

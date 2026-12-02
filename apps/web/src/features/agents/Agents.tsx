@@ -7,6 +7,7 @@ import { useI18n } from '../../shared/i18n/i18n';
 import { LocalizedText } from '../../shared/i18n/LocalizedText';
 import { FileTransferButtons, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import libraryClasses from '../../shared/library/Library.module.css';
+import { LibraryItemSlot, LibraryToolbarSlot } from '../../shared/library/LibrarySlots';
 import { $subagentSetupNeeded } from '../tools/model';
 import { AgentEditor } from './AgentEditor';
 import {
@@ -73,6 +74,7 @@ export default function Agents() {
               searchInput.current?.focus();
             }}><X size={16} aria-hidden="true" /></ActionIcon>} />
         </div>}
+        <LibraryToolbarSlot entity="agent" total={agents.length} filtered={Boolean(needle)} />
         {agents.length ? <ul className={libraryClasses['library-list']} aria-label={t('agents.label')}>
           {agents.map((agent) => {
             const pending = availability.pending.has(agent.id);
@@ -91,6 +93,7 @@ export default function Agents() {
                   {t('agents.edit')}
                 </Button>
               </div>
+              <LibraryItemSlot entity="agent" id={agent.id} title={agent.name} />
             </li>;
           })}
         </ul> : <output className={libraryClasses['library-message']}>

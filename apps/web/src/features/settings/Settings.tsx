@@ -3,6 +3,7 @@ import { Tabs } from '@mantine/core';
 import { useEffect } from 'react';
 import { ModuleIcon } from '../../modules/ModuleIcon';
 import { ModuleView } from '../../modules/ModuleView';
+import { UiSlot } from '../../modules/UiSlot';
 import { takeReloadedSettingsTab, useSettingsNavigation } from '../../modules/settingsNavigation';
 import classes from './Settings.module.css';
 
@@ -32,7 +33,10 @@ export default function SettingsPage() {
           ))}
         </Tabs.List>
         {tabs.map((tab) => (
-          <Tabs.Panel key={tab.id} value={tab.key}><ModuleView entry={tab} /></Tabs.Panel>
+          <Tabs.Panel key={tab.id} value={tab.key}>
+            <ModuleView entry={tab} />
+            <UiSlot name="settings.panel" className={classes.extension} context={{ tabKey: tab.key, pluginId: null }} />
+          </Tabs.Panel>
         ))}
       </Tabs>
     </>

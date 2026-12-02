@@ -4,6 +4,7 @@ import { toolIds, type ToolId } from '@kuroko/contracts/tools';
 import { useUnit } from 'effector-react';
 import { ChevronDown, Power, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { UiSlot } from '../../modules/UiSlot';
 import { useI18n } from '../../shared/i18n/i18n';
 import { AgentToolPicker } from './AgentToolPicker';
 import { tools } from './catalog';
@@ -66,6 +67,8 @@ export default function ToolManager() {
           {settings.status === 'loadError' && <Button variant="default" onClick={retry}>{t('common.retryLoad')}</Button>}
         </div>
       )}
+      {settings.status === 'ready' && <UiSlot key={settings.activePresetId} name="tools.panel"
+        context={{ presetId: settings.activePresetId, enabledCount: settings.enabled.length }} />}
       <div className={classes['tool-manager-panel']}>
         <div className={classes['tool-manager-toolbar']}>
           <TextInput ref={searchInput} type="search" className={classes['tool-manager-search']} value={search} aria-label={t('tools.search')}
