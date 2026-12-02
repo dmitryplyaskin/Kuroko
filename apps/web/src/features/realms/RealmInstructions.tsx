@@ -38,7 +38,7 @@ export function RealmInstructions({ value, issue, onChange, worldId, busy }: {
       value={selected} data={options} error={issue === '/instructions/preset'}
       onChange={(event) => {
         const next = presets.find(({ id }) => id === event.currentTarget.value);
-        onChange({ ...value, mode, preset: next ? { id: next.id, name: next.name, text: next.text } : undefined });
+        onChange({ ...value, mode, preset: next ? { id: next.id, name: next.name, text: next.text, sections: next.sections } : undefined });
       }} />
     {catalog.status === 'loading' && <output className={classes['realms-muted']}>{t('common.loading')}</output>}
     {catalog.status === 'error' && <Group gap="xs">

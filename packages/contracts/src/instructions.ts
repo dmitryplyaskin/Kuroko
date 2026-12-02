@@ -1,16 +1,22 @@
 import type { ChatPromptContext, ChatSceneContext } from './chat';
-import type { Preset } from './presets';
+import { readPresetName, type Preset } from './presets';
 import type { LlmMessage, LlmTool } from './llm';
 import type { RealmStart } from './realms';
 
 export type ActiveChatInstruction = { text: string | null; messages?: LlmMessage[]; openingMessage?: true; replyContext?: ChatPromptContext;
   scenes?: ChatSceneContext[]; pluginTools?: LlmTool[] };
-export type InstructionDraft = { text: string; worldId?: string | null };
+export type InstructionBase = { type: 'base'; id: 'base'; text: string };
+export type InstructionBlock = { type: 'block'; id: string; name: string; enabled: boolean; text: string };
+export type InstructionGroup = { type: 'group'; id: string; name: string; enabled: boolean; blocks: InstructionBlock[] };
+export type InstructionSection = InstructionBase | InstructionBlock | InstructionGroup;
+export type InstructionContent = { text: string; sections?: InstructionSection[] };
+export type InstructionDraft = InstructionContent & { worldId?: string | null };
 export type CreateInstructionPreset = InstructionDraft & { name: string; apply?: boolean };
 export type UpdateInstructionPreset = InstructionDraft & { revision: number };
 export type InstructionPreset = Preset & UpdateInstructionPreset & { worldTitle?: string };
 export type InstructionSettings = { activePresetId: string | null; presets: InstructionPreset[] };
-export type InstructionPreviewRequest = InstructionDraft & { chatTitle?: string; gmMode?: boolean; agentName?: string; startId?: string };
+export type InstructionPreviewRequest = Pick<InstructionDraft, 'text' | 'worldId'> &
+  { chatTitle?: string; gmMode?: boolean; agentName?: string; startId?: string };
 export type InstructionPreview = { text: string };
 export type InstructionPreviewWorld = { title: string; starts: Pick<RealmStart, 'id' | 'title'>[] };
 
@@ -21,10 +27,67 @@ export function hasTemplateSyntax(text: string): boolean {
 }
 
 export function readInstructionText(value: unknown): string | undefined {
-  if (typeof value === 'string' && value.length <= instructionTextLimit && value.isWellFormed()) {
+  if (isInstructionText(value)) {
     const text = value.trim();
     if (text) return hasTemplateSyntax(value) ? value : text;
   }
+}
+
+function isInstructionText(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= instructionTextLimit && value.isWellFormed();
+}
+
+export function enabledInstructionBlocks(sections: InstructionSection[]): (InstructionBase | InstructionBlock)[] {
+  return sections.flatMap<InstructionBase | InstructionBlock>((section) => {
+    if (section.type === 'base') return [section];
+    if (!section.enabled) return [];
+    return section.type === 'block' ? [section] : section.blocks.filter(({ enabled }) => enabled);
+  });
+}
+
+export function composeInstruction(sections: InstructionSection[]) {
+  return enabledInstructionBlocks(sections).map(({ text }) => text).filter((text) => text.trim()).join('\n\n');
+}
+
+export function readInstructionContent({ text: source, sections: input }: { text?: unknown; sections?: unknown }): InstructionContent | undefined {
+  if (input === undefined) {
+    const text = readInstructionText(source);
+    return text ? { text } : undefined;
+  }
+  if (!Array.isArray(input)) return;
+  const ids = new Set<string>();
+  const sections: InstructionSection[] = [];
+
+  function readSection(value: unknown, insideGroup = false): InstructionSection | undefined {
+    if (!value || typeof value !== 'object') return;
+    const { type, id, name: label, enabled, text, blocks } = value as Record<string, unknown>;
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,120}$/.test(id) || ids.has(id)) return;
+    ids.add(id);
+    if (type === 'base') {
+      if (!insideGroup && id === 'base' && isInstructionText(text)) return { type, id, text };
+      return;
+    }
+    const name = readPresetName(label);
+    if (id === 'base' || !name || typeof enabled !== 'boolean') return;
+    if (type === 'block' && isInstructionText(text)) return { type, id, name, enabled, text };
+    if (type !== 'group' || insideGroup || !Array.isArray(blocks)) return;
+    const children: InstructionBlock[] = [];
+    for (const child of blocks) {
+      const block = readSection(child, true);
+      if (block?.type !== 'block') return;
+      children.push(block);
+    }
+    return { type, id, name, enabled, blocks: children };
+  }
+
+  for (const value of input) {
+    const section = readSection(value);
+    if (!section) return;
+    sections.push(section);
+  }
+  if (!sections.some(({ type }) => type === 'base')) return;
+  const text = readInstructionText(composeInstruction(sections));
+  return text ? { text, sections } : undefined;
 }
 
 export function isWorldBinding(value: unknown): value is string | null | undefined {

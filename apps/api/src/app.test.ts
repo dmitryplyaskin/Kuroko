@@ -6,7 +6,8 @@ import type { AgentDraft, SavedAgent } from '@kuroko/contracts/agents';
 import { sceneSnapshotData, type ChatActivityTurn, type ChatListItem, type ChatMessage, type ChatNavigationResult, type ChatSceneState, type ChatSnapshot, type ChatStatus, type ChatToolCall, type ChatVariable, type SavedChat } from '@kuroko/contracts/chat';
 import { defaultChatSettings } from '@kuroko/contracts/chatSettings';
 import { defaultConnectionSettings, type ConnectionState, type ProviderKey } from '@kuroko/contracts/connectionSettings';
-import { instructionTextLimit, type ActiveChatInstruction, type InstructionSettings } from '@kuroko/contracts/instructions';
+import { instructionTextLimit, type ActiveChatInstruction, type InstructionBase, type InstructionGroup,
+  type InstructionSettings } from '@kuroko/contracts/instructions';
 import type { JsonObject, LlmCompletion, LlmRequest } from '@kuroko/contracts/llm';
 import { personaPageSize, type CreatePersona, type PersonaBindingChange, type PersonaList, type SavedPersona } from '@kuroko/contracts/personas';
 import type { Realm, RealmList, SavedRealm } from '@kuroko/contracts/realms';
@@ -1001,6 +1002,57 @@ test('manages private chat instruction presets and reads the current selection a
     expect.objectContaining({ name: 'Импорт', text: 'Сохрани стиль.' }),
   ]) });
   expect(await active()).toEqual({ text: instruction });
+});
+
+test('preserves modular instruction presets while composing enabled blocks for chat', async () => {
+  const cookie = createTestSession('instruction-modules-owner');
+  const path = '/settings/instructions';
+  const base: InstructionBase = { id: 'base', type: 'base', text: 'Основное правило.' };
+  const group: InstructionGroup = { id: 'tone', type: 'group', name: 'Стиль', enabled: false, blocks: [
+    { id: 'brief', type: 'block', name: 'Краткость', enabled: true, text: 'Краткий ответ.' },
+    { id: 'recap', type: 'block', name: 'Резюме', enabled: false, text: 'Добавь резюме.' },
+  ] };
+  const create = (sections: object[]) => request(`${path}/presets`, {
+    method: 'POST', cookie, body: { name: 'Модульный', sections },
+  });
+  expect((await create([group])).status).toBe(400);
+  expect((await create([base, { ...group, blocks: [group] }])).status).toBe(400);
+  expect((await create([base, group, { ...group.blocks[0] }])).status).toBe(400);
+
+  const created = await create([group, base]);
+  expect(created.status).toBe(201);
+  const { presets: [preset] } = await created.json() as InstructionSettings;
+  expect(preset).toMatchObject({ sections: [group, base], text: base.text });
+  const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const prompt = async () => (await request(`${path}/active?chat=${chat.id}`, { cookie })).json() as Promise<ActiveChatInstruction>;
+  expect((await prompt()).text).toBe(base.text);
+
+  const presetPath = `${path}/presets/${preset!.id}`;
+  const save = (sections: object[]) => request(presetPath, {
+    method: 'PUT', cookie, body: { revision: preset!.revision, sections },
+  });
+  const sections = [{ ...group, enabled: true }, base];
+  const updated = await save(sections);
+  expect(updated.status).toBe(200);
+  const text = `${group.blocks[0]!.text}\n\n${base.text}`;
+  expect(await updated.json()).toMatchObject({ presets: [{ sections, text }] });
+  expect((await prompt()).text).toBe(text);
+  expect((await save(sections)).status).toBe(200);
+  expect((await save([{ ...sections[0], name: 'Другой стиль' }, base])).status).toBe(409);
+  const copy = await request(`${presetPath}/copy`, { method: 'POST', cookie, body: { name: 'Копия' } });
+  expect(copy.status).toBe(201);
+  expect(await copy.json()).toMatchObject({ presets: expect.arrayContaining([{ id: expect.any(String), revision: 0,
+    name: 'Копия', sections, text }]) });
+
+  const imported = createTestSession('instruction-modules-import');
+  const realm = await request('/realms', { method: 'POST', cookie: imported, body: {
+    specVersion: '0.1.0', id: 'modular-instruction-realm', title: 'Остров', base: 'Начало',
+    instructions: { mode: 'replace', preset: { name: 'Модульный', text, sections } },
+  } });
+  expect(realm.status).toBe(201);
+  expect(await (await request(path, { cookie: imported })).json()).toMatchObject({
+    activePresetId: null, presets: [{ name: 'Модульный', text, sections }],
+  });
 });
 
 test('stores chats by account and rejects stale writes without losing the saved history', async () => {

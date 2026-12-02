@@ -1,6 +1,6 @@
 import type { SavedChat } from '@kuroko/contracts/chat';
 import { errorBody } from '@kuroko/contracts/errors';
-import { isWorldBinding, readInstructionText, type ActiveChatInstruction, type CreateInstructionPreset,
+import { isWorldBinding, readInstructionContent, readInstructionText, type ActiveChatInstruction, type CreateInstructionPreset,
   type InstructionPreview, type InstructionPreviewWorld } from '@kuroko/contracts/instructions';
 import { isPresetRevision, readPresetName } from '@kuroko/contracts/presets';
 import { orderedRealmRecords, type SavedRealm } from '@kuroko/contracts/realms';
@@ -87,15 +87,15 @@ export function createInstructionRouter(
     const userId: number = response.locals.user.id;
     const { id } = request.params;
     const worldId = request.body?.worldId;
-    const text = readInstructionText(request.body?.text);
-    if (!text || !isWorldBinding(worldId)) {
+    const content = readInstructionContent(request.body ?? {});
+    if (!content || !isWorldBinding(worldId)) {
       response.status(400).json(errorBody('instruction_text_invalid', 'text'));
       return;
     }
     if (worldId && !findWorld(userId, worldId)) { response.status(404).json(errorBody('realm_not_found')); return; }
-    const draft = { text, worldId };
+    const draft = { ...content, worldId };
     try {
-      validatePromptTemplate(text);
+      validatePromptTemplate(content.text);
     } catch (error) {
       if (!(error instanceof PromptTemplateError)) throw error;
       response.status(422).json(error.body);

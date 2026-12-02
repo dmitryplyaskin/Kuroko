@@ -1,4 +1,4 @@
-import type { InstructionPreviewWorld } from '@kuroko/contracts/instructions';
+import { readInstructionText, type InstructionPreviewWorld } from '@kuroko/contracts/instructions';
 import { Alert, Button, Checkbox, Modal, NativeSelect, TextInput } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { realmPageSize, realmSearchMaxLength } from '@kuroko/contracts/realms';
@@ -34,7 +34,7 @@ export function PromptTemplateControls({ text, disabled, agentName, worldId, wor
         onClick={() => setInsertionError(onUpdate({ code: worldContextTemplate }) ? null : text)}>
         {t('templates.insertContext')}
       </Button>}
-      <Button type="button" variant="default" size="xs" disabled={disabled || !text.trim() || (fixedWorld && !worldId)}
+      <Button type="button" variant="default" size="xs" disabled={disabled || !readInstructionText(text) || (fixedWorld && !worldId)}
         aria-haspopup="dialog" onClick={() => setDialog('preview')}>
         {t('templates.preview')}
       </Button>

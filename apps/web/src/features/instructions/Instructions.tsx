@@ -1,15 +1,16 @@
 import { Alert, Button, Group } from '@mantine/core';
-import { instructionTextLimit, readInstructionText } from '@kuroko/contracts/instructions';
+import { composeInstruction, instructionTextLimit, readInstructionContent, readInstructionText } from '@kuroko/contracts/instructions';
 import { useUnit } from 'effector-react';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../shared/i18n/i18n';
-import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
 import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
 import { PresetControls } from '../../shared/presets/PresetControls';
 import { FileTransferButtons, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import library from '../../shared/library/Library.module.css';
-import { $instructionDirty, $instructions, changeInstructionFx, instructionDraftChanged, instructionPresetControls, instructionTransfer, instructionsOpened } from './model';
+import { $instructionDirty, $instructions, changeInstructionFx, instructionPresetControls, instructionSectionEdited, instructionTransfer,
+  instructionWorldChanged, instructionsOpened } from './model';
 import { insertPromptCode, PromptTemplateControls } from '../../shared/prompt-templates/PromptTemplateControls';
+import { InstructionSections } from './InstructionSections';
 import classes from './Instructions.module.css';
 
 export default function Instructions() {
@@ -33,8 +34,9 @@ export default function Instructions() {
 
 function InstructionEditor() {
   const { t } = useI18n();
-  const [view, dirty, open, edit, change, transfer, request] = useUnit([
-    $instructions, $instructionDirty, instructionsOpened, instructionDraftChanged, changeInstructionFx, instructionTransfer.$state, instructionTransfer.requested,
+  const [view, dirty, open, editSection, editWorld, change, transfer, request] = useUnit([
+    $instructions, $instructionDirty, instructionsOpened, instructionSectionEdited, instructionWorldChanged,
+    changeInstructionFx, instructionTransfer.$state, instructionTransfer.requested,
   ]);
   const input = useRef<HTMLTextAreaElement>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -50,24 +52,24 @@ function InstructionEditor() {
 
   const { activePresetId, presets } = view.data;
   const saving = view.status === 'saving' || Boolean(transfer.pending);
-  const { text, worldId, worldTitle } = view.draft;
-  const valid = Boolean(readInstructionText(text));
+  const { sections, worldId, worldTitle } = view.draft;
+  const text = composeInstruction(sections);
+  const baseText = sections.find((section) => section.type === 'base')!.text;
+  const valid = Boolean(readInstructionContent(view.draft));
 
   return <div className={classes['instruction-editor']}>
     <PresetControls presets={presets} selectedId={activePresetId} disabled={saving} onExport={(id) => request({ kind: 'export', id })}
       saveDisabled={!valid} hasUnsavedChanges={dirty} model={instructionPresetControls} />
     <PromptTemplateControls text={text} disabled={saving} worldId={worldId} worldTitle={worldTitle}
       onUpdate={({ world, code }) => {
-        const next = code ? insertPromptCode(input.current, text, code, instructionTextLimit) : text;
-        if (next === undefined) return false;
-        edit({ text: next, ...(world !== undefined && { worldId: world?.id ?? null, worldTitle: world?.title }) });
+        const next = code ? insertPromptCode(input.current, baseText, code, instructionTextLimit) : undefined;
+        if (code && next === undefined) return false;
+        editWorld({ baseText: next, ...(world !== undefined && { worldId: world?.id ?? null, worldTitle: world?.title }) });
         return true;
       }} />
-    <PromptTextarea scope="chat" label={t('instructions.text')} ref={input} classNames={{ input: classes['instruction-editor-input'] }}
-      description={t(activePresetId ? 'instructions.editHint' : 'instructions.createHint')}
-      value={text} maxLength={instructionTextLimit} resize="vertical" readOnly={saving}
-      error={text.trim() && !valid ? t('error.instruction_text_invalid') : undefined}
-      onChange={({ currentTarget }) => edit({ text: currentTarget.value })} />
+    {text.trim() && !readInstructionText(text) && <Alert color="red" role="alert">{t('error.instruction_text_invalid')}</Alert>}
+    <InstructionSections key={activePresetId} sections={sections} disabled={saving} baseInput={input} onEdit={editSection}
+      draftHint={t(activePresetId ? 'instructions.editHint' : 'instructions.createHint')} />
     {activePresetId ? <Button variant="default" disabled={saving}
       onClick={() => dirty ? setConfirmClear(true) : void change({ kind: 'clear' }).catch(() => {})}>{t('instructions.clear')}</Button>
       : <output className={classes['instruction-status']}>{t('instructions.inactive')}</output>}

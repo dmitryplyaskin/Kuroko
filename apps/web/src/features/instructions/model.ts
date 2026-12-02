@@ -1,4 +1,5 @@
-import { isWorldBinding, readInstructionText, type CreateInstructionPreset, type InstructionDraft, type InstructionSettings } from '@kuroko/contracts/instructions';
+import { isWorldBinding, readInstructionContent, type CreateInstructionPreset, type InstructionDraft, type InstructionSection,
+  type InstructionSettings } from '@kuroko/contracts/instructions';
 import { readPresetName, type PresetAction } from '@kuroko/contracts/presets';
 import { attach, createEffect, createEvent, createStore, sample } from 'effector';
 import { createPresetControlsModel, requestPresetAction } from '../../platform/presets';
@@ -8,16 +9,18 @@ import { inActiveSession, $activeSession, protectedRequestFailed, sessionEnded, 
 import { sessionRequest } from '../../platform/session/request';
 import { ApiError, errorCode, type ErrorCode } from '../../shared/http/api';
 import { downloadTransferFile, fileRecord, importItems, readTransferFile, transferItemLabel } from '../../shared/browser/transferFile';
+import { editInstructionSections, type InstructionSectionEdit } from './editInstructionSections';
 
 type Change = PresetAction | { kind: 'clear' };
-type Draft = InstructionDraft & { worldTitle?: string; revision?: number; baseId?: string };
+type Draft = { sections: InstructionSection[]; worldId?: string | null; worldTitle?: string; revision?: number; baseId?: string };
 type Editor = { status: 'ready' | 'saving'; data: InstructionSettings; draft: Draft; error?: ErrorCode };
 type View = Editor | { status: 'idle' | 'loading' } | { status: 'error'; code: ErrorCode };
 
 const path = '/settings/instructions';
 const presetsPath = `${path}/presets`;
 export const instructionsOpened = createEvent();
-export const instructionDraftChanged = createEvent<Partial<Draft>>();
+export const instructionWorldChanged = createEvent<Pick<Draft, 'worldId' | 'worldTitle'> & { baseText?: string }>();
+export const instructionSectionEdited = createEvent<InstructionSectionEdit>();
 
 export function requestInstructionSettings(session: ActiveSession, signal?: AbortSignal) {
   return sessionRequest<InstructionSettings>(session, path, { signal });
@@ -35,10 +38,10 @@ export const instructionTransfer = createFileTransfer({
       const input = fileRecord(value);
       const name = readPresetName(input.name);
       if (!name) throw new ApiError(400, 'preset_name_invalid', 'name');
-      const text = readInstructionText(input.text);
-      if (!text || !isWorldBinding(input.worldId)) throw new ApiError(400, 'instruction_text_invalid', 'text');
+      const content = readInstructionContent(input);
+      if (!content || !isWorldBinding(input.worldId)) throw new ApiError(400, 'instruction_text_invalid', 'text');
       const result = await importWithWorld(input.worldId, (worldId) => importNamedPreset(name, data.presets, session.signal,
-        (availableName) => createInstruction(session, { name: availableName, text, worldId, apply: false })));
+        (availableName) => createInstruction(session, { name: availableName, ...content, worldId, apply: false })));
       data = result.data;
       return result.warning;
     });
@@ -49,7 +52,7 @@ export const instructionTransfer = createFileTransfer({
     const entries = id ? presets.filter((preset) => preset.id === id) : presets;
     if (id && !entries.length) throw new ApiError(404, 'preset_not_found');
     session.signal.throwIfAborted();
-    downloadTransferFile('instructions', entries.map(({ name, text, worldId }) => ({ name, text, worldId })), id ? entries[0]?.name : undefined);
+    downloadTransferFile('instructions', entries.map(({ name, text, sections, worldId }) => ({ name, text, sections, worldId })), id ? entries[0]?.name : undefined);
   },
 });
 
@@ -70,9 +73,16 @@ const saveFx = createEffect(({ session, change, draft, revision }: { session: Ac
 function activeDraft({ activePresetId, presets }: InstructionSettings): Draft {
   const active = presets.find(({ id }) => id === activePresetId);
   return {
-    text: active?.text ?? '', worldId: active?.worldId, worldTitle: active?.worldTitle,
+    sections: active?.sections ?? [{ type: 'base', id: 'base', text: active?.text ?? '' }],
+    worldId: active?.worldId, worldTitle: active?.worldTitle,
     revision: active?.revision, baseId: active?.id,
   };
+}
+
+function sameDraft(draft: Draft, initial: Draft) {
+  return draft.baseId === initial.baseId && draft.revision === initial.revision &&
+    (draft.worldId ?? null) === (initial.worldId ?? null) &&
+    (draft.sections === initial.sections || JSON.stringify(draft.sections) === JSON.stringify(initial.sections));
 }
 
 const loaded = inActiveSession(loadFx.done, (session) => session);
@@ -87,14 +97,17 @@ export const $instructions = createStore<View>({ status: 'idle' })
   .on(loaded, (_, { result }) => ({ status: 'ready', data: result, draft: activeDraft(result) }))
   .on(instructionTransfer.imported, (view, { data }) => view.status === 'ready' ? { ...view, data } : view)
   .on(loadFailed, (_, { error }) => ({ status: 'error', code: errorCode(error) }))
-  .on(instructionDraftChanged, (view, patch) => view.status === 'ready' ? { ...view, draft: { ...view.draft, ...patch } } : view)
+  .on(instructionSectionEdited, (view, edit) => view.status === 'ready'
+    ? { ...view, draft: { ...view.draft, sections: editInstructionSections(view.draft.sections, edit) } } : view)
+  .on(instructionWorldChanged, (view, { baseText, ...patch }) => view.status === 'ready' ? {
+    ...view, draft: { ...view.draft, ...patch, sections: baseText === undefined ? view.draft.sections
+      : editInstructionSections(view.draft.sections, { kind: 'update', id: 'base', patch: { text: baseText } }) },
+  } : view)
   .on(saveFx, (view) => view.status === 'ready' ? { ...view, status: 'saving', error: undefined } : view)
   .on(saved, (view, { params: { change }, result }) => {
     const next = activeDraft(result);
-    const previous = view.status === 'saving' ? activeDraft(view.data) : undefined;
     const keepDraft = view.status === 'saving' && (change.kind === 'rename' || change.kind === 'copy') &&
-      (view.draft.text !== previous?.text || view.draft.worldId !== previous.worldId || view.draft.baseId !== previous.baseId ||
-        view.draft.revision !== previous.revision);
+      !sameDraft(view.draft, activeDraft(view.data));
     return { status: 'ready', data: result, draft: keepDraft ? view.draft : next };
   })
   .on(saveFailed, (view, { change, error }) => view.status === 'saving' ? {
@@ -104,22 +117,20 @@ export const $instructions = createStore<View>({ status: 'idle' })
 
 export const $instructionDirty = $instructions.map((view) => {
   if (view.status !== 'ready' && view.status !== 'saving') return false;
-  const initial = activeDraft(view.data);
-  return view.draft.baseId !== initial.baseId || view.draft.revision !== initial.revision ||
-    view.draft.text !== initial.text || (view.draft.worldId ?? null) !== (initial.worldId ?? null);
+  return !sameDraft(view.draft, activeDraft(view.data));
 });
 
 export const changeInstructionFx = attach({
   source: { session: $activeSession, view: $instructions, transfer: instructionTransfer.$state },
   async effect({ session, view, transfer }, change: Change) {
     if (!session || view.status !== 'ready' || transfer.pending) return false;
-    const text = readInstructionText(view.draft.text);
-    if ((change.kind === 'create' || change.kind === 'update') && !text) return false;
+    const content = readInstructionContent(view.draft);
+    if ((change.kind === 'create' || change.kind === 'update') && !content) return false;
     const { worldId, revision, baseId } = view.draft;
     if (change.kind === 'update' && (change.id !== baseId || revision === undefined)) {
       throw new ApiError(409, 'preset_conflict');
     }
-    await saveFx({ session, change, draft: text ? { text, worldId } : undefined, revision });
+    await saveFx({ session, change, draft: content ? { ...content, worldId } : undefined, revision });
     return !session.signal.aborted;
   },
 });
@@ -132,9 +143,7 @@ sample({
   filter: ({ session, view, transfer }) => {
     if (!session || transfer.pending || view.status === 'loading' || view.status === 'saving') return false;
     if (view.status !== 'ready') return true;
-    const initial = activeDraft(view.data);
-    return view.draft.baseId === initial.baseId && view.draft.revision === initial.revision &&
-      view.draft.text === initial.text && (view.draft.worldId ?? null) === (initial.worldId ?? null);
+    return sameDraft(view.draft, activeDraft(view.data));
   },
   fn: ({ session }) => session!,
   target: loadFx,

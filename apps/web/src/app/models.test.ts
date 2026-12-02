@@ -23,7 +23,7 @@ import {
 } from '../features/connection/model';
 import { $modelCatalog, loadModelCatalogFx } from '../features/connection/modelCatalog';
 import { $agentEditor, $agentLibrary, agentDraftChanged, agentEditorOpened, agentSaveRequested, agentsOpened } from '../features/agents/model';
-import { $instructionDirty, $instructions, changeInstructionFx, instructionDraftChanged, instructionsOpened } from '../features/instructions/model';
+import { $instructionDirty, $instructions, changeInstructionFx, instructionSectionEdited, instructionsOpened } from '../features/instructions/model';
 import { templatePreview } from '../shared/prompt-templates/templateQueries';
 import {
   $realmAvatarOperation, $realmEditor, processRealmAvatarFx, realmAvatarSelected,
@@ -1413,15 +1413,17 @@ test('instructions keeps a dirty draft on re-entry and resets it when the accoun
     await allSettled(sessionUserReceived, { scope, params: user });
     await allSettled(instructionsOpened, { scope });
     assert.equal(scope.getState($instructionDirty), false);
-    await allSettled(instructionDraftChanged, { scope, params: { text: 'Черновик инструкции' } });
+    await allSettled(instructionSectionEdited, { scope, params: { kind: 'update', id: 'base', patch: { text: 'Черновик инструкции' } } });
     assert.equal(scope.getState($instructionDirty), true);
     await allSettled(instructionsOpened, { scope });
     assert.equal(loads, 1);
     const stale = await allSettled(changeInstructionFx, { scope, params: { kind: 'update', id: 'first' } });
     assert.equal(stale.status, 'fail');
-    assert.partialDeepStrictEqual(scope.getState($instructions), { status: 'ready', draft: { text: 'Черновик инструкции', revision: 0 } });
+    assert.partialDeepStrictEqual(scope.getState($instructions), { status: 'ready',
+      draft: { sections: [{ type: 'base', id: 'base', text: 'Черновик инструкции' }], revision: 0 } });
     await allSettled(changeInstructionFx, { scope, params: { kind: 'apply', id: 'first' } });
-    assert.partialDeepStrictEqual(scope.getState($instructions), { status: 'ready', draft: { text: fresh.text, revision: fresh.revision } });
+    assert.partialDeepStrictEqual(scope.getState($instructions), { status: 'ready',
+      draft: { sections: [{ type: 'base', id: 'base', text: fresh.text }], revision: fresh.revision } });
     assert.equal(scope.getState($instructionDirty), false);
     await allSettled(sessionEndRequested, { scope, params: { session: scope.getState($activeSession)! } });
     assert.deepEqual(scope.getState($instructions), { status: 'idle' });

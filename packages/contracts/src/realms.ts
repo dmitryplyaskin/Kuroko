@@ -1,5 +1,5 @@
 import { readAvatar as readRealmAvatar } from './avatar';
-import { isWorldBinding, readInstructionText } from './instructions';
+import { isWorldBinding, readInstructionContent, readInstructionText, type InstructionContent } from './instructions';
 import { personaDescriptionLimit } from './personas';
 import { readPresetName } from './presets';
 import { readVariables, type Variable as RealmVariable } from './variables';
@@ -17,7 +17,7 @@ export type RealmSection = { id: string; title: string; entries: RealmEntry[] };
 export type RealmSectionEntryRef = { sectionId: string; entryId: string };
 export const realmPlayerRoleModes = ['append', 'replace'] as const;
 export const realmInstructionModes = ['append', 'replace'] as const;
-export type RealmInstructionPreset = { id?: string; name: string; text: string };
+export type RealmInstructionPreset = InstructionContent & { id?: string; name: string };
 export type RealmInstructions = {
   mode: typeof realmInstructionModes[number];
   preset?: RealmInstructionPreset;
@@ -208,8 +208,9 @@ function checkInstructions(value: unknown): RealmIssue | undefined {
     (value.preset === undefined && value.text === undefined)) return { code: 'realm_invalid', field: '/instructions' };
   if (value.text !== undefined && !readInstructionText(value.text)) return { code: 'realm_invalid', field: '/instructions/text' };
   const { preset } = value;
-  if (preset !== undefined && (!objectWithKeys(preset, ['id', 'name', 'text']) || !readPresetName(preset.name) ||
-    !readInstructionText(preset.text) || (preset.id !== undefined && (typeof preset.id !== 'string' || !isWorldBinding(preset.id))))) {
+  if (preset !== undefined && (!objectWithKeys(preset, ['id', 'name', 'text', 'sections']) || !readPresetName(preset.name) ||
+    !readInstructionText(preset.text) || (preset.sections !== undefined && readInstructionContent(preset)?.text !== preset.text) ||
+    (preset.id !== undefined && (typeof preset.id !== 'string' || !isWorldBinding(preset.id))))) {
     return { code: 'realm_invalid', field: '/instructions/preset' };
   }
 }

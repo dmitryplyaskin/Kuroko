@@ -53,7 +53,8 @@ export function portableRealm(realm: Realm): Realm {
   const instructions = realm.instructions;
   const preset = instructions?.preset;
   return instructions && preset
-    ? { ...realm, instructions: { ...instructions, preset: { name: preset.name, text: preset.text } } }
+    ? { ...realm, instructions: { ...instructions, preset: { name: preset.name, text: preset.text,
+      ...(preset.sections && { sections: preset.sections }) } } }
     : realm;
 }
 
