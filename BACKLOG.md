@@ -5,6 +5,7 @@
 - [x] Расширить справку по шаблонам. Описать поля выбранного старта, показать отдельные блоки из `world().entries` с ID и именем персонажа, добавить справочник синтаксиса и способы проверки результатов. [Руководство](apps/web/src/shared/prompt-templates/TemplateGuide.tsx)
 - [x] Дать вставить `{{ world().context }}` в инструкцию мира действием в редакторе и проверить результат в предпросмотре с выбором старта. Ошибку подстановки показать в алерте. [Панель шаблона](apps/web/src/shared/prompt-templates/PromptTemplateControls.tsx) · [Предпросмотр](apps/api/src/instructions/instructionRouter.ts)
 - [x] Подставлять `{{char}}` в текстах импортированных карточек SillyTavern. Иначе стандартная сборка мира завершается ошибкой, когда старт включает такую карточку. [Движок шаблонов](apps/api/src/instructions/promptTemplate.ts)
+- [x] Показывать ошибку сборки шаблона в чате всплывающим уведомлением. Встроенный алерт растягивал колонку меню и сужал поле ввода. [Модель чата](apps/web/src/features/chat/model.ts) · [Поле ввода](apps/web/src/features/chat/ChatComposer.tsx)
 
 - [x] Возвращать модели заметки `scratchpad` из сохранённой истории. Заметки входят в следующие ходы чата, закрытый контекст ведущего и историю соответствующего экземпляра субагента. [История чата](packages/tool-runtime/src/chatHistory.ts) · [Ведущий](apps/api/src/chat/gmReply.ts) · [Субагенты](packages/tool-runtime/src/subagents.ts)
 

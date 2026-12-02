@@ -135,7 +135,7 @@ export const chatListChanged = chatManagementSucceeded.filterMap(({ result }) =>
 const chatDeleted = chatManagementSucceeded.filterMap(({ result }) => result.deleted);
 const activeChatDeleted = chatManagementSucceeded.filter({ fn: ({ params, result }) => Boolean(result.deleted && result.deleted === params.current) });
 
-const notifyManagementFx = createEffect(({ id, notice }: { id: string; notice?: Parameters<typeof notify>[0] }) => {
+const notifyChatFx = createEffect(({ id, notice }: { id: string; notice?: Parameters<typeof notify>[0] }) => {
   notifications.hide(id);
   if (notice) notify({ ...notice, id });
 });
@@ -144,7 +144,7 @@ sample({
   filter: ({ params }) => params.change.action === 'copy' || params.change.action === 'export',
   fn: ({ params: { change }, result }) => ({ id: `chat-${change.action}-${change.id}`,
     notice: result.copied ? { tone: 'success' as const, message: 'chat.copySucceeded' as const } : undefined }),
-  target: notifyManagementFx,
+  target: notifyChatFx,
 });
 sample({
   clock: managementFailed,
@@ -152,7 +152,7 @@ sample({
   fn: ({ params: { change }, error }) => ({ id: `chat-${change.action}-${change.id}`,
     notice: { tone: 'error' as const, message: `error.${errorCode(error)}` as const,
       title: change.action === 'copy' ? 'chat.copyFailed' as const : 'chat.exportFailed' as const } }),
-  target: notifyManagementFx,
+  target: notifyChatFx,
 });
 
 export const $chatManaging = createStore(false).on(manageChatFx, () => true)
@@ -900,6 +900,19 @@ export const $chatActivity = combine($activityWithTokenCounts, $replyId, $liveAc
 export const $chatError = createStore<ErrorCode | null>(null)
   .on(replyFailed, (_, { error }) => errorCode(error))
   .reset(messageSent, preparedSendStarted, replyRegenerated, variantSelected, chatOpened, chatMissing, sessionEnded);
+
+const templateNoticeId = 'chat-template-error';
+sample({
+  clock: $chatError.updates,
+  fn: (error) => ({
+    id: templateNoticeId,
+    notice: error === 'prompt_template_invalid' ? {
+      tone: 'error' as const, title: 'templates.previewErrorTitle' as const, message: 'chat.templateReplyFailed' as const,
+    } : undefined,
+  }),
+  target: notifyChatFx,
+});
+sample({ clock: chatHidden, fn: () => ({ id: templateNoticeId }), target: notifyChatFx });
 
 type Editor = { id: number; texts: string[] };
 const editOpened = sample({

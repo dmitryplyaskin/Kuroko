@@ -1058,6 +1058,7 @@ export const en = {
   'tokens.estimateUnavailable': "Token estimate unavailable",
   'chat.stop': "Stop",
   'chat.send': "Send",
+  'chat.templateReplyFailed': "Could not prepare the reply. Check templates in the message, instruction and records for the selected start.",
   'chat.edited': "Edited",
   'chat.actions': "Message actions · {author}",
   'chat.edit': "Edit",

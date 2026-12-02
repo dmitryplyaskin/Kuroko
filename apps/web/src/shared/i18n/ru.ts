@@ -1056,6 +1056,7 @@ export const ru = {
   'tokens.estimateUnavailable': "Нет оценки токенов",
   'chat.stop': "Остановить",
   'chat.send': "Отправить",
+  'chat.templateReplyFailed': "Не удалось подготовить ответ. Проверьте шаблоны в сообщении, инструкции и записях выбранного старта.",
   'chat.edited': "Изменено",
   'chat.actions': "Действия с сообщением · {author}",
   'chat.edit': "Редактировать",
