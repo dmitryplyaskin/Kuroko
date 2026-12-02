@@ -6,6 +6,7 @@ export const sceneWorkerInstructionLimit = 4000;
 export const sceneWorkerBeforeWaitSeconds = 8;
 export const workerJobTriggers = ['beforeReply', 'afterReply', 'beforeRegenerate', 'afterRegenerate', 'variantChanged', 'historyEdited'] as const;
 export type WorkerJobTrigger = (typeof workerJobTriggers)[number];
+export const memoryWorkerTriggers = ['afterReply', 'afterRegenerate', 'variantChanged', 'historyEdited'] as const satisfies readonly WorkerJobTrigger[];
 export type SceneWorkerTriggers = Record<WorkerJobTrigger, boolean>;
 export const defaultSceneWorkerTriggers: SceneWorkerTriggers = {
   beforeReply: false, afterReply: true, beforeRegenerate: false, afterRegenerate: true, variantChanged: true, historyEdited: true,
@@ -20,7 +21,7 @@ export function mergeSceneWorkerTriggers(current: SceneWorkerTriggers, { regener
   }
   return triggers;
 }
-export const workerTypes = ['scene'] as const;
+export const workerTypes = ['scene', 'memory'] as const;
 export type WorkerType = (typeof workerTypes)[number];
 export const workerNameLimit = 100;
 export type SceneTrackingMode = 'standard' | 'custom';
@@ -39,19 +40,21 @@ export type WorkersState = {
   presets: Pick<ConnectionPreset, 'id' | 'name' | 'model'>[];
 };
 export type WorkerDraft = { type: WorkerType; name: string } & SceneWorkerSettings;
-export type SavedWorker = WorkerDraft & SceneWorkerStatus & { id: string; revision: number; recentResults: SceneWorkerResult[] };
+export type SavedWorker = WorkerDraft & SceneWorkerStatus & { id: string; revision: number } & (
+  { type: 'scene'; recentResults: SceneWorkerResult[] } | { type: 'memory'; recentResults: MemoryWorkerResult[] }
+);
 export type WorkerUpdate = SceneWorkerUpdate & { name?: string };
-export type SceneWorkerResult = { chatId: string; chatTitle: string; createdAt: number; state: ChatSceneState };
+type WorkerResult = { chatId: string; chatTitle: string; createdAt: number };
+export type SceneWorkerResult = WorkerResult & { state: ChatSceneState };
+export type MemoryWorkerResult = WorkerResult & { proposed: number };
 export type ChatWorkerPhase = 'idle' | 'queued' | 'running' | 'failed';
-export type ChatSceneWorkerStatus = {
+export type ChatWorkerStatus = {
   id: string;
   name: string;
-  type: WorkerType;
   phase: ChatWorkerPhase;
   error: LlmErrorCode | null;
-  snapshot?: (ChatSceneContext & { createdAt: number }) | null;
-};
-export type ChatWorkersStatus = { workers: ChatSceneWorkerStatus[] };
+} & ({ type: 'scene'; snapshot?: (ChatSceneContext & { createdAt: number }) | null } | { type: 'memory' });
+export type ChatWorkersStatus = { workers: ChatWorkerStatus[] };
 
 export function readWorkerName(value: unknown) {
   if (typeof value !== 'string' || !value.isWellFormed()) return;

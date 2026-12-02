@@ -13,6 +13,7 @@ import { ChatMenu } from './ChatMenu';
 import { ChatActions } from './ChatActions';
 import { ChatManagementDialog } from './ChatManagementDialog';
 import { ChatVariablesDialog } from './ChatVariablesDialog';
+import { ChatMemoryDialog } from './ChatMemoryDialog';
 import { ChatHistory, type ChatHistoryHandle } from './ChatHistory';
 import { ChatMessage, ChatPicture } from './ChatMessage';
 import { ChatPortraits, useChatPortraits } from './ChatPortraits';
@@ -238,6 +239,14 @@ export default function Chat() {
 
       <ChatManagementDialog surface="chat" />
       <ChatVariablesDialog />
+      <ChatMemoryDialog onOpenSource={(id) => {
+        setAgentView(undefined);
+        setSelectedTab({ entry, value: 'chat' });
+        requestAnimationFrame(() => {
+          history.current?.scrollToMessage(id);
+          history.current?.focus();
+        });
+      }} />
       <DiscardChangesDialog {...realms.confirmation} />
 
       <Modal opened={Boolean(dialog)} onClose={() => setDialog(undefined)} onExitTransitionEnd={() => {

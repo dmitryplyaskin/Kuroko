@@ -25,9 +25,11 @@ export function createWorkerSettingsRouter(worker: ReturnType<typeof createWorke
     activePresetId: presets.find(userId)?.id ?? null,
     presets: presets.listPresets(userId).map(({ id, name, model }) => ({ id, name, model })),
   });
-  function respond(response: Response, result: 'not_found' | 'conflict' | 'missing_preset' | 'instruction_required' | void, status = 200) {
+  function respond(response: Response, result: 'not_found' | 'conflict' | 'missing_preset' | 'instruction_required' | 'memory_exists' | void,
+    status = 200) {
     if (result === 'not_found') return response.status(404).json(errorBody('worker_not_found'));
     if (result === 'conflict') return response.status(409).json(errorBody('worker_conflict'));
+    if (result === 'memory_exists') return response.status(409).json(errorBody('memory_worker_exists'));
     if (result === 'missing_preset') return response.status(404).json(errorBody('preset_not_found', 'presetId'));
     if (result === 'instruction_required') return response.status(400).json(errorBody('invalid_request', 'instruction'));
     return response.status(status).json(read(response.locals.user.id));

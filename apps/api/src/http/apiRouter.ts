@@ -17,6 +17,7 @@ import { createAuthRouter } from '../auth/authRouter';
 import { createChatSettingsStore } from '../chat-settings/chatSettingsStore';
 import { createChatSettingsRouter } from '../chat-settings/chatSettingsRouter';
 import { createChatRouter } from '../chat/chatRouter';
+import { createChatMemoryRouter } from '../chat/chatMemoryRouter';
 import { createChatStatus } from '../chat/chatStatus';
 import { createChatStore } from '../chat/chatStore';
 import { createGmReply } from '../chat/gmReply';
@@ -118,6 +119,8 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
 
   router.post('/llm/text-tokens', requireUser, json({ limit: realmRequestByteLimit }), countTextTokens(tokenCounter.countEditorText, tools.subagentPresetId));
   router.use('/llm', requireUser, json({ limit: '4mb' }), createLlmRouter(llm, delegateTask, describeTools, chats.find));
+  router.use('/chats/:chatId/memory', requireUser, json({ limit: '32kb' }),
+    createChatMemoryRouter(workers.memory, sceneWorkerSignal));
   router.use('/chats', requireUser, json({ limit: '8mb' }), createChatRouter(chats, gmReply,
     createChatStatus(chats.replyActivity, presets, personas, chatTemplate, tools, agents, instructions.choices), countChatTokens, countLoggedTokens,
     preparePrompt, workers.beforeReply, workers.statusForChat, chatTemplate, plugins.inputs, plugins.chatSaved, plugins.declarations));

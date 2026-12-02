@@ -8,6 +8,7 @@
     "./auth": "./src/auth.ts",
     "./avatar": "./src/avatar.ts",
     "./chat": "./src/chat.ts",
+    "./chatMemory": "./src/chatMemory.ts",
     "./chatSettings": "./src/chatSettings.ts",
     "./connectionSettings": "./src/connectionSettings.ts",
     "./errors": "./src/errors.ts",

@@ -5,6 +5,7 @@ import type { Server, ServerResponse } from 'node:http';
 import type { AgentDraft, SavedAgent } from '@kuroko/contracts/agents';
 import { sceneSnapshotData, type ChatActivityTurn, type ChatListItem, type ChatMessage, type ChatNavigationResult, type ChatSceneState, type ChatSnapshot, type ChatStatus, type ChatToolCall, type ChatVariable, type SavedChat } from '@kuroko/contracts/chat';
 import { defaultChatSettings } from '@kuroko/contracts/chatSettings';
+import type { ChatMemory } from '@kuroko/contracts/chatMemory';
 import { defaultConnectionSettings, type ConnectionState, type ProviderKey } from '@kuroko/contracts/connectionSettings';
 import { instructionPresetTextLimit, type ActiveChatInstruction, type InstructionBase, type InstructionGroup,
   type InstructionBindingChange, type InstructionSettings } from '@kuroko/contracts/instructions';
@@ -19,6 +20,7 @@ import { createSubagentBatch, runToolCall, toolDeclarations } from '@kuroko/tool
 import { createApp } from './app';
 import { createAccountStore } from './auth/accountStore';
 import { openDatabase } from './storage/database';
+import { loadCampaign } from '../../../examples/memory-campaign/fixture';
 
 let db: ReturnType<typeof openDatabase>;
 let accounts: ReturnType<typeof createAccountStore>;
@@ -1590,7 +1592,7 @@ function createWorker(cookie: string, body: SceneWorkerUpdate & { name?: string 
 
 async function firstWorker(cookie: string) {
   const worker = (await readWorkers(cookie)).workers[0];
-  if (!worker) throw new Error('Expected a saved worker');
+  if (worker?.type !== 'scene') throw new Error('Expected a saved scene worker');
   return worker;
 }
 
@@ -1705,6 +1707,236 @@ test('runs the scene worker after saved replies and rejects a snapshot from an i
   }
 });
 
+test('reviews the memory campaign incrementally and keeps facts tied to the selected reply version', async () => {
+  await restartWithSceneWorker();
+  const cookie = createTestSession('memory-owner');
+  const outsider = createTestSession('memory-outsider');
+  await saveGenerationPreset(cookie, 'openai', 'memory-test-key');
+  const campaign = await loadCampaign();
+  const created = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const path = `/chats/${created.id}`;
+  const memoryPath = `${path}/memory`;
+  const save = async (snapshot: ChatSnapshot) => {
+    const response = await request(path, { method: 'PUT', cookie, body: snapshot });
+    expect(response.status).toBe(200);
+    return response.json() as Promise<SavedChat>;
+  };
+  const branch = async (revision: number, index: number) => {
+    const response = await request(`${path}/reply-variant`, { method: 'PUT', cookie, body: { revision, replyId: 217, index } });
+    expect(response.status).toBe(200);
+    return response.json() as Promise<SavedChat>;
+  };
+  const status = async () => (await request(memoryPath, { cookie })).json() as Promise<ChatMemory>;
+  const start = async () => {
+    const response = await request(`${memoryPath}/review`, { method: 'POST', cookie });
+    expect(response.status).toBe(202);
+    return response.json() as Promise<ChatMemory>;
+  };
+  const apply = (revision: number, reviewId: string, ...proposalIds: string[]) => request(`${memoryPath}/apply`, {
+    method: 'POST', cookie, body: { revision, reviewId, proposalIds },
+  });
+  const waitFor = async (predicate: () => boolean | Promise<boolean>) => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (await predicate()) return;
+      await Bun.sleep(100);
+    }
+    throw new Error('Memory worker did not reach the expected state');
+  };
+
+  expect((await request(memoryPath, { cookie: outsider })).status).toBe(404);
+  expect((await request(`${memoryPath}/review`, { method: 'POST', cookie })).status).toBe(400);
+  const full = await save({ revision: created.revision, messages: campaign.messages });
+  const regenerated = await save({ revision: full.revision, replaceId: 217, messages: [...full.messages.slice(0, -1), campaign.alternate] });
+  const main = await branch(regenerated.revision, 0);
+  const candidates = [
+    { text: 'Тома принял подлинник книги эвакуации в 05:40.', evidence: [{ messageId: 153, quote: 'в 05:40 третьего дня, до первого рассветного звонка в 05:55' }] },
+    { text: 'Папка «Сухой берег» у Томы Веля.', evidence: [{ messageId: 217, quote: 'Папка «Сухой берег» передана Томе Велю' }] },
+  ];
+  const tail = [{ id: 218, role: 'user', text: 'Спрашиваю о заседании.', time: campaign.alternate.time + 1000 },
+    { id: 219, role: 'assistant', text: 'Заседание назначили на полдень.', time: campaign.alternate.time + 2000 }] satisfies ChatMessage[];
+  const later = [{ id: 220, role: 'user', text: 'Ищу место заседания.', time: campaign.alternate.time + 3000 },
+    { id: 221, role: 'assistant', text: 'Заседание пройдёт в архиве.', time: campaign.alternate.time + 4000 }] satisfies ChatMessage[];
+  const alternate = { text: 'Папка «Сухой берег» у Яны Тир.',
+    evidence: [{ messageId: 217, quote: 'Папка «Сухой берег» передана Яне Тир' }] };
+  const added = { text: tail[1]!.text, evidence: [{ messageId: 219, quote: tail[1]!.text }] };
+  const available = [...candidates, alternate, added];
+  const seen = new Set<number>();
+  const reconciled: (typeof candidates)[] = [];
+  let extractionCount = 0;
+  let hold = false;
+  let waiting = false;
+  const release = Promise.withResolvers<void>();
+  const mock = mockGeneration(async (_url, init) => {
+    const { messages } = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+    const input = JSON.parse(messages[1]!.content) as { dialogue?: ChatMessage[]; candidates?: typeof candidates };
+    if (!input.dialogue) {
+      const proposedFacts = input.candidates ?? [];
+      reconciled.push(proposedFacts);
+      return sceneCompletion({ proposals: proposedFacts.map((fact) => ({ ...fact, op: 'add', targets: [] })) });
+    }
+    extractionCount++;
+    for (const { id } of input.dialogue) seen.add(id);
+    if (hold) {
+      waiting = true;
+      await release.promise;
+    }
+    return sceneCompletion({ facts: available.filter(({ evidence }) =>
+      input.dialogue!.some(({ id, text }) => id === evidence[0]!.messageId && text.includes(evidence[0]!.quote))) });
+  });
+  try {
+    const initial = await start();
+    expect(initial.review?.phase).toBe('queued');
+    expect((await start()).review?.id).toBe(initial.review?.id);
+    await waitFor(async () => (await status()).review?.phase === 'ready');
+    const ready = (await status()).review!;
+    expect(reconciled).toEqual([candidates]);
+    expect(seen.size).toBe(217);
+    expect(extractionCount).toBeGreaterThan(1);
+    expect((await readWorkers(cookie)).workers).toEqual([]);
+    const [book, folder] = ready.proposals;
+    expect(book?.evidence[0]?.messageId).toBe(153);
+    expect(folder?.evidence[0]?.messageId).toBe(217);
+    expect((await apply(0, ready.id, folder!.id)).status).toBe(200);
+
+    const alt = await branch(main.revision, 1);
+    expect(await status()).toMatchObject({ facts: [{ id: folder!.id, state: 'stale' }], review: { phase: 'stale', proposals: [] } });
+    expect((await apply(1, ready.id, book!.id)).status).toBe(409);
+    const restored = await branch(alt.revision, 0);
+    expect((await apply(1, ready.id, book!.id)).status).toBe(200);
+    expect((await apply(1, ready.id, book!.id)).status).toBe(409);
+
+    const appended = await save({ revision: restored.revision, messages: [...restored.messages, ...tail] });
+    await restartWithSceneWorker();
+    seen.clear();
+    await start();
+    await waitFor(async () => (await status()).review?.phase === 'ready');
+    expect([...seen]).toEqual([218, 219]);
+    expect(reconciled.at(-1)).toEqual([...candidates, added]);
+
+    const extended = await save({ revision: appended.revision, messages: [...appended.messages, ...later] });
+    hold = true;
+    seen.clear();
+    await start();
+    await waitFor(() => waiting);
+    expect([...seen]).toEqual([220, 221]);
+    const changed = await branch(extended.revision, 1);
+    release.resolve();
+    await waitFor(() => !db.query("SELECT 1 FROM worker_jobs WHERE job_trigger = 'memoryReview'").get());
+    expect(await status()).toMatchObject({ revision: 2, facts: [
+      { id: folder!.id, state: 'stale' }, { id: book!.id, state: 'active' },
+    ], review: { phase: 'stale', proposals: [] } });
+    expect(db.query('SELECT through_id FROM chat_memory_checkpoints').get()).toEqual({ through_id: 219 });
+    hold = false;
+    seen.clear();
+    await start();
+    await waitFor(async () => (await status()).review?.phase === 'ready');
+    expect(seen.has(217)).toBe(true);
+    expect(seen.has(221)).toBe(true);
+    expect(seen.has(1)).toBe(false);
+    expect(seen.has(219)).toBe(false);
+    expect(reconciled.at(-1)).toEqual([candidates[0]!, alternate, added]);
+    expect((await request(path, { method: 'DELETE', cookie, body: { revision: changed.revision } })).status).toBe(204);
+    expect(db.query('SELECT * FROM chat_memories').all()).toEqual([]);
+    expect(db.query('SELECT * FROM chat_memory_reviews').all()).toEqual([]);
+    expect(db.query('SELECT * FROM chat_memory_checkpoints').all()).toEqual([]);
+  } finally {
+    release.resolve();
+    mock.mockRestore();
+  }
+}, 25_000);
+
+test('configures automatic memory reviews and preserves proposals until the player applies them', async () => {
+  await restartWithSceneWorker();
+  const cookie = createTestSession('configured-memory-owner');
+  const outsider = createTestSession('configured-memory-outsider');
+  const presetId = await saveGenerationPreset(cookie, 'openai', 'review-test-key', 'memory-model');
+  const activePreset = await saveGenerationPreset(cookie, 'openrouter', 'chat-test-key');
+  const configure = () => request(workersPath, { method: 'POST', cookie, body: {
+    type: 'memory', name: 'Канон', enabled: true, presetId, triggers: { beforeReply: true, afterReply: true, historyEdited: false },
+  } });
+  const configured = await configure();
+  expect(configured.status).toBe(201);
+  const { workers: [worker], activePresetId } = await configured.json() as WorkersState;
+  expect(activePresetId).toBe(activePreset);
+  expect(worker).toMatchObject({ type: 'memory', enabled: true, presetId, triggers: { beforeReply: false, afterReply: true, historyEdited: false } });
+  expect(await (await configure()).json()).toMatchObject({ code: 'memory_worker_exists' });
+  expect((await mutateWorker(outsider, worker!.id, worker!.revision, { enabled: false })).status).toBe(404);
+  expect((await readWorkers(outsider)).workers).toEqual([]);
+
+  const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const path = `/chats/${chat.id}`;
+  const save = async (saved: SavedChat, appended: ChatMessage[]) => {
+    const response = await request(path, { method: 'PUT', cookie, body: { revision: saved.revision, messages: [...saved.messages, ...appended] } });
+    expect(response.status).toBe(200);
+    return response.json() as Promise<SavedChat>;
+  };
+  const review = async () => (await request(`${path}/memory`, { cookie })).json() as Promise<ChatMemory>;
+  const ready = async (except?: string) => {
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const state = await review();
+      if (state.review?.phase === 'ready' && state.review.id !== except) return state;
+      await Bun.sleep(100);
+    }
+    throw new Error('Expected the configured memory worker to finish');
+  };
+  const fact = { text: 'У Иры ключ.', evidence: [{ messageId: 2, quote: 'У Иры ключ.' }] };
+  const dialogues: number[][] = [];
+  const mock = mockGeneration((_url, init) => {
+    const body = JSON.parse(String(init?.body)) as { model: string; messages: { content: string }[] };
+    expect(body.model).toBe('memory-model');
+    const input = JSON.parse(body.messages[1]!.content) as { dialogue?: ChatMessage[]; saved?: object[] };
+    if (input.dialogue) {
+      const ids = input.dialogue.map(({ id }) => id);
+      dialogues.push(ids);
+      return sceneCompletion({ facts: ids.includes(2) ? [fact] : [] });
+    }
+    return sceneCompletion({ proposals: input.saved?.length ? [] : [{ ...fact, op: 'add', targets: [] }] });
+  });
+  try {
+    await restartWithSceneWorker();
+    const first = await save(chat, [
+      { id: 1, role: 'user', text: 'Где ключ?', time: 1 }, { id: 2, role: 'assistant', text: fact.text, time: 2 },
+    ]);
+    const initial = await ready();
+    expect(initial.facts).toEqual([]);
+    expect(initial.review?.proposals).toHaveLength(1);
+    expect((await readWorkers(cookie)).workers[0]).toMatchObject({ lastCompletedAt: expect.any(Number),
+      recentResults: [{ chatId: chat.id, proposed: 1 }] });
+    expect(await (await request(`${path}/workers?details=1`, { cookie })).json()).toMatchObject({
+      workers: [{ id: worker!.id, type: 'memory', phase: 'idle' }],
+    });
+    const second = await save(first, [
+      { id: 3, role: 'user', text: 'Где теперь Ира?', time: 3 }, { id: 4, role: 'assistant', text: 'Ира на пристани.', time: 4 },
+    ]);
+    expect((await review()).review?.id).toBe(initial.review?.id);
+    const applied = await request(`${path}/memory/apply`, { method: 'POST', cookie, body: {
+      revision: initial.revision, reviewId: initial.review?.id, proposalIds: [initial.review?.proposals[0]?.id],
+    } });
+    expect(applied.status).toBe(200);
+    const caughtUp = await ready(initial.review?.id);
+    expect(caughtUp.facts.map(({ text }) => text)).toEqual([fact.text]);
+    expect(dialogues).toEqual([[1, 2], [3, 4]]);
+
+    const updated = await mutateWorker(cookie, worker!.id, worker!.revision, { enabled: false });
+    expect(updated.status).toBe(200);
+    const disabled = (await updated.json() as WorkersState).workers[0]!;
+    await save(second, [
+      { id: 5, role: 'user', text: 'Иду к Ире.', time: 5 }, { id: 6, role: 'assistant', text: 'Ира машет рукой.', time: 6 },
+    ]);
+    expect((await review()).review?.id).toBe(caughtUp.review?.id);
+    expect((await request(`${path}/memory/review`, { method: 'POST', cookie })).status).toBe(202);
+    const manual = await ready(caughtUp.review?.id);
+    expect(dialogues).toEqual([[1, 2], [3, 4], [5, 6]]);
+    expect((await mutateWorker(cookie, worker!.id, disabled.revision, {}, 'DELETE')).status).toBe(200);
+    expect((await readWorkers(cookie)).workers).toEqual([]);
+    expect(await review()).toEqual(manual);
+    expect((await configure()).status).toBe(201);
+    expect((await mutateWorker(cookie, worker!.id, disabled.revision, { enabled: false })).status).toBe(409);
+  } finally {
+    mock.mockRestore();
+  }
+}, 20_000);
+
 test('includes a public scene snapshot in the next GM request and persists the exact state in its log', async () => {
   await restartWithSceneWorker();
   const cookie = createTestSession('scene-gm');
@@ -1760,7 +1992,7 @@ test('manages scene workers per account, retries with the selected preset, and c
   };
   expect((await request(`${path}/workers?details=1`, { cookie: other })).status).toBe(404);
   expect(await chatWorkers()).toEqual({ workers: [{ id, name: workerName, type: 'scene', phase: 'idle', error: null }] });
-  expect((await chatWorkers(true)).workers[0]?.snapshot).toBeNull();
+  expect((await chatWorkers(true)).workers[0]).toMatchObject({ snapshot: null });
   const save = async (revision: number, messages: ChatMessage[]) => {
     const response = await request(path, { method: 'PUT', cookie: owner, body: { revision, messages } });
     expect(response.status).toBe(200);

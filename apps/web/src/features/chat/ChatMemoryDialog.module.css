@@ -1,0 +1,41 @@
+.content,
+.item,
+.source {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.item {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-md);
+}
+
+.tab[data-active] {
+  color: var(--kr-text);
+  border-color: var(--kr-accent);
+}
+
+.sources {
+  font-size: var(--mantine-font-size-xs);
+}
+
+.sources summary {
+  cursor: pointer;
+}
+
+.source {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  padding: 8px 0 0 12px;
+}
+
+.source blockquote {
+  margin: 0;
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid var(--mantine-color-default-border);
+  white-space: pre-wrap;
+}

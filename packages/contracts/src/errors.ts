@@ -19,7 +19,7 @@ export const apiErrorCodes = [
   'realm_invalid', 'realm_duplicate_id', 'realm_reference_missing', 'realm_id_taken', 'realm_not_found', 'realm_conflict',
   'realm_start_not_found', 'realm_variable_name_invalid', 'realm_variable_value_invalid',
   'agent_invalid', 'agent_not_found', 'agent_conflict',
-  'worker_not_found', 'worker_conflict',
+  'worker_not_found', 'worker_conflict', 'memory_worker_exists', 'chat_memory_conflict', 'chat_memory_empty', 'chat_memory_too_large', 'chat_memory_full',
   'persona_invalid', 'persona_not_found', 'persona_conflict',
   'preset_name_taken', 'preset_conflict', 'provider_key_invalid', 'provider_key_name_taken', 'provider_key_not_found',
   'model_catalog_selection_invalid', 'model_catalog_key_invalid', 'model_catalog_rejected',

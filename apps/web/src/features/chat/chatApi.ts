@@ -2,6 +2,7 @@ import { isLlmErrorCode } from '@kuroko/contracts/errors';
 import type { ChatActivityEntry, ChatCopyRequest, ChatCreateRequest, ChatListItem, ChatLogTokenBreakdowns, ChatNavigationResult, ChatReasoningBlock, ChatReplyContext, ChatReplyRequest, ChatReplyVariantSelection, ChatSnapshot, ChatStatus, ChatSummary, ChatTokenCount, ChatTokenCountRequest, ChatToolCall, SavedChat } from '@kuroko/contracts/chat';
 import type { ChatVariable, ChatVariableChange } from '@kuroko/contracts/chat';
 import type { ChatInputPreviewRequest, ChatInputPreviewResponse } from '@kuroko/contracts/chat';
+import type { ApplyChatMemoryReview, ChatMemory } from '@kuroko/contracts/chatMemory';
 import type { ActiveChatInstruction } from '@kuroko/contracts/instructions';
 import type { PluginToolCallResponse, PluginToolCallRequest } from '@kuroko/contracts/serverPlugin';
 import type { LlmAssistantPart, LlmCompletion, LlmEvent, LlmMessage, LlmRequest, LlmTextDelta, LlmToolCall } from '@kuroko/contracts/llm';
@@ -25,6 +26,12 @@ export const chatApi = {
     sessionRequest<ChatStatus>(session, `/chats/${encodeURIComponent(id)}/status`, { signal }),
   workerStatus: (session: ActiveSession, id: string, details: boolean, signal: AbortSignal) =>
     sessionRequest<ChatWorkersStatus>(session, `/chats/${encodeURIComponent(id)}/workers${details ? '?details=1' : ''}`, { signal }),
+  memory: (session: ActiveSession, id: string, signal: AbortSignal) =>
+    sessionRequest<ChatMemory>(session, `/chats/${encodeURIComponent(id)}/memory`, { signal }),
+  reviewMemory: (session: ActiveSession, id: string, signal: AbortSignal) =>
+    sessionRequest<ChatMemory>(session, `/chats/${encodeURIComponent(id)}/memory/review`, { method: 'POST', signal }),
+  applyMemoryReview: (session: ActiveSession, id: string, body: ApplyChatMemoryReview, signal: AbortSignal) =>
+    sessionRequest<ChatMemory>(session, `/chats/${encodeURIComponent(id)}/memory/apply`, { method: 'POST', body, signal }),
   countTokens: (session: ActiveSession, id: string, body: ChatTokenCountRequest, signal: AbortSignal) =>
     sessionRequest<ChatTokenCount>(session, `/chats/${encodeURIComponent(id)}/token-count`, {
       method: 'POST', body, signal, timeoutMs: 45_000,

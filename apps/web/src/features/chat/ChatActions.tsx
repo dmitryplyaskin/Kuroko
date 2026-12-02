@@ -1,11 +1,12 @@
 import type { ChatSummary } from '@kuroko/contracts/chat';
 import { ActionIcon, Menu } from '@mantine/core';
 import { useUnit } from 'effector-react';
-import { Copy, Download, Ellipsis, Globe, List, Pencil, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { BookOpen, Copy, Download, Ellipsis, Globe, List, Pencil, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useI18n } from '../../shared/i18n/i18n';
 import { chatCopyRequested, chatExportRequested, chatManagementDialogOpened, chatVariablesOpened, type ChatManagementSurface } from './model';
 import { ChatStatus } from './ChatStatus';
 import { ChatWorkerStatus } from './ChatWorkerStatus';
+import { chatMemoryOpened } from './chatMemoryModel';
 import classes from './Chat.module.css';
 
 export function ChatActions({ chat, locked, surface, fromList, realm, onOpenLog }: {
@@ -13,8 +14,8 @@ export function ChatActions({ chat, locked, surface, fromList, realm, onOpenLog 
   realm?: { id: string; title: string; disabled: boolean; onOpen: () => void };
 }) {
   const { t } = useI18n();
-  const { show, copy, download, variables } = useUnit({ show: chatManagementDialogOpened, copy: chatCopyRequested,
-    download: chatExportRequested, variables: chatVariablesOpened });
+  const { show, copy, download, variables, memory } = useUnit({ show: chatManagementDialogOpened, copy: chatCopyRequested,
+    download: chatExportRequested, variables: chatVariablesOpened, memory: chatMemoryOpened });
   const name = chat.title || t('chat.untitled');
   const inChatHeader = surface === 'chat' && !fromList;
   const remove = () => show({ kind: 'delete', chat, surface, fromList });
@@ -45,6 +46,8 @@ export function ChatActions({ chat, locked, surface, fromList, realm, onOpenLog 
         </>}
         {inChatHeader && <Menu.Item leftSection={<SlidersHorizontal size={16} aria-hidden="true" />} aria-haspopup="dialog"
           disabled={locked} onClick={variables}>{t('variables.title')}</Menu.Item>}
+        {inChatHeader && <Menu.Item leftSection={<BookOpen size={16} aria-hidden="true" />} aria-haspopup="dialog"
+          onClick={() => memory(chat.id)}>{t('chatMemory.title')}</Menu.Item>}
         <Menu.Item leftSection={<Pencil size={16} aria-hidden="true" />} aria-haspopup="dialog" disabled={locked}
           onClick={() => show({ kind: 'rename', chat, surface, fromList })}>{t('chat.rename')}</Menu.Item>
         <Menu.Item leftSection={<Copy size={16} aria-hidden="true" />} disabled={locked} onClick={() => copy(chat)}>{t('chat.copyChat')}</Menu.Item>

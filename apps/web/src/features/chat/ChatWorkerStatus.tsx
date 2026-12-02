@@ -1,10 +1,11 @@
-import type { ChatSceneWorkerStatus } from '@kuroko/contracts/workers';
+import type { ChatWorkerStatus as WorkerStatus } from '@kuroko/contracts/workers';
 import { ActionIcon, Popover, UnstyledButton } from '@mantine/core';
 import { useUnit } from 'effector-react';
 import { ChevronDown, Workflow, X } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { useI18n } from '../../shared/i18n/i18n';
 import { SceneSnapshotFields } from '../workers/SceneSnapshotFields';
+import { chatMemoryOpened } from './chatMemoryModel';
 import {
   $chatWorkerStatus, $chatWorkersCheckFailed, chatWorkersDetailsChanged, chatWorkersRefreshRequested, chatWorkersUnwatched, chatWorkersWatched,
 } from './chatWorkerStatusModel';
@@ -28,13 +29,14 @@ export function ChatWorkerStatus({ chatId }: { chatId: string }) {
   }, [chatId, refresh, unwatch, watch]);
 
   if (status?.chatId !== chatId || !status.workers.length) return null;
-  return <WorkerPopover workers={status.workers} failed={failed} refresh={refresh} detailsChanged={detailsChanged} />;
+  return <WorkerPopover chatId={chatId} workers={status.workers} failed={failed} refresh={refresh} detailsChanged={detailsChanged} />;
 }
 
-function WorkerPopover({ workers, failed, refresh, detailsChanged }: {
-  workers: ChatSceneWorkerStatus[]; failed: boolean; refresh: () => void; detailsChanged: (details: boolean) => void;
+function WorkerPopover({ chatId, workers, failed, refresh, detailsChanged }: {
+  chatId: string; workers: WorkerStatus[]; failed: boolean; refresh: () => void; detailsChanged: (details: boolean) => void;
 }) {
   const { t, date } = useI18n();
+  const openMemory = useUnit(chatMemoryOpened);
   const [opened, setOpened] = useState(false);
   const titleId = useId();
   const severity = workers.some(({ phase }) => phase === 'failed') ? 'error' : 'ok';
@@ -67,23 +69,30 @@ function WorkerPopover({ workers, failed, refresh, detailsChanged }: {
         <p role="alert">{t('chatWorkers.loadFailed')}</p>
         <UnstyledButton type="button" className={popover.action} onClick={refresh}>{t('common.retryLoad')}</UnstyledButton>
       </div>}
-      {workers.map(({ id, name, phase, error, snapshot }) => <div className={classes.worker} key={id}>
-        <div className={classes.workerHeading}>
-          <h3><bdi>{name}</bdi></h3>
-          <output className={classes.phase} data-failed={phase === 'failed' || undefined}>{t(`chatWorkers.phase.${phase}`)}</output>
-        </div>
-        {error && <p className={classes.error}>{t(`error.${error}`)}</p>}
-        {snapshot ? <details className={classes.snapshot} open={workers.length === 1}>
-          <summary className={classes.snapshotHeading}>
-            <ChevronDown size={14} aria-hidden="true" />
-            <span>{t('chatWorkers.snapshot')}</span>
-            <time dateTime={new Date(snapshot.createdAt).toISOString()}>{date.format(snapshot.createdAt)}</time>
-          </summary>
-          <div className={classes.snapshotBody}>
-            <SceneSnapshotFields state={snapshot.state} compact />
+      {workers.map((worker) => {
+        const { id, name, type, phase, error } = worker;
+        const snapshot = type === 'scene' ? worker.snapshot : undefined;
+        return <div className={classes.worker} key={id}>
+          <div className={classes.workerHeading}>
+            <h3><bdi>{name}</bdi></h3>
+            <output className={classes.phase} data-failed={phase === 'failed' || undefined}>{t(`chatWorkers.phase.${phase}`)}</output>
           </div>
-        </details> : !failed && <p>{t(snapshot === null ? 'chatWorkers.noSnapshot' : 'common.loading')}</p>}
-      </div>)}
+          {error && <p className={classes.error}>{t(`error.${error}`)}</p>}
+          {type === 'memory' ? <UnstyledButton type="button" className={popover.action} onClick={() => {
+            changeOpened(false);
+            openMemory(chatId);
+          }}>{t('chatMemory.title')}</UnstyledButton> : snapshot ? <details className={classes.snapshot} open={workers.length === 1}>
+            <summary className={classes.snapshotHeading}>
+              <ChevronDown size={14} aria-hidden="true" />
+              <span>{t('chatWorkers.snapshot')}</span>
+              <time dateTime={new Date(snapshot.createdAt).toISOString()}>{date.format(snapshot.createdAt)}</time>
+            </summary>
+            <div className={classes.snapshotBody}>
+              <SceneSnapshotFields state={snapshot.state} compact />
+            </div>
+          </details> : !failed && <p>{t(snapshot === null ? 'chatWorkers.noSnapshot' : 'common.loading')}</p>}
+        </div>;
+      })}
       <div className={classes.footer}><a href="#workers">{t('chatWorkers.manage')}</a></div>
     </Popover.Dropdown>
   </Popover>;

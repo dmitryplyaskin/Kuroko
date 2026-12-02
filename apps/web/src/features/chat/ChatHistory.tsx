@@ -8,6 +8,7 @@ import chatClasses from './Chat.module.css';
 export type ChatHistoryHandle = {
   scrollToStart: () => void;
   scrollToEnd: () => void;
+  scrollToMessage: (id: number) => void;
   keepEndInView: () => void;
   focus: () => void;
 };
@@ -72,9 +73,13 @@ export const ChatHistory = memo(function ChatHistory({ messages, renderMessage, 
   useImperativeHandle(ref, () => ({
     scrollToStart: () => list.scrollToOffset(0),
     scrollToEnd: () => list.scrollToEnd(),
+    scrollToMessage: (id) => {
+      const index = messages.findIndex((message) => message.id === id);
+      if (index >= 0) list.scrollToIndex(index, { align: 'start' });
+    },
     keepEndInView: () => { keepEndInView.current = list.isAtEnd(); },
     focus: () => viewport.current?.focus({ preventScroll: true }),
-  }), [list]);
+  }), [list, messages]);
 
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The message history scrolls independently via keyboard.

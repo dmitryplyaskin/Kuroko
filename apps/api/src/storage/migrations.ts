@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { realmFilterKey, realmTagKeys } from '../realms/realmFilterKeys';
 import { defaultChatTitle, lastMessagePreview } from '../chat/chatSummary';
 
-const latestVersion = 51;
+const latestVersion = 53;
 
 function migrateChatSummaries(db: Database) {
   db.exec(`
@@ -733,6 +733,43 @@ export function migrateDatabase(db: Database, vaultKey: Buffer) {
       if (!columns.some(({ name }) => name === 'custom_origin')) {
         db.exec("ALTER TABLE provider_keys ADD COLUMN custom_origin TEXT CHECK (custom_origin IS NULL OR provider = 'custom')");
       }
+    }
+    if (version < 52) db.exec(`
+      CREATE TABLE IF NOT EXISTS chat_memories (
+        chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+        revision INTEGER NOT NULL,
+        facts_json TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS chat_memory_reviews (
+        chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        memory_revision INTEGER NOT NULL,
+        source_key TEXT NOT NULL,
+        through_id INTEGER NOT NULL,
+        preset_id TEXT NOT NULL,
+        cursor INTEGER NOT NULL DEFAULT 0,
+        candidates_json TEXT NOT NULL DEFAULT '[]',
+        proposals_json TEXT,
+        applied INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
+    `);
+    if (version < 53) {
+      const columns = db.query<{ name: string }, []>('PRAGMA table_info(chat_memory_reviews)').all();
+      if (!columns.some(({ name }) => name === 'cuts_json')) db.exec(`
+        ALTER TABLE chat_memory_reviews ADD COLUMN cuts_json TEXT NOT NULL DEFAULT '[]';
+        UPDATE chat_memory_reviews
+          SET candidates_json = json_array(json_object('key', '', 'candidates', json(candidates_json)))
+          WHERE proposals_json IS NULL AND candidates_json <> '[]';
+      `);
+      if (!columns.some(({ name }) => name === 'preset_revision')) db.exec('ALTER TABLE chat_memory_reviews ADD COLUMN preset_revision INTEGER');
+      db.exec(`CREATE TABLE IF NOT EXISTS chat_memory_checkpoints (
+        chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+        through_id INTEGER NOT NULL,
+        cuts_json TEXT NOT NULL,
+        preset_id TEXT NOT NULL,
+        preset_revision INTEGER NOT NULL,
+        batches_json TEXT NOT NULL
+      ) STRICT`);
     }
     if (version < latestVersion) db.exec(`PRAGMA user_version = ${latestVersion}`);
   }).immediate();

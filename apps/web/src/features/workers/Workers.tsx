@@ -1,6 +1,6 @@
 import {
-  isSceneTrackingMode, readWorkerName, sceneWorkerBeforeWaitSeconds, sceneWorkerInstructionLimit,
-  workerNameLimit, workerTypes, type SavedWorker, type SceneWorkerTriggers, type WorkerDraft, type WorkersState,
+  isSceneTrackingMode, memoryWorkerTriggers, readWorkerName, sceneWorkerBeforeWaitSeconds, sceneWorkerInstructionLimit,
+  workerNameLimit, workerTypes, type SavedWorker, type SceneWorkerTriggers, type WorkerDraft, type WorkerType, type WorkersState,
 } from '@kuroko/contracts/workers';
 import { Alert, Button, Checkbox, Modal, NativeSelect, Switch, Tabs, Textarea, TextInput } from '@mantine/core';
 import { useUnit } from 'effector-react';
@@ -17,7 +17,7 @@ import {
   workerDraftDiscarded, workerEditorClosed, workerEditorOpened,
   workersOpened, workersPollRequested, type WorkerMutation,
 } from './model';
-import { SceneWorkerResults } from './SceneWorkerResults';
+import { WorkerRecentResults } from './WorkerRecentResults';
 import classes from './Workers.module.css';
 
 const triggerGroups = [
@@ -69,7 +69,7 @@ export default function Workers() {
                   : worker.running > 0 ? <span>{t('workers.runningCount', { count: number.format(worker.running) })}</span>
                   : worker.queued > 0 ? <span>{t('workers.queuedCount', { count: number.format(worker.queued) })}</span>
                   : worker.enabled && !Object.values(worker.triggers).some(Boolean) ? <span>{t('workers.noEvents')}</span>
-                  : worker.lastCompletedAt === null ? <span>{t('workers.noResultsYet')}</span>
+                  : worker.lastCompletedAt === null ? <span>{t(worker.type === 'memory' ? 'workers.noReviewsYet' : 'workers.noResultsYet')}</span>
                   : <time dateTime={new Date(worker.lastCompletedAt).toISOString()}>{date.format(worker.lastCompletedAt)}</time>}
               </div>
             </div>
@@ -104,7 +104,9 @@ function WorkerEditor({ state, initial, draft, busy, error, close, changeDraft, 
     ...state.presets.map(({ id, name, model }) => ({ value: id, label: `${name} · ${model}` })),
   ];
   const name = readWorkerName(draft.name);
-  const valid = name && (draft.mode === 'standard' || draft.instruction.trim());
+  const memory = draft.type === 'memory';
+  const memoryExists = !initial && state.workers.some(({ type }) => type === 'memory');
+  const valid = name && (memory ? !memoryExists : draft.mode === 'standard' || draft.instruction.trim());
   const stale = initial && worker?.revision !== initial.revision;
   const deleting = busy === 'remove';
 
@@ -116,8 +118,9 @@ function WorkerEditor({ state, initial, draft, busy, error, close, changeDraft, 
         event.preventDefault();
         if (!name || !valid || stale || busy || dialog || (initial && !dirty)) return;
         const { type, ...change } = { ...draft, name };
-        if (initial) request({ kind: 'update', id: initial.id, revision: initial.revision, change, closeEditor: true });
-        else request({ kind: 'create', draft: { ...change, type } });
+        const settingsChange = memory ? { ...change, mode: 'standard' as const, instruction: '' } : change;
+        if (initial) request({ kind: 'update', id: initial.id, revision: initial.revision, change: settingsChange, closeEditor: true });
+        else request({ kind: 'create', draft: { ...settingsChange, type } });
       }}>
         <fieldset className={classes.fields} disabled={Boolean(busy)}>
           <section className={`${classes.surface} ${classes.overview}`} aria-labelledby={overview}>
@@ -136,14 +139,14 @@ function WorkerEditor({ state, initial, draft, busy, error, close, changeDraft, 
               </div>
             </div>
             {!initial && <NativeSelect className={classes.workerType} label={t('workers.type')} value={draft.type}
-              data={workerTypes.map((type) => ({ value: type, label: t(`workers.type.${type}`) }))}
+              data={workerTypes.map((type) => ({ value: type, label: t(`workers.type.${type}`), disabled: type === 'memory' && memoryExists }))}
               onChange={({ currentTarget: { value } }) => {
                 const type = workerTypes.find((type) => type === value);
                 if (type) changeDraft({ type });
               }} />}
           </section>
-          <WorkerTriggers enabled={draft.enabled} triggers={draft.triggers} onChange={(triggers) => changeDraft({ triggers })} />
-          <WorkerTracking draft={draft} onChange={changeDraft} />
+          <WorkerTriggers type={draft.type} enabled={draft.enabled} triggers={draft.triggers} onChange={(triggers) => changeDraft({ triggers })} />
+          {!memory && <WorkerTracking draft={draft} onChange={changeDraft} />}
         </fieldset>
       </form>
   </>;
@@ -185,7 +188,7 @@ function WorkerEditor({ state, initial, draft, busy, error, close, changeDraft, 
     }} />
     {initial && <Modal title={t('workers.deleteTitle')} opened={dialog === 'delete'} onClose={() => { if (!deleting) setDialog(null); }}
       closeOnEscape={!deleting} closeOnClickOutside={!deleting} withCloseButton={!deleting}>
-      <p className={classes.deleteDescription}>{t('workers.deleteDescription', { name: initial.name })}</p>
+      <p className={classes.deleteDescription}>{t(initial.type === 'memory' ? 'workers.deleteMemoryDescription' : 'workers.deleteDescription', { name: initial.name })}</p>
       {error && <Alert color="red" role="alert">{t(`error.${error}`)}</Alert>}
       <div className={classes.actions}>
         <Button variant="default" disabled={deleting} data-autofocus onClick={() => setDialog(null)}>{t('common.cancel')}</Button>
@@ -196,26 +199,29 @@ function WorkerEditor({ state, initial, draft, busy, error, close, changeDraft, 
   </>;
 }
 
-function WorkerTriggers({ enabled, triggers, onChange }: {
-  enabled: boolean; triggers: SceneWorkerTriggers; onChange: (triggers: SceneWorkerTriggers) => void;
+function WorkerTriggers({ type, enabled, triggers, onChange }: {
+  type: WorkerType; enabled: boolean; triggers: SceneWorkerTriggers; onChange: (triggers: SceneWorkerTriggers) => void;
 }) {
   const { t } = useI18n();
   const title = useId();
   const help = useId();
-  return <section className={classes.surface} aria-labelledby={title} aria-describedby={help}>
+  const memory = type === 'memory';
+  const groups = triggerGroups.map(({ name, events }) => ({ name,
+    events: events.filter((event) => !memory || memoryWorkerTriggers.some((trigger) => trigger === event)) }));
+  return <section className={memory ? `${classes.surface} ${classes.memoryTriggers}` : classes.surface} aria-labelledby={title} aria-describedby={help}>
     <div className={classes.sectionIntro}>
       <h2 id={title}>{t('workers.triggers')}</h2>
-      <p id={help}>{t('workers.triggerTiming', { seconds: sceneWorkerBeforeWaitSeconds })}</p>
+      <p id={help}>{memory ? t('workers.memoryTiming') : t('workers.triggerTiming', { seconds: sceneWorkerBeforeWaitSeconds })}</p>
     </div>
     <div className={classes.triggerGroups}>
-      {triggerGroups.map(({ name, events }) => <fieldset key={name} className={classes.triggerGroup}>
+      {groups.map(({ name, events }) => <fieldset key={name} className={classes.triggerGroup}>
         <legend>{t(`workers.triggerGroup.${name}`)}</legend>
         {events.map((event) => <Checkbox key={event} color="var(--kr-accent)" label={t(`workers.trigger.${event}`)}
           checked={triggers[event]} onChange={({ currentTarget: { checked } }) => onChange({ ...triggers, [event]: checked })} />)}
       </fieldset>)}
     </div>
-    <p className={classes.triggerHint}>{t('workers.triggerReuse')}</p>
-    {enabled && !Object.values(triggers).some(Boolean) && <output className={classes.triggerWarning}>{t('workers.noEventsHelp')}</output>}
+    {!memory && <p className={classes.triggerHint}>{t('workers.triggerReuse')}</p>}
+    {enabled && !groups.some(({ events }) => events.some((event) => triggers[event])) && <output className={classes.triggerWarning}>{t('workers.noEventsHelp')}</output>}
   </section>;
 }
 
@@ -245,14 +251,15 @@ function WorkerActivity({ worker, busy, error, retry }: { worker: SavedWorker; b
         <div><dt>{t('workers.queued')}</dt><dd>{number.format(worker.queued)}</dd></div>
         <div><dt>{t('workers.running')}</dt><dd>{number.format(worker.running)}</dd></div>
         <div className={worker.failed ? classes.failed : undefined}><dt>{t('workers.failed')}</dt><dd>{number.format(worker.failed)}</dd></div>
-        <div><dt>{t('workers.lastSnapshot')}</dt><dd>{worker.lastCompletedAt === null ? t('workers.noSnapshot') : date.format(worker.lastCompletedAt)}</dd></div>
+        <div><dt>{t(worker.type === 'memory' ? 'workers.lastReview' : 'workers.lastSnapshot')}</dt>
+          <dd>{worker.lastCompletedAt === null ? t('workers.noSnapshot') : date.format(worker.lastCompletedAt)}</dd></div>
       </dl>
       {worker.lastError && <div className={classes.failure}>
         <p>{t(`error.${worker.lastError}`)}</p>
-        <Button variant="default" loading={busy === 'retry'} disabled={!worker.enabled || Boolean(busy)}
+        <Button variant="default" loading={busy === 'retry'} disabled={(worker.type === 'scene' && !worker.enabled) || Boolean(busy)}
           onClick={retry}>{t('workers.retryJobs')}</Button>
       </div>}
     </section>
-    <SceneWorkerResults results={worker.recentResults} />
+    <WorkerRecentResults worker={worker} />
   </div>;
 }
