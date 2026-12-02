@@ -1,6 +1,7 @@
 import type { ChatPromptContext, ChatSceneContext } from './chat';
 import type { Preset } from './presets';
 import type { LlmMessage, LlmTool } from './llm';
+import type { RealmStart } from './realms';
 
 export type ActiveChatInstruction = { text: string | null; messages?: LlmMessage[]; openingMessage?: true; replyContext?: ChatPromptContext;
   scenes?: ChatSceneContext[]; pluginTools?: LlmTool[] };
@@ -9,6 +10,9 @@ export type CreateInstructionPreset = InstructionDraft & { name: string; apply?:
 export type UpdateInstructionPreset = InstructionDraft & { revision: number };
 export type InstructionPreset = Preset & UpdateInstructionPreset & { worldTitle?: string };
 export type InstructionSettings = { activePresetId: string | null; presets: InstructionPreset[] };
+export type InstructionPreviewRequest = InstructionDraft & { chatTitle?: string; gmMode?: boolean; agentName?: string; startId?: string };
+export type InstructionPreview = { text: string };
+export type InstructionPreviewWorld = { title: string; starts: Pick<RealmStart, 'id' | 'title'>[] };
 
 export const instructionTextLimit = 16_000;
 

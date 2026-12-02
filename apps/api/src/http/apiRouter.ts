@@ -146,7 +146,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   router.use('/auth', authRouter);
   router.use('/agents', requireUser, createAgentsRouter(agents, worldExists, renderPrompt));
   router.use('/settings/chat', requireUser, createChatSettingsRouter(createChatSettingsStore(db)));
-  router.use('/settings/instructions', requireUser, createInstructionRouter(instructions, chats.find, worldExists, renderPrompt, preparePrompt));
+  router.use('/settings/instructions', requireUser, createInstructionRouter(instructions, chats.find, realms.find, renderPrompt, preparePrompt));
   router.use('/settings/tools', requireUser, createToolsRouter(tools, presets.listPresets));
   router.use('/settings/workers', requireUser, createWorkerSettingsRouter(workers, presets));
   router.use('/settings/connection', requireUser, createConnectionRouter(presets, keys, connections));

@@ -1,10 +1,11 @@
 import { createEffect, createEvent, createStore, sample } from 'effector';
+import type { InstructionPreview, InstructionPreviewRequest, InstructionPreviewWorld } from '@kuroko/contracts/instructions';
 import { defaultRealmFilters, realmPageSize } from '@kuroko/contracts/realms';
 import { $activeSession, inActiveSession, protectedRequestFailed, sessionEnded, type ActiveSession } from '../../platform/session/model';
 import { sessionRequest } from '../../platform/session/request';
-import { abortFx } from '../../shared/async/abort';
-import { ApiError, errorCode, type ErrorCode } from '../../shared/http/api';
-import { requestRealmList } from '../realms/model';
+import { abortFx } from '../async/abort';
+import { ApiError, errorCode, type ErrorCode } from '../http/api';
+import { requestRealmList } from '../realms/realmApi';
 
 type Query<Input> = { dialog: string; input: Input };
 type Request<Input> = Query<Input> & { session: ActiveSession; controller: AbortController };
@@ -66,10 +67,12 @@ function createTemplateQuery<Input, Data>(load: (request: Request<Input>) => Pro
   return { $state, requested, closed, retried };
 }
 
-type PreviewInput = { text: string; chatTitle: string; gmMode: boolean; agentName?: string; worldId?: string | null };
+export const templatePreview = createTemplateQuery(({ session, controller, input }: Request<InstructionPreviewRequest>) =>
+  sessionRequest<InstructionPreview>(session, '/settings/instructions/preview', { method: 'POST', body: input, signal: controller.signal }));
 
-export const templatePreview = createTemplateQuery(({ session, controller, input }: Request<PreviewInput>) =>
-  sessionRequest<{ text: string }>(session, '/settings/instructions/preview', { method: 'POST', body: input, signal: controller.signal }));
+export const templatePreviewWorld = createTemplateQuery(({ session, controller, input }: Request<string>) =>
+  sessionRequest<InstructionPreviewWorld>(session, `/settings/instructions/preview/worlds/${encodeURIComponent(input)}`,
+    { signal: controller.signal }));
 
 export const templateWorlds = createTemplateQuery(({ session, controller, input }: Request<{ q: string; offset: number }>) =>
   requestRealmList({ session, signal: controller.signal, query: { ...input, limit: realmPageSize, sort: 'updated', filters: defaultRealmFilters } }));

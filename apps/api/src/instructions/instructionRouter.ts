@@ -1,7 +1,9 @@
 import type { SavedChat } from '@kuroko/contracts/chat';
 import { errorBody } from '@kuroko/contracts/errors';
-import { isWorldBinding, readInstructionText, type ActiveChatInstruction, type CreateInstructionPreset } from '@kuroko/contracts/instructions';
+import { isWorldBinding, readInstructionText, type ActiveChatInstruction, type CreateInstructionPreset,
+  type InstructionPreview, type InstructionPreviewWorld } from '@kuroko/contracts/instructions';
 import { isPresetRevision, readPresetName } from '@kuroko/contracts/presets';
+import { orderedRealmRecords, type SavedRealm } from '@kuroko/contracts/realms';
 import { Router, type RequestHandler } from 'express';
 import { createPresetRouter, respondToPresetWrite } from '../http/presetRouter';
 import type { createInstructionStore } from './instructionStore';
@@ -11,7 +13,7 @@ import { PromptTemplateError, validatePromptTemplate, type createPromptRenderer 
 export function createInstructionRouter(
   store: ReturnType<typeof createInstructionStore>,
   findChat: (userId: number, id: string) => SavedChat | null,
-  worldExists: (userId: number, id: string) => boolean,
+  findWorld: (userId: number, id: string) => SavedRealm | null,
   render: ReturnType<typeof createPromptRenderer>,
   preparePrompt: ReturnType<typeof createChatPrompt>,
 ) {
@@ -40,21 +42,36 @@ export function createInstructionRouter(
       response.status(422).json(error.body);
     }
   });
+  router.get('/preview/worlds/:id', (request, response) => {
+    const saved = findWorld(response.locals.user.id, request.params.id);
+    if (!saved) { response.status(404).json(errorBody('realm_not_found')); return; }
+    const { title, starts } = saved.realm;
+    response.json({ title, starts: orderedRealmRecords(starts ?? []).map(({ record: { id, title } }) => ({ id, title })) } satisfies InstructionPreviewWorld);
+  });
   router.post('/preview', (request, response) => {
     const text = readInstructionText(request.body?.text);
-    const { chatTitle, gmMode, agentName, worldId } = request.body ?? {};
+    const { chatTitle, gmMode, agentName, worldId, startId } = request.body ?? {};
     if (!text || !isWorldBinding(worldId) || (agentName !== undefined && (typeof agentName !== 'string' || agentName.length > 128 || !agentName.isWellFormed())) ||
         (chatTitle !== undefined && (typeof chatTitle !== 'string' || chatTitle.length > 128 || !chatTitle.isWellFormed())) ||
         (gmMode !== undefined && typeof gmMode !== 'boolean')) {
       response.status(400).json(errorBody('instruction_text_invalid', 'text'));
       return;
     }
+    if (startId !== undefined && (typeof startId !== 'string' || !startId || !startId.isWellFormed() || !worldId)) {
+      response.status(400).json(errorBody('invalid_request', 'startId'));
+      return;
+    }
     const userId: number = response.locals.user.id;
-    if (worldId && !worldExists(userId, worldId)) { response.status(404).json(errorBody('realm_not_found')); return; }
+    const world = worldId ? findWorld(userId, worldId) : null;
+    if (worldId && !world) { response.status(404).json(errorBody('realm_not_found')); return; }
+    if (startId !== undefined && !world?.realm.starts?.some(({ id }) => id === startId)) {
+      response.status(404).json(errorBody('realm_start_not_found', 'startId'));
+      return;
+    }
     const context = agentName !== undefined ? { agent: { name: agentName } }
       : { chat: { title: chatTitle ?? 'Example scene', gm_mode: gmMode ?? false } };
     try {
-      response.json({ text: render(userId, context, worldId)(text).trim() });
+      response.json({ text: render(userId, context, worldId, startId)(text).trim() } satisfies InstructionPreview);
     } catch (error) {
       if (!(error instanceof PromptTemplateError)) throw error;
       response.status(422).json(error.body);
@@ -75,7 +92,7 @@ export function createInstructionRouter(
       response.status(400).json(errorBody('instruction_text_invalid', 'text'));
       return;
     }
-    if (worldId && !worldExists(userId, worldId)) { response.status(404).json(errorBody('realm_not_found')); return; }
+    if (worldId && !findWorld(userId, worldId)) { response.status(404).json(errorBody('realm_not_found')); return; }
     const draft = { text, worldId };
     try {
       validatePromptTemplate(text);

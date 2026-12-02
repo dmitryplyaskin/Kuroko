@@ -1,4 +1,4 @@
-import { Button, Group } from '@mantine/core';
+import { Alert, Button, Group } from '@mantine/core';
 import { instructionTextLimit, readInstructionText } from '@kuroko/contracts/instructions';
 import { useUnit } from 'effector-react';
 import { useEffect, useRef, useState } from 'react';
@@ -9,7 +9,7 @@ import { PresetControls } from '../../shared/presets/PresetControls';
 import { FileTransferButtons, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import library from '../../shared/library/Library.module.css';
 import { $instructionDirty, $instructions, changeInstructionFx, instructionDraftChanged, instructionPresetControls, instructionTransfer, instructionsOpened } from './model';
-import { insertPromptCode, PromptTemplateControls } from './PromptTemplateControls';
+import { insertPromptCode, PromptTemplateControls } from '../../shared/prompt-templates/PromptTemplateControls';
 import classes from './Instructions.module.css';
 
 export default function Instructions() {
@@ -57,10 +57,10 @@ function InstructionEditor() {
     <PresetControls presets={presets} selectedId={activePresetId} disabled={saving} onExport={(id) => request({ kind: 'export', id })}
       saveDisabled={!valid} hasUnsavedChanges={dirty} model={instructionPresetControls} />
     <PromptTemplateControls text={text} disabled={saving} worldId={worldId} worldTitle={worldTitle}
-      onWorld={(world, code) => {
+      onUpdate={({ world, code }) => {
         const next = code ? insertPromptCode(input.current, text, code, instructionTextLimit) : text;
         if (next === undefined) return false;
-        edit({ text: next, worldId: world?.id ?? null, worldTitle: world?.title });
+        edit({ text: next, ...(world !== undefined && { worldId: world?.id ?? null, worldTitle: world?.title }) });
         return true;
       }} />
     <PromptTextarea scope="chat" label={t('instructions.text')} ref={input} classNames={{ input: classes['instruction-editor-input'] }}
@@ -75,6 +75,6 @@ function InstructionEditor() {
       setConfirmClear(false);
       void change({ kind: 'clear' }).catch(() => {});
     }} />
-    {view.error && <p role="alert" className={classes['instruction-error']}>{t(`error.${view.error}`)}</p>}
+    {view.error && <Alert color="red" role="alert">{t(`error.${view.error}`)}</Alert>}
   </div>;
 }

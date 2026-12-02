@@ -1,6 +1,6 @@
 import {
   readRealm, realmDocumentsEqual, realmSpecVersion, type Realm, type RealmFavorite, type RealmFilterOptions,
-  type RealmList, type RealmListQuery, type SavedRealm,
+  type RealmListQuery, type SavedRealm,
 } from '@kuroko/contracts/realms';
 import { attach, createEffect, createEvent, createStore, sample, type Effect } from 'effector';
 import { inActiveSession, $activeSession, protectedRequestFailed, sessionEnded, type ActiveSession } from '../../platform/session/model';
@@ -10,6 +10,7 @@ import { ApiError, errorCode, type ErrorCode } from '../../shared/http/api';
 import { abortFx } from '../../shared/async/abort';
 import { toAvatar } from '../../shared/avatar/avatarFile';
 import { newLocalId } from '../../shared/browser/id';
+import { requestRealmList } from '../../shared/realms/realmApi';
 import { parseVariableDrafts, variableDrafts, variableDraftsEqual, type VariableDraft } from '../../shared/variables/variableDraft';
 import { createVariableEditor } from '../../shared/variables/variableEditor';
 import { requestInstructionSettings } from '../instructions/model';
@@ -60,16 +61,6 @@ function trackQuery<P extends ListRequest, Data>(effect: Effect<P, Data, Error>)
       return current;
     })
     .reset(sessionEnded);
-}
-
-export function requestRealmList({ session, signal, query }: ListRequest) {
-  const params = new URLSearchParams({ q: query.q, sort: query.sort, limit: String(query.limit), offset: String(query.offset) });
-  const { author, tags, starts, favorites } = query.filters;
-  if (author) params.set('author', author);
-  for (const tag of tags) params.append('tag', tag);
-  if (starts !== 'any') params.set('starts', starts);
-  if (favorites) params.set('favorites', '1');
-  return sessionRequest<RealmList>(session, `/realms?${params}`, { signal });
 }
 
 export const listRealmsFx = realmEffect(requestRealmList);

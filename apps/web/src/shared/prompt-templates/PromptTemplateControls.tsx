@@ -1,55 +1,90 @@
-import { Button, Checkbox, Modal, TextInput } from '@mantine/core';
+import type { InstructionPreviewWorld } from '@kuroko/contracts/instructions';
+import { Alert, Button, Checkbox, Modal, NativeSelect, TextInput } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { realmPageSize, realmSearchMaxLength } from '@kuroko/contracts/realms';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useUnit } from 'effector-react';
-import { useI18n } from '../../shared/i18n/i18n';
-import { TextTokenCount } from '../../shared/token-counts/TextTokenCount';
-import { templatePreview, templateWorlds } from './templateQueries';
+import { useI18n } from '../i18n/i18n';
+import { TextTokenCount } from '../token-counts/TextTokenCount';
+import { worldContextTemplate } from './guideExamples';
+import { templatePreview, templatePreviewWorld, templateWorlds } from './templateQueries';
 import classes from './PromptTemplateControls.module.css';
 
 export type ChosenWorld = { id: string; title: string };
 
-export function PromptTemplateControls({ text, disabled, agentName, worldId, worldTitle, onWorld }: {
+export function PromptTemplateControls({ text, disabled, agentName, worldId, worldTitle, fixedWorld = false, onUpdate }: {
   text: string;
   disabled: boolean;
   agentName?: string;
   worldId?: string | null;
   worldTitle?: string;
-  onWorld: (world: ChosenWorld | null, code?: string) => boolean;
+  fixedWorld?: boolean;
+  onUpdate: (change: { world?: ChosenWorld | null; code?: string }) => boolean;
 }) {
   const { t } = useI18n();
   const [dialog, setDialog] = useState<'preview' | 'world' | null>(null);
+  const [insertionError, setInsertionError] = useState<string | null>(null);
   const title = dialog === 'preview' ? 'templates.preview' : 'templates.chooseWorld';
-  return <div className={classes['prompt-template-controls']}>
-    <Button type="button" variant="default" size="xs" disabled={disabled} aria-haspopup="dialog" onClick={() => setDialog('world')}>
-      {worldTitle ? t('templates.selectedWorld', { title: worldTitle }) : t('templates.insertWorld')}
-    </Button>
-    <Button type="button" variant="default" size="xs" disabled={disabled || !text.trim()} aria-haspopup="dialog" onClick={() => setDialog('preview')}>
-      {t('templates.preview')}
-    </Button>
+  return <>
+    <div className={classes['prompt-template-controls']}>
+      {!fixedWorld && <Button type="button" variant="default" size="xs" disabled={disabled} aria-haspopup="dialog" onClick={() => setDialog('world')}>
+        {worldTitle ? t('templates.selectedWorld', { title: worldTitle }) : t('templates.insertWorld')}
+      </Button>}
+      {(worldId || fixedWorld) && <Button type="button" variant="default" size="xs" disabled={disabled}
+        onClick={() => setInsertionError(onUpdate({ code: worldContextTemplate }) ? null : text)}>
+        {t('templates.insertContext')}
+      </Button>}
+      <Button type="button" variant="default" size="xs" disabled={disabled || !text.trim() || (fixedWorld && !worldId)}
+        aria-haspopup="dialog" onClick={() => setDialog('preview')}>
+        {t('templates.preview')}
+      </Button>
+      {fixedWorld && !worldId && <span className={classes['prompt-template-hint']}>{t('templates.saveWorldForPreview')}</span>}
+    </div>
+    {insertionError === text && <Alert color="red" role="alert">{t('templates.insertionLimit')}</Alert>}
     <Modal opened={dialog !== null} onClose={() => setDialog(null)} title={t(title)} size="lg"
       closeButtonProps={{ 'aria-label': t('common.close') }}>
       {dialog === 'preview' && <Preview text={text} agentName={agentName} worldId={worldId} />}
       {dialog === 'world' && <WorldPicker selected={worldId} onSelect={(world) => {
-        const code = world && !worldId && !/\b(?:world\(\s*\)|vars\.)/.test(text) ? '{{ world().context }}' : undefined;
-        if (!onWorld(world, code)) return false;
+        const code = world && !worldId && !/\bworld\s*\(/.test(text) ? worldContextTemplate : undefined;
+        if (!onUpdate({ world, code })) return false;
+        setInsertionError(null);
         setDialog(null);
         return true;
       }} />}
     </Modal>
-  </div>;
+  </>;
 }
 
 function Preview({ text, agentName, worldId }: { text: string; agentName?: string; worldId?: string | null }) {
   const { t } = useI18n();
   const dialog = useId();
+  const [state, load, close, retry] = useUnit([templatePreviewWorld.$state, templatePreviewWorld.requested,
+    templatePreviewWorld.closed, templatePreviewWorld.retried]);
+  const current = state?.request.dialog === dialog && state.request.input === worldId ? state : null;
+  useEffect(() => { if (worldId) load({ dialog, input: worldId }); }, [dialog, load, worldId]);
+  useEffect(() => () => { close(dialog); }, [dialog, close]);
+
+  if (!worldId) return <PreviewOutput text={text} agentName={agentName} />;
+  if (!current || current.status === 'loading') return <output>{t('realms.loading')}</output>;
+  if (current.status === 'error') return <div className={classes['prompt-template-help']}>
+    <Alert color="red" role="alert">{t(`error.${current.code}`)}</Alert>
+    <Button variant="default" onClick={() => retry(dialog)}>{t('common.retryLoad')}</Button>
+  </div>;
+  return <PreviewOutput text={text} agentName={agentName} worldId={worldId} world={current.data} />;
+}
+
+function PreviewOutput({ text, agentName, worldId, world }: {
+  text: string; agentName?: string; worldId?: string; world?: InstructionPreviewWorld;
+}) {
+  const { t } = useI18n();
+  const dialog = useId();
   const [state, load, close, retry] = useUnit([templatePreview.$state, templatePreview.requested, templatePreview.closed, templatePreview.retried]);
   const [gmMode, setGmMode] = useState(false);
+  const [startId, setStartId] = useState(world?.starts[0]?.id ?? '');
   const chatTitle = t('templates.exampleScene');
   const shownAgentName = agentName === undefined ? undefined : agentName || t('templates.exampleAgent');
-  const input = useMemo(() => ({ text, chatTitle, gmMode, agentName: shownAgentName, worldId }),
-    [text, chatTitle, gmMode, shownAgentName, worldId]);
+  const input = useMemo(() => ({ text, chatTitle, gmMode, agentName: shownAgentName, worldId, startId: startId || undefined }),
+    [text, chatTitle, gmMode, shownAgentName, worldId, startId]);
   const current = state?.request.dialog === dialog && state.request.input === input ? state : null;
 
   useEffect(() => { load({ dialog, input }); }, [dialog, load, input]);
@@ -57,12 +92,21 @@ function Preview({ text, agentName, worldId }: { text: string; agentName?: strin
 
   return <div className={classes['prompt-template-help']}>
     <p>{t(shownAgentName === undefined ? 'templates.previewHelp' : 'templates.agentPreviewHelp')}</p>
+    {world && <>
+      <p>{t('templates.selectedWorld', { title: world.title })}</p>
+      {world.starts.length ? <NativeSelect label={t('templates.previewStart')} value={startId}
+        data={[{ value: '', label: t('templates.previewWithoutStart') }, ...world.starts.map(({ id, title }) => ({ value: id, label: title }))]}
+        onChange={(event) => setStartId(event.currentTarget.value)} />
+        : <p className={classes['prompt-template-hint']}>{t('templates.previewNoStarts')}</p>}
+    </>}
     {shownAgentName === undefined && <Checkbox label={t('templates.previewGm')} checked={gmMode}
       onChange={(event) => setGmMode(event.currentTarget.checked)} />}
     {!current || current.status === 'loading' ? <output>{t('templates.loading')}</output> : current.status === 'error'
       ? <>
-        <p role="alert">{current.code === 'prompt_template_invalid' && current.field
-          ? t('templates.lineError', { line: current.field }) : t(`error.${current.code}`)}</p>
+        <Alert color="red" role="alert" title={current.code === 'prompt_template_invalid' ? t('templates.previewErrorTitle') : undefined}>
+          {current.code === 'prompt_template_invalid' && current.field
+            ? t('templates.lineError', { line: current.field }) : t(`error.${current.code}`)}
+        </Alert>
         {current.code !== 'prompt_template_invalid' && <Button variant="default" onClick={() => retry(dialog)}>{t('common.retryLoad')}</Button>}
       </>
       : current.data.text ? <>
@@ -96,12 +140,12 @@ function WorldPicker({ selected, onSelect }: { selected?: string | null; onSelec
   useEffect(() => () => { close(dialog); }, [dialog, close]);
 
   return <div className={classes['prompt-template-help']}>
-    {full && <p role="alert">{t('templates.insertionLimit')}</p>}
+    {full && <Alert color="red" role="alert">{t('templates.insertionLimit')}</Alert>}
     <TextInput label={t('realms.search')} maxLength={realmSearchMaxLength} value={search} data-autofocus
       onChange={(event) => { setSearch(event.currentTarget.value); setOffset(0); }} />
     {!current || current.status === 'loading' ? <output>{t('realms.loading')}</output> : current.status === 'error'
       ? <>
-        <p role="alert">{t(`error.${current.code}`)}</p>
+        <Alert color="red" role="alert">{t(`error.${current.code}`)}</Alert>
         <Button variant="default" onClick={() => retry(dialog)}>{t('common.retryLoad')}</Button>
       </>
       : <>

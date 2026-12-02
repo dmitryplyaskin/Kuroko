@@ -2374,6 +2374,48 @@ test('resolves persona, world and chat variables consistently while preserving s
   expect(await preview(chat.id)).toMatchObject({ code: 'prompt_template_invalid' });
 });
 
+test('previews a selected world start and renders imported character aliases in preview and chat', async () => {
+  const cookie = createTestSession('start-preview-owner');
+  const other = createTestSession('start-preview-other');
+  const realm: Realm = {
+    specVersion: '0.1.0', id: 'preview-harbor', title: 'Порт', base: 'Город у моря.',
+    characters: [
+      { id: 'lina', title: 'Лина', content: '{{char}} следит за маяком.' },
+      { id: 'guard', title: 'Страж', content: '{{ char }} охраняет ворота.' },
+    ],
+    lorebook: [{ id: 'pier-history', title: 'Пирс', content: 'Сведения о пирсе хранит {{char}}.' }],
+    starts: [
+      { id: 'gate', title: 'У ворот', order: 2, scenario: 'На воротах замок.', characterIds: ['guard', 'lina'] },
+      { id: 'pier', title: 'На пирсе', order: 1, scenario: 'Туман на пирсе.', greeting: 'Здесь {{char}}.',
+        characterIds: ['lina'], loreEntryIds: ['pier-history'] },
+    ],
+  };
+  const created = await request('/realms', { method: 'POST', cookie, body: realm });
+  expect(created.status).toBe(201);
+  const world = await created.json() as SavedRealm;
+  const path = '/settings/instructions/preview';
+  expect(await (await request(`${path}/worlds/${world.id}`, { cookie })).json()).toEqual({
+    title: realm.title, starts: [{ id: 'pier', title: 'На пирсе' }, { id: 'gate', title: 'У ворот' }],
+  });
+  expect((await request(`${path}/worlds/${world.id}`, { cookie: other })).status).toBe(404);
+  const preview = (startId?: string, text = '{{ world().context }}') =>
+    request(path, { method: 'POST', cookie, body: { text, worldId: world.id, startId } });
+  const pier = 'Порт\n\nГород у моря.\n\nТуман на пирсе.\n\nЛина\nЛина следит за маяком.\n\nПирс\nСведения о пирсе хранит Лина.';
+  expect(await (await preview()).json()).toEqual({ text: 'Порт\n\nГород у моря.' });
+  expect(await (await preview('pier')).json()).toEqual({ text: pier });
+  expect(await (await preview('pier', '{{ world().entries[0].content }}')).json()).toEqual({ text: 'Лина следит за маяком.' });
+  expect(await (await preview('gate')).json()).toEqual({
+    text: 'Порт\n\nГород у моря.\n\nНа воротах замок.\n\nЛина\nЛина следит за маяком.\n\nСтраж\nСтраж охраняет ворота.',
+  });
+  const deleted = await preview('missing');
+  expect(deleted.status).toBe(404);
+  expect(await deleted.json()).toEqual({ code: 'realm_start_not_found', field: 'startId' });
+  expect((await request(path, { method: 'POST', cookie, body: { text: '{{ world() }}', startId: 'pier' } })).status).toBe(400);
+  const chat = await (await request('/chats', { method: 'POST', cookie, body: { realmId: world.id } })).json() as SavedChat;
+  expect(chat.messages[0]?.text).toBe('Здесь Лина.');
+  expect(await (await request(`/settings/instructions/active?chat=${chat.id}`, { cookie })).json()).toMatchObject({ text: pier });
+});
+
 test('uses saved world variables and start context in chat and game master instructions', async () => {
   const cookie = createTestSession('template-owner');
   const other = createTestSession('template-other');

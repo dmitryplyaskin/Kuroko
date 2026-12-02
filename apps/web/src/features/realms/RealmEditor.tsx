@@ -132,7 +132,7 @@ export function RealmEditor({ editor }: { editor: RealmEditorState }) {
             <PromptTextarea scope="world" label={t('realms.authorNotes')} autosize minRows={6} maxRows={20} value={draft.authorNotes ?? ''}
               onChange={(event) => patch({ authorNotes: event.currentTarget.value || undefined })} />
           </div>}
-          {part === 'instructions' && <RealmInstructions value={draft.instructions} issue={issue?.field}
+          {part === 'instructions' && <RealmInstructions value={draft.instructions} issue={issue?.field} worldId={saved?.id} busy={busy}
             onChange={(instructions) => patch({ instructions })} />}
           {(part === 'characters' || part === 'lorebook') && <EntriesEditor key={part} entries={draft[part] ?? []}
             kind={part === 'characters' ? 'character' : 'entry'} invalidIndex={invalidIndex}

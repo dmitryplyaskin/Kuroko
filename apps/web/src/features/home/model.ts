@@ -7,7 +7,7 @@ import { chatApi } from '../chat/chatApi';
 import { connectionApi } from '../connection/connectionApi';
 import { requestInstructionSettings } from '../instructions/model';
 import { requestPersonaSelection } from '../personas/selectionModel';
-import { requestRealmList } from '../realms/model';
+import { requestRealmList } from '../../shared/realms/realmApi';
 
 type Section = 'chats' | 'realms' | 'connection' | 'persona' | 'instruction';
 type Visit = { session: ActiveSession; controller: AbortController };

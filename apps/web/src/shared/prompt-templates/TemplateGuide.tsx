@@ -35,6 +35,7 @@ const worldFields: Reference[] = [
   ['entry.id, entry.title, entry.content, entry.order', 'templates.help.entryFields'],
   ['entry.source, entry.sectionId, entry.sectionTitle', 'templates.help.entrySources'],
   ['w.characters, w.lorebook, w.sections', 'templates.help.records'],
+  ['{{ char }}', 'templates.help.characterAlias'],
   ['w.starts', 'templates.help.starts'],
   ['w.player_persona', 'templates.help.playerPersona'],
 ];

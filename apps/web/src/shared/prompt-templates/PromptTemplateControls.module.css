@@ -6,6 +6,15 @@
   gap: 0.5rem;
 }
 
+.prompt-template-controls + :global(.mantine-Alert-root) {
+  margin-block: 0.5rem;
+}
+
+.prompt-template-hint {
+  color: var(--kr-muted);
+  font-size: 0.875rem;
+}
+
 .prompt-template-help {
   display: grid;
   gap: 0.75rem;

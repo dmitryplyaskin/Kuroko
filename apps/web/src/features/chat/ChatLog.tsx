@@ -1,4 +1,4 @@
-import { Button, Modal, Tabs, TextInput } from '@mantine/core';
+import { Alert, Button, Modal, Tabs, TextInput } from '@mantine/core';
 import { useUnit } from 'effector-react';
 import { ArrowDownRight, Bot, CircleAlert, Code, Cpu, Layers, MessageSquare, NotebookText, Search, UserRound, Wrench, X } from 'lucide-react';
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
@@ -242,7 +242,7 @@ function PromptPreviewControl({ messages, state, reload, gmMode }: {
       </p>
       {(!state || state.status === 'loading') && <output>{t('chat.loading')}</output>}
       {state?.status === 'error' && <div>
-        <p role="alert">{t(`error.${state.code}`)}</p>
+        <Alert color="red" role="alert">{t(`error.${state.code}`)}</Alert>
         <Button type="button" variant="default" onClick={reload}>{t('common.retryLoad')}</Button>
       </div>}
       {state?.status === 'ready' && (

@@ -24,7 +24,7 @@ import {
 import { $modelCatalog, loadModelCatalogFx } from '../features/connection/modelCatalog';
 import { $agentEditor, $agentLibrary, agentDraftChanged, agentEditorOpened, agentSaveRequested, agentsOpened } from '../features/agents/model';
 import { $instructionDirty, $instructions, changeInstructionFx, instructionDraftChanged, instructionsOpened } from '../features/instructions/model';
-import { templatePreview } from '../features/instructions/templateQueries';
+import { templatePreview } from '../shared/prompt-templates/templateQueries';
 import {
   $realmAvatarOperation, $realmEditor, processRealmAvatarFx, realmAvatarSelected,
   realmEditorActionRequested, realmEditorCreated, realmEditorDraftChanged, realmEditorOpened,

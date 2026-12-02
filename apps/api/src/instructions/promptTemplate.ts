@@ -3,7 +3,7 @@ import { CodedError, errorBody } from '@kuroko/contracts/errors';
 import { hasTemplateSyntax } from '@kuroko/contracts/instructions';
 import type { JsonValue } from '@kuroko/contracts/llm';
 import { isPersonaId, type PersonaForPrompt } from '@kuroko/contracts/personas';
-import { resolvePlayerPersona, resolveRealmContext } from '@kuroko/contracts/realmContext';
+import { resolvePlayerPersona, resolveRealmContext, type RealmContext } from '@kuroko/contracts/realmContext';
 import { orderedRealmRecords, type RealmCharacter, type RealmStart, type SavedRealm } from '@kuroko/contracts/realms';
 import type { Variable } from '@kuroko/contracts/variables';
 import wasmPath from 'minijinja-js/minijinja_js_bg.wasm' with { type: 'file' };
@@ -81,6 +81,7 @@ export function createPromptRenderer(
     const realms = new Map<string, SavedRealm>();
     const pending = new Set<() => unknown>();
     const worldVariables = new WeakMap<WorldFields, ReturnType<typeof variableContext>>();
+    const worldCharacters = new WeakMap<WorldFields, string>();
     const currentWorld = memo(() => getWorld(worldId, currentStartId, undefined, true));
     const activePersona = memo(() => options.persona ?? findActivePersona(userId));
     const withoutWorld = variableContext(undefined, activePersona, options.overrides, (text) => readText(text));
@@ -109,7 +110,7 @@ export function createPromptRenderer(
       };
     }
 
-    function evaluate(text: string, vars: WorldFields, currentWorld: () => WorldFields | null, readPersona = readActivePersona) {
+    function evaluate(text: string, vars: WorldFields, currentWorld: () => WorldFields | null, readPersona = readActivePersona, character?: string) {
       return withEngine((engine) => {
         engine.addFunction('clamp', clamp);
         engine.addFunction('world', (id?: unknown, startId?: unknown, personaId?: unknown) => {
@@ -123,7 +124,8 @@ export function createPromptRenderer(
           return world;
         });
         const persona = readPersona();
-        const result = engine.renderStr(text, { ...context, vars, persona, user: persona?.name ?? '' });
+        const result = engine.renderStr(text, { ...context, vars, persona, user: persona?.name ?? '',
+          ...(character !== undefined && { char: character }) });
         if (result.length > 64_000) throw new PromptTemplateError();
         return result;
       });
@@ -181,17 +183,22 @@ export function createPromptRenderer(
       const effective = variableContext({ id, variables: realm.variables }, persona ? () => persona : activePersona,
         id === worldId ? options.overrides : undefined, readText);
       const explicit = persona ? personaTemplate(persona, () => world, effective.fields) : undefined;
-      function readText(text = ''): string {
-        return hasTemplateSyntax(text) ? evaluate(text, effective.fields(), () => world, explicit ? () => explicit.fields : undefined) : text;
+      function readText(text = '', character = defaultCharacter): string {
+        return hasTemplateSyntax(text)
+          ? evaluate(text, effective.fields(), () => world, explicit ? () => explicit.fields : undefined, character) : text;
       }
-      function entryFields(entry: RealmCharacter) {
+      function entryFields(entry: RealmCharacter, character?: string) {
         return worldFields({
-          title: () => entry.title, content: memo(() => readText(entry.content)), summary: memo(() => readText(entry.summary)),
+          title: () => entry.title, content: memo(() => readText(entry.content, character)), summary: memo(() => readText(entry.summary, character)),
           id: () => entry.id, order: () => entry.order,
         });
       }
       const vars = templateVariables(realm.variables ?? [], readText);
       const selected = resolveRealmContext(realm, start, persona);
+      const characters = selected.entries.filter(({ source }) => source === 'character');
+      const defaultCharacter = characters.length === 1 ? characters[0]!.title : '';
+      const readEntry = ({ source, title, content }: RealmContext['entries'][number]) =>
+        readText(content, source === 'character' ? title : undefined);
       const readPlayer = memo(() => persona && explicit ? resolvePlayerPersona(selected.playerRole, {
         name: persona.name,
         get description() { return explicit.description(); },
@@ -202,7 +209,7 @@ export function createPromptRenderer(
       const base = memo(() => readText(realm.base));
       const scenario = memo(() => readText(start?.scenario));
       const entries = memo(() => selected.entries.map((entry) => worldFields(Object.fromEntries(
-        Object.entries(entry).map(([field, value]) => [field, field === 'content' ? memo(() => readText(entry.content)) : () => value]),
+        Object.entries(entry).map(([field, value]) => [field, field === 'content' ? memo(() => readEntry(entry)) : () => value]),
       ))));
       function startFields(value: RealmStart) {
         const fields = memo(() => getWorld(id, value.id, personaId)!);
@@ -215,7 +222,7 @@ export function createPromptRenderer(
         title: () => realm.title, id: () => saved.id, vars: () => vars, base, scenario, entries, player_persona: () => playerPersona,
         description: memo(() => readText(realm.description)), author_notes: memo(() => readText(realm.authorNotes)),
         greeting: memo(() => readText(start?.greeting)),
-        characters: memo(() => orderedRealmRecords(realm.characters ?? []).map(({ record }) => entryFields(record))),
+        characters: memo(() => orderedRealmRecords(realm.characters ?? []).map(({ record }) => entryFields(record, record.title))),
         lorebook: memo(() => orderedRealmRecords(realm.lorebook ?? []).map(({ record }) => entryFields(record))),
         sections: memo(() => realm.sections?.map(({ title, entries }) => ({
           title, entries: orderedRealmRecords(entries).map(({ record }) => entryFields(record)),
@@ -228,18 +235,20 @@ export function createPromptRenderer(
           return [
             realm.title, base(), scenarioAlreadyInHistory ? '' : startScenario,
             player ? ['Player persona', player.name, player.description].filter(Boolean).join('\n') : '',
-            ...selected.entries.map(({ title, content }) => `${title}\n${readText(content)}`),
+            ...selected.entries.map((entry) => `${entry.title}\n${readEntry(entry)}`),
           ].filter((text) => text.trim()).join('\n\n');
         }),
       });
       worlds.set(key, world);
       worldVariables.set(world, effective);
+      worldCharacters.set(world, defaultCharacter);
       return world;
     }
 
     function readText(text: string): string {
       if (!hasTemplateSyntax(text)) return text;
-      return evaluate(text, currentVariables().fields(), currentWorld);
+      const world = currentWorld();
+      return evaluate(text, currentVariables().fields(), currentWorld, undefined, world ? worldCharacters.get(world) : undefined);
     }
 
     return Object.assign(readText, { variables: () => currentVariables().list() });

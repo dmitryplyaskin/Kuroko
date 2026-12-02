@@ -1,9 +1,11 @@
 import type { useI18n } from '../i18n/i18n';
 
+export const worldContextTemplate = '@ if world()\n{{ world().context }}\n@ endif';
+
 export function guideExamples(t: ReturnType<typeof useI18n>['t']) {
   return {
     greeting: '{{ user | default("' + t('templates.examples.traveler') + '", true) }}',
-    context: '@ if world()\n{{ world().context }}\n@ endif',
+    context: worldContextTemplate,
     grouped: [
       '@ set w = world()',
       '@ if w',

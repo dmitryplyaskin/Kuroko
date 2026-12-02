@@ -8,7 +8,7 @@ import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog'
 import { ExportJsonButton, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import { useI18n, type MessageKey } from '../../shared/i18n/i18n';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
-import { insertPromptCode, PromptTemplateControls } from '../instructions/PromptTemplateControls';
+import { insertPromptCode, PromptTemplateControls } from '../../shared/prompt-templates/PromptTemplateControls';
 import { AgentToolPicker } from '../tools/AgentToolPicker';
 import {
   $agentEditor, $agentEditorDirty, agentComparisonFields, agentComparisonRequested, agentComparisonResolved,
@@ -107,10 +107,10 @@ export function AgentEditor() {
               : agent?.descriptionIssue && draft.description === agent.description && t('agents.descriptionTemplateInvalid')} onChange={(event) => change({ description: event.currentTarget.value })} />
           <div>
             <PromptTemplateControls text={draft.instructions} disabled={busy} worldId={draft.worldId} worldTitle={draft.worldTitle}
-              agentName={draft.name} onWorld={(world, code) => {
+              agentName={draft.name} onUpdate={({ world, code }) => {
                 const next = code ? insertPromptCode(instructionInput.current, draft.instructions, code, agentInstructionsLimit) : draft.instructions;
                 if (next === undefined) return false;
-                change({ instructions: next, worldId: world?.id ?? null, worldTitle: world?.title });
+                change({ instructions: next, ...(world !== undefined && { worldId: world?.id ?? null, worldTitle: world?.title }) });
                 return true;
               }} />
             <PromptTextarea scope="agent" tokenTarget="subagent" name="instructions" label={t('agents.instructions')} placeholder={t('agents.instructionsExample')}

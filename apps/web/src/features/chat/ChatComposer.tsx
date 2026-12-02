@@ -1,5 +1,5 @@
 import { useI18n } from '../../shared/i18n/i18n';
-import { Button, Textarea } from '@mantine/core';
+import { Alert, Button, Textarea } from '@mantine/core';
 import { ArrowUp, Square, Undo2 } from 'lucide-react';
 import { useUnit } from 'effector-react';
 import { useRef, type ReactNode, type SubmitEvent } from 'react';
@@ -107,7 +107,8 @@ export function ChatComposer({ menu }: { menu: ReactNode }) {
           <p role="alert">{t('chat.toolsLoadFailed')}</p>
           <Button type="button" size="compact-sm" variant="default" onClick={retryTools}>{t('common.retryLoad')}</Button>
         </div>}
-        {error && <p className={chatClasses['chat-input-error']} role="alert">{t(`error.${error}`)}</p>}
+        {error === 'prompt_template_invalid' ? <Alert color="red" role="alert">{t('error.prompt_template_invalid')}</Alert>
+          : error && <p className={chatClasses['chat-input-error']} role="alert">{t(`error.${error}`)}</p>}
       </div>
     </footer>
   );
