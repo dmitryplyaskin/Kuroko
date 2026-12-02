@@ -1,6 +1,6 @@
 import type { ChatWarning } from '@kuroko/contracts/chat';
 import { providers } from '@kuroko/contracts/connectionSettings';
-import { ActionIcon, Popover, UnstyledButton } from '@mantine/core';
+import { ActionIcon, NativeSelect, Popover, UnstyledButton } from '@mantine/core';
 import { useUnit } from 'effector-react';
 import { ChevronDown, CircleAlert, CircleCheck, TriangleAlert, X } from 'lucide-react';
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
@@ -8,14 +8,15 @@ import { useI18n } from '../../shared/i18n/i18n';
 import { $personaSelection, personaRestorationRequested } from '../personas/selectionModel';
 import { WorldIndexDeleteDialog, WorldIndexDetails, useWorldIndex } from '../realms/WorldIndexControl';
 import { chatWorldIndex, hasIncompatibleWorldIndex } from '../realms/worldIndexModel';
-import { $chatStatus, chatStatusClosed, chatStatusOpened, chatStatusRefreshed, chatWarningIgnored } from './chatStatusModel';
+import { $chatStatus, chatInstructionChanged, chatStatusClosed, chatStatusOpened, chatStatusRefreshed, chatWarningIgnored } from './chatStatusModel';
 import classes from './ChatStatus.module.css';
 
 export function ChatStatus({ chatId, realmId, locked }: { chatId: string; realmId?: string; locked: boolean }) {
   const { t } = useI18n();
-  const { status, watch, unwatch, refresh, ignore, selection, restore } = useUnit({
+  const { status, watch, unwatch, refresh, ignore, selection, restore, bindInstruction } = useUnit({
     status: $chatStatus, watch: chatStatusOpened, unwatch: chatStatusClosed, refresh: chatStatusRefreshed,
     ignore: chatWarningIgnored, selection: $personaSelection, restore: personaRestorationRequested,
+    bindInstruction: chatInstructionChanged,
   });
   const index = useWorldIndex(chatWorldIndex, realmId);
   const [opened, setOpened] = useState(false);
@@ -74,6 +75,20 @@ export function ChatStatus({ chatId, realmId, locked }: { chatId: string; realmI
             onClick={refreshChecks}>{t('common.retryLoad')}</UnstyledButton>
         </div>}
         {!checkFailed && severity === 'ok' && <output className={classes.issue}>{t(unchecked ? 'common.loading' : 'chatStatus.clear')}</output>}
+        {status.instructions && <div className={classes.issue}>
+          <NativeSelect label={t('chatStatus.instructionPreset')} value={status.instructions.chatPresetId ?? ''}
+            data={[{ value: '', label: t(realmId ? 'chatStatus.inheritInstruction' : 'chatStatus.defaultInstruction') },
+              ...status.instructions.choices.map(({ id, name }) => ({ value: id, label: name }))]}
+            disabled={locked || status.pending || status.instructionPending || !status.instructions.choices.length}
+            onChange={({ currentTarget }) => bindInstruction(currentTarget.value || null)} />
+          {status.instructions.active.length > 0 && <dl className={classes.values}>
+            {status.instructions.active.map(({ scope, name }) => <Fragment key={scope}>
+              <dt>{t(`instructions.binding.${scope}`)}</dt><dd><bdi>{name}</bdi></dd>
+            </Fragment>)}
+          </dl>}
+          {status.instructionPending && <output>{t('common.loading')}</output>}
+          {status.instructionError && <p role="alert">{t(`error.${status.instructionError}`)}</p>}
+        </div>}
         {indexProblem && <div className={classes.issue} data-severity="error">
           <h3>{t('chatStatus.indexMismatch')}</h3>
           <p>{t('chatStatus.indexMismatchHelp')}</p>

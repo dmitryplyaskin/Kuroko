@@ -1395,7 +1395,7 @@ test('instructions keeps a dirty draft on re-entry and resets it when the accoun
   const originalFetch = globalThis.fetch;
   let loads = 0;
   const preset = { id: 'first', name: 'Стиль', text: 'Сохранённая инструкция', revision: 0 };
-  const fresh = { ...preset, text: 'Новая версия', revision: 1 };
+  const fresh = { ...preset, id: 'second', name: 'Другой стиль', text: 'Новая версия', revision: 1 };
   globalThis.fetch = (async (input, init) => {
     const root = '/api/settings/instructions';
     if (input === root + '/presets/first') {
@@ -1403,10 +1403,9 @@ test('instructions keeps a dirty draft on re-entry and resets it when the accoun
       assert.deepEqual(JSON.parse(String(init?.body)), { text: 'Черновик инструкции', revision: 0 });
       return Response.json({ code: 'preset_conflict' }, { status: 409 });
     }
-    if (input === root + '/presets/first/apply') return Response.json({ activePresetId: 'first', presets: [fresh] });
     assert.equal(input, root);
     loads++;
-    return Response.json({ activePresetId: 'first', presets: [preset] });
+    return Response.json({ activePresetId: 'first', presets: [preset, fresh] });
   }) as typeof fetch;
   try {
     const scope = fork();
@@ -1421,9 +1420,10 @@ test('instructions keeps a dirty draft on re-entry and resets it when the accoun
     assert.equal(stale.status, 'fail');
     assert.partialDeepStrictEqual(scope.getState($instructions), { status: 'ready',
       draft: { sections: [{ type: 'base', id: 'base', text: 'Черновик инструкции' }], revision: 0 } });
-    await allSettled(changeInstructionFx, { scope, params: { kind: 'apply', id: 'first' } });
-    assert.partialDeepStrictEqual(scope.getState($instructions), { status: 'ready',
-      draft: { sections: [{ type: 'base', id: 'base', text: fresh.text }], revision: fresh.revision } });
+    await allSettled(changeInstructionFx, { scope, params: { kind: 'apply', id: fresh.id } });
+    await allSettled(instructionsOpened, { scope });
+    assert.partialDeepStrictEqual(scope.getState($instructions), { status: 'ready', data: { activePresetId: preset.id },
+      draft: { baseId: fresh.id, sections: [{ type: 'base', id: 'base', text: fresh.text }], revision: fresh.revision } });
     assert.equal(scope.getState($instructionDirty), false);
     await allSettled(sessionEndRequested, { scope, params: { session: scope.getState($activeSession)! } });
     assert.deepEqual(scope.getState($instructions), { status: 'idle' });

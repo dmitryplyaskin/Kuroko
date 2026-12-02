@@ -1,6 +1,6 @@
 import { readInstructionContent, type InstructionContent, type InstructionDraft, type InstructionPreset,
   type InstructionSettings, type UpdateInstructionPreset } from '@kuroko/contracts/instructions';
-import { presetNameLimit, readPresetName } from '@kuroko/contracts/presets';
+import { presetNameLimit, readPresetName, type Preset } from '@kuroko/contracts/presets';
 import type { RealmInstructionPreset } from '@kuroko/contracts/realms';
 import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
@@ -26,10 +26,18 @@ export function createInstructionStore(db: Database) {
       (SELECT title FROM realms WHERE realms.id = instruction_presets.world_id) AS worldTitle
     FROM instruction_presets WHERE user_id = ? ORDER BY name, id
   `);
-  const find = db.query<RevisionRow, [number, string]>(`
-    SELECT text, world_id AS worldId, revision, sections_json AS sectionsJson FROM instruction_presets WHERE user_id = ? AND id = ?
+  const find = db.query<RevisionRow & Preset, [number, string]>(`
+    SELECT id, name, text, world_id AS worldId, revision, sections_json AS sectionsJson FROM instruction_presets WHERE user_id = ? AND id = ?
   `);
-  const findActive = db.query<DraftRow, [number]>('SELECT text, world_id AS worldId FROM instruction_presets WHERE user_id = ? AND active = 1');
+  const findActive = db.query<DraftRow & Preset, [number]>(
+    'SELECT id, name, text, world_id AS worldId FROM instruction_presets WHERE user_id = ? AND active = 1',
+  );
+  const findChatPreset = db.query<DraftRow & Preset, [number, string]>(`
+    SELECT preset.id, preset.name, preset.text, preset.world_id AS worldId FROM chats
+    JOIN instruction_presets AS preset ON preset.id = chats.instruction_preset_id AND preset.user_id = chats.user_id
+    WHERE chats.user_id = ? AND chats.id = ?
+  `);
+  const choices = db.query<Preset, [number]>('SELECT id, name FROM instruction_presets WHERE user_id = ? ORDER BY name, id');
   const findRealmPreset = db.query<Pick<InstructionPreset, 'id' | 'name' | 'text'>, [number, string]>(
     'SELECT id, name, text FROM instruction_presets WHERE user_id = ? AND id = ?',
   );
@@ -98,7 +106,13 @@ export function createInstructionStore(db: Database) {
     },
     active(userId: number) {
       const row = findActive.get(userId);
-      return row && readDraft(row);
+      return row && { ...readDraft(row), id: row.id, name: row.name };
+    },
+    chatPreset: (userId: number, chatId: string) => findChatPreset.get(userId, chatId),
+    choices: (userId: number) => choices.all(userId),
+    preset(userId: number, id: string) {
+      const row = find.get(userId, id);
+      return row && { id: row.id, name: row.name, ...readDraft(row), revision: row.revision };
     },
     realmPreset: (userId: number, id: string) => findRealmPreset.get(userId, id),
     restoreRealmPreset(userId: number, preset: RealmInstructionPreset) {

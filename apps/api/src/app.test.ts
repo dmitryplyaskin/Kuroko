@@ -7,7 +7,7 @@ import { sceneSnapshotData, type ChatActivityTurn, type ChatListItem, type ChatM
 import { defaultChatSettings } from '@kuroko/contracts/chatSettings';
 import { defaultConnectionSettings, type ConnectionState, type ProviderKey } from '@kuroko/contracts/connectionSettings';
 import { instructionPresetTextLimit, type ActiveChatInstruction, type InstructionBase, type InstructionGroup,
-  type InstructionSettings } from '@kuroko/contracts/instructions';
+  type InstructionBindingChange, type InstructionSettings } from '@kuroko/contracts/instructions';
 import type { JsonObject, LlmCompletion, LlmRequest } from '@kuroko/contracts/llm';
 import { personaPageSize, type CreatePersona, type PersonaBindingChange, type PersonaList, type SavedPersona } from '@kuroko/contracts/personas';
 import type { Realm, RealmList, SavedRealm } from '@kuroko/contracts/realms';
@@ -604,6 +604,64 @@ test('uses world instructions for existing chats and restores a portable preset 
   });
   expect((await request(`${path}/presets/${pinned.id}`, { method: 'DELETE', cookie })).status).toBe(200);
   expect(await readPrompt(cookie, chat)).toMatchObject({ text: 'Preset for Harbor.\n\nStart: Arrival.' });
+});
+
+test('pins instructions by default, world and chat without changing other conversations', async () => {
+  const cookie = createTestSession('instruction-bindings-owner');
+  const foreign = createTestSession('instruction-bindings-foreign');
+  const root = '/settings/instructions';
+  const create = async (name: string, owner = cookie) => {
+    const response = await request(`${root}/presets`, { method: 'POST', cookie: owner, body: { name, text: name, apply: false } });
+    expect(response.status).toBe(201);
+    const { presets } = await response.json() as InstructionSettings;
+    return presets.find((preset) => preset.name === name)!;
+  };
+  const account = await create('Default style');
+  const world = await create('World style');
+  const privateChat = await create('Chat style');
+  const foreignPreset = await create('Foreign style', foreign);
+  const savedWorld = await (await request('/realms', { method: 'POST', cookie, body: {
+    specVersion: '0.1.0', id: 'instruction-bindings-world', title: 'Harbor', base: 'Old streets.',
+    instructions: { mode: 'replace', text: 'World rules.' },
+  } })).json() as SavedRealm;
+  const createChat = async (realmId?: string) => (await (await request('/chats', { method: 'POST', cookie, body: { realmId } })).json() as SavedChat).id;
+  const chat = await createChat(savedWorld.id);
+  const neighbor = await createChat(savedWorld.id);
+  const standalone = await createChat();
+  const bindings = `${root}/bindings?realmId=${savedWorld.id}&chatId=${chat}`;
+  const change = (scope: InstructionBindingChange['scope'], presetId: string | null, expectedPresetId: string | null, owner = cookie) =>
+    request(bindings, { method: 'PUT', cookie: owner, body: { scope, presetId, expectedPresetId } satisfies InstructionBindingChange });
+  const prompt = async (id: string) => (await (await request(`${root}/active?chat=${id}`, { cookie })).json() as ActiveChatInstruction).text;
+
+  expect(await (await change('default', account.id, null)).json()).toEqual({ default: account.id, world: null, chat: null });
+  expect(await prompt(standalone)).toBe(account.text);
+  expect((await change('world', foreignPreset.id, null)).status).toBe(404);
+  expect((await change('world', foreignPreset.id, null, foreign)).status).toBe(404);
+  expect((await change('chat', foreignPreset.id, null, foreign)).status).toBe(404);
+  expect(await (await change('world', world.id, null)).json()).toEqual({ default: account.id, world: world.id, chat: null });
+  expect(await prompt(neighbor)).toBe('World style\n\nWorld rules.');
+  expect(await (await change('chat', privateChat.id, null)).json()).toEqual({ default: account.id, world: world.id, chat: privateChat.id });
+  expect((await change('chat', privateChat.id, null)).status).toBe(200);
+  expect((await change('chat', null, null)).status).toBe(409);
+  expect(await prompt(chat)).toBe('Chat style\n\nWorld rules.');
+  expect(await prompt(neighbor)).toBe('World style\n\nWorld rules.');
+  const status = await (await request(`/chats/${chat}/status`, { cookie })).json() as ChatStatus;
+  expect(status.instructions).toEqual({
+    chatPresetId: privateChat.id,
+    active: [{ scope: 'chat', name: privateChat.name }],
+    choices: [privateChat, account, world].map(({ id, name }) => ({ id, name })),
+  });
+  const copy = '7b'.repeat(16);
+  expect((await request(`/chats/${chat}/copy`, { method: 'POST', cookie, body: { id: copy } })).status).toBe(201);
+  expect(await prompt(copy)).toBe('Chat style\n\nWorld rules.');
+  expect((await change('chat', null, privateChat.id)).status).toBe(200);
+  expect(await prompt(chat)).toBe('World style\n\nWorld rules.');
+  expect((await request(`${root}/presets/${privateChat.id}`, { method: 'DELETE', cookie })).status).toBe(200);
+  expect(await prompt(copy)).toBe('World style\n\nWorld rules.');
+  expect((await change('world', null, world.id)).status).toBe(200);
+  expect(await prompt(chat)).toBe('World rules.');
+  expect((await change('default', null, account.id)).status).toBe(200);
+  expect(await prompt(standalone)).toBeNull();
 });
 
 test('applies a start’s role to its player persona in realm context and chat instructions', async () => {
@@ -3247,7 +3305,8 @@ test('detects settings changed since the selected chat reply and checks world se
     chat = await response.json() as SavedChat;
   };
   const prepare = async () => (await request(`/settings/instructions/active?chat=${chat.id}`, { cookie })).json() as Promise<ActiveChatInstruction>;
-  expect(await status()).toEqual({ warnings: [], usesWorldSearch: false });
+  expect(await status()).toMatchObject({ warnings: [], usesWorldSearch: false,
+    instructions: { chatPresetId: null, active: [{ scope: 'default', name: 'Original' }] } });
   const prompt: ChatMessage = { id: 1, role: 'user', text: 'Я ищу гавань.', time: 1 };
   const first = await prepare();
   expect(first.replyContext).toMatchObject({ personaId });

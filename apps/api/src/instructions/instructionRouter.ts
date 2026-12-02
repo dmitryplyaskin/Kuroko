@@ -1,14 +1,25 @@
 import type { SavedChat } from '@kuroko/contracts/chat';
 import { errorBody } from '@kuroko/contracts/errors';
-import { instructionPresetTextLimit, isWorldBinding, readInstructionContent, readInstructionText, type ActiveChatInstruction, type CreateInstructionPreset,
+import { instructionPresetTextLimit, isWorldBinding, readInstructionContent, readInstructionText, type ActiveChatInstruction, type CreateInstructionPreset, type InstructionBindingContext,
   type InstructionPreview, type InstructionPreviewWorld } from '@kuroko/contracts/instructions';
 import { isPresetRevision, readPresetName } from '@kuroko/contracts/presets';
 import { orderedRealmRecords, type SavedRealm } from '@kuroko/contracts/realms';
 import { Router, type RequestHandler } from 'express';
 import { createPresetRouter, respondToPresetWrite } from '../http/presetRouter';
 import type { createInstructionStore } from './instructionStore';
+import type { createInstructionBindings } from './instructionBindings';
 import type { createChatPrompt } from './chatPrompt';
 import { PromptTemplateError, validatePromptTemplate, type createPromptRenderer } from './promptTemplate';
+
+function bindingContext({ realmId, chatId }: Record<string, unknown>): InstructionBindingContext | undefined {
+  if (realmId !== undefined && (typeof realmId !== 'string' || !isWorldBinding(realmId))) return;
+  if (chatId !== undefined && (typeof chatId !== 'string' || (!isWorldBinding(chatId) && !/^[a-f0-9]{32}$/.test(chatId)))) return;
+  return { realmId, chatId };
+}
+
+function isBindingId(value: unknown): value is string | null {
+  return value === null || (typeof value === 'string' && isWorldBinding(value));
+}
 
 export function createInstructionRouter(
   store: ReturnType<typeof createInstructionStore>,
@@ -16,9 +27,28 @@ export function createInstructionRouter(
   findWorld: (userId: number, id: string) => SavedRealm | null,
   render: ReturnType<typeof createPromptRenderer>,
   preparePrompt: ReturnType<typeof createChatPrompt>,
+  bindings: ReturnType<typeof createInstructionBindings>,
 ) {
   const router = Router();
   router.get('/', (_request, response) => { response.json(store.read(response.locals.user.id)); });
+  router.get('/bindings', (request, response) => {
+    const context = bindingContext(request.query);
+    if (context) response.json(bindings.read(response.locals.user.id, context));
+    else response.status(400).json(errorBody('invalid_request'));
+  });
+  router.put('/bindings', (request, response) => {
+    const context = bindingContext(request.query);
+    const { scope, presetId, expectedPresetId } = request.body ?? {};
+    if (!context || !isBindingId(presetId) || !isBindingId(expectedPresetId) ||
+      (scope !== 'default' && scope !== 'world' && scope !== 'chat') ||
+      (scope === 'world' && !context.realmId) || (scope === 'chat' && !context.chatId)) {
+      response.status(400).json(errorBody('invalid_request'));
+      return;
+    }
+    const result = bindings.change(response.locals.user.id, context, { scope, presetId, expectedPresetId });
+    if (typeof result === 'string') response.status(result === 'preset_conflict' ? 409 : 404).json(errorBody(result));
+    else response.json(result);
+  });
   router.get('/active', (request, response) => {
     const userId: number = response.locals.user.id;
     const chatId = request.query.chat;

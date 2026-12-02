@@ -53,7 +53,7 @@ test.each(['trigger', 'job_trigger'])('keeps scene jobs when migrating the versi
     }
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 49 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 50 });
       expect(migrated.query('SELECT chat_id, source_key, message_count, run_at, job_trigger FROM worker_jobs').all())
         .toEqual([{ chat_id: 'chat', source_key: 'source', message_count: 1, run_at: 123, job_trigger: 'beforeReply' }]);
     } finally {
@@ -100,7 +100,7 @@ test.each(['legacy', 'current'] as const)('upgrades the %s version 44 translatio
 
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 49 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 50 });
       expect(migrated.query('SELECT chat_id, source_key FROM translation_cache').all())
         .toEqual(layout === 'legacy' ? [] : [{ chat_id: 'chat', source_key: 'linked' }]);
       expect(migrated.query("SELECT json_extract(messages_json, '$[0].modelText') AS text FROM chats").get()).toEqual({ text: 'I open the door' });
@@ -142,7 +142,7 @@ test.each(['early', 'current'] as const)('upgrades the %s version 46 server plug
     db.exec('PRAGMA user_version = 46');
 
     migrateDatabase(db, vaultKey);
-    expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 49 });
+    expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 50 });
     const catalog = createServerPluginCatalog(db);
     expect(catalog.list()).toMatchObject([{ id, digest: current.digest, version: current.version, previous_digest: previous.digest,
       last_good_digest: previous.digest, enabled: 0 }]);
@@ -169,7 +169,7 @@ test('upgrades a version 47 database with an installed JavaScript plugin', () =>
       PRAGMA user_version = 47;
     `);
     migrateDatabase(db, vaultKey);
-    expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 49 });
+    expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 50 });
     expect(db.query('SELECT id, code, sha256, locale FROM frontend_plugins').get())
       .toEqual({ id: 'example.legacy', code: 'export {}', sha256: 'checksum', locale: null });
   } finally {
@@ -306,6 +306,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
       old.exec('DROP TABLE frontend_plugins; DROP TRIGGER world_index_cleanup_realm; DROP TABLE world_index_cleanup; ALTER TABLE tool_presets DROP COLUMN revision');
       old.exec('DROP TABLE default_personas; DROP TABLE world_personas; DROP TABLE chat_personas; DROP TABLE chat_author_avatars');
       old.exec('DROP TABLE world_search_presets');
+      old.exec('DROP INDEX chat_instruction_preset; ALTER TABLE chats DROP COLUMN instruction_preset_id');
       old.exec('ALTER TABLE chats DROP COLUMN created_at; ALTER TABLE chats DROP COLUMN last_message; ALTER TABLE chats DROP COLUMN copied_from; ALTER TABLE chats DROP COLUMN variable_overrides_json');
       if (version < 25) old.exec('DROP INDEX chats_realm; ALTER TABLE chats DROP COLUMN realm_id');
       if (version < 24) old.exec('DROP TABLE active_personas');
@@ -376,7 +377,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
 
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 49 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 50 });
       expect(migrated.query('SELECT * FROM chat_author_avatars').all()).toEqual([]);
       const personas = createPersonaStore(migrated);
       expect(personas.selection(1)).toEqual({ id: null });
@@ -405,6 +406,8 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
       expect(migrated.query('SELECT id, gm_mode, realm_id, created_at, title, custom_title, last_message FROM chats').all()).toEqual(
         version === 25 ? [{ id: 'old-chat', gm_mode: 0, realm_id: 'old-realm', created_at: 2, title: 'Остров — 1970-01-01', custom_title: 'Хроника', last_message: 'Глава первая' }]
           : version >= 5 ? [{ id: 'old-chat', gm_mode: 0, realm_id: null, created_at: 1, title: '1970-01-01', custom_title: null, last_message: '' }] : []);
+      expect(migrated.query("SELECT instruction_preset_id FROM chats WHERE id = 'old-chat'").get())
+        .toEqual(version >= 5 ? { instruction_preset_id: null } : null);
       expect(migrated.query('SELECT * FROM chat_private_turns').all()).toEqual([]);
       expect(migrated.query('SELECT * FROM chat_activity').all()).toEqual([]);
       expect(migrated.query('SELECT * FROM enabled_tools ORDER BY tool_id').all()).toEqual(version < 6 ? [] : [

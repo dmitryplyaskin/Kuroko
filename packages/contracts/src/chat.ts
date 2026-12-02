@@ -1,4 +1,5 @@
 import type { Provider } from './connectionSettings';
+import type { ChatInstructionSelection } from './instructions';
 import type { JsonObject, JsonValue, LlmInputBreakdown } from './llm';
 import type { PersonaSelectionResult } from './personas';
 import type { RealmSummary } from './realms';
@@ -55,7 +56,7 @@ export type ChatWarning = { key: string } & (
   { kind: 'persona'; previous: ChatStatusPersona | null; current: ChatStatusPersona | null } |
   { kind: 'instructions' }
 );
-export type ChatStatus = { warnings: ChatWarning[]; usesWorldSearch: boolean };
+export type ChatStatus = { warnings: ChatWarning[]; usesWorldSearch: boolean; instructions: ChatInstructionSelection };
 
 export function chatMessageText({ text, renderedText }: ChatMessage): string {
   return renderedText ?? text;

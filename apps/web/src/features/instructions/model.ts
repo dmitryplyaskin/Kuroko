@@ -12,14 +12,15 @@ import { downloadTransferFile, fileRecord, importItems, readTransferFile, transf
 import { editInstructionSections, type InstructionSectionEdit } from './editInstructionSections';
 import { convertSillyTavernPreset, type SillyTavernPresetLabels } from './sillyTavernPreset';
 
-type Change = PresetAction | { kind: 'clear' };
+type Change = PresetAction;
 type Draft = { sections: InstructionSection[]; worldId?: string | null; worldTitle?: string; revision?: number; baseId?: string };
-type Editor = { status: 'ready' | 'saving'; data: InstructionSettings; draft: Draft; error?: ErrorCode };
+type Editor = { status: 'ready' | 'saving'; data: InstructionSettings; draft: Draft };
 type View = Editor | { status: 'idle' | 'loading' } | { status: 'error'; code: ErrorCode };
 
 const path = '/settings/instructions';
 const presetsPath = `${path}/presets`;
 export const instructionsOpened = createEvent();
+export const instructionDraftStarted = createEvent();
 export const instructionWorldChanged = createEvent<Pick<Draft, 'worldId' | 'worldTitle'> & { baseText?: string }>();
 export const instructionSectionEdited = createEvent<InstructionSectionEdit>();
 
@@ -60,22 +61,25 @@ export const instructionTransfer = createFileTransfer({
   },
 });
 
-const loadFx = createEffect((session: ActiveSession) => requestInstructionSettings(session));
+const loadFx = createEffect(({ session }: { session: ActiveSession; selectedId?: string | null }) => requestInstructionSettings(session));
 const saveFx = createEffect(({ session, change, draft, revision }: { session: ActiveSession; change: Change; draft?: InstructionDraft; revision?: number }) => {
   switch (change.kind) {
     case 'create':
-      return createInstruction(session, { name: change.name, ...draft! });
+      return createInstruction(session, { name: change.name, ...draft!, apply: false });
     case 'update':
       return sessionRequest<InstructionSettings>(session, `${presetsPath}/${encodeURIComponent(change.id)}`, { method: 'PUT', body: { ...draft, revision } });
-    case 'clear':
-      return sessionRequest<InstructionSettings>(session, `${path}/active`, { method: 'DELETE' });
+    case 'apply':
+      return requestInstructionSettings(session).then((data) => {
+        if (!data.presets.some(({ id }) => id === change.id)) throw new ApiError(404, 'preset_not_found');
+        return data;
+      });
     default:
       return requestPresetAction<InstructionSettings>(session, presetsPath, change);
   }
 });
 
-function activeDraft({ activePresetId, presets }: InstructionSettings): Draft {
-  const active = presets.find(({ id }) => id === activePresetId);
+function presetDraft({ presets }: InstructionSettings, selectedId?: string | null): Draft {
+  const active = presets.find(({ id }) => id === selectedId);
   return {
     sections: active?.sections ?? [{ type: 'base', id: 'base', text: active?.text ?? '' }],
     worldId: active?.worldId, worldTitle: active?.worldTitle,
@@ -89,39 +93,42 @@ function sameDraft(draft: Draft, initial: Draft) {
     (draft.sections === initial.sections || JSON.stringify(draft.sections) === JSON.stringify(initial.sections));
 }
 
-const loaded = inActiveSession(loadFx.done, (session) => session);
-const loadFailed = inActiveSession(loadFx.fail, (session) => session)
-  .map(({ params: session, error }) => ({ session, error }));
+const loaded = inActiveSession(loadFx.done, ({ session }) => session);
+const loadFailed = inActiveSession(loadFx.fail, ({ session }) => session)
+  .map(({ params: { session }, error }) => ({ session, error }));
 const saved = inActiveSession(saveFx.done, ({ session }) => session);
 const saveFailed = inActiveSession(saveFx.fail, ({ session }) => session)
-  .map(({ params: { session, change }, error }) => ({ session, change, error }));
+  .map(({ params: { session }, error }) => ({ session, error }));
 
 export const $instructions = createStore<View>({ status: 'idle' })
   .on(loadFx, () => ({ status: 'loading' }))
-  .on(loaded, (_, { result }) => ({ status: 'ready', data: result, draft: activeDraft(result) }))
+  .on(loaded, (_, { params, result }) => ({ status: 'ready', data: result,
+    draft: presetDraft(result, params.selectedId === undefined ? result.activePresetId : params.selectedId) }))
   .on(instructionTransfer.imported, (view, { data }) => view.status === 'ready' ? { ...view, data } : view)
   .on(loadFailed, (_, { error }) => ({ status: 'error', code: errorCode(error) }))
   .on(instructionSectionEdited, (view, edit) => view.status === 'ready'
     ? { ...view, draft: { ...view.draft, sections: editInstructionSections(view.draft.sections, edit) } } : view)
+  .on(instructionDraftStarted, (view) => view.status === 'ready' ? { ...view, draft: presetDraft(view.data) } : view)
   .on(instructionWorldChanged, (view, { baseText, ...patch }) => view.status === 'ready' ? {
     ...view, draft: { ...view.draft, ...patch, sections: baseText === undefined ? view.draft.sections
       : editInstructionSections(view.draft.sections, { kind: 'update', id: 'base', patch: { text: baseText } }) },
   } : view)
-  .on(saveFx, (view) => view.status === 'ready' ? { ...view, status: 'saving', error: undefined } : view)
+  .on(saveFx, (view) => view.status === 'ready' ? { ...view, status: 'saving' } : view)
   .on(saved, (view, { params: { change }, result }) => {
-    const next = activeDraft(result);
-    const keepDraft = view.status === 'saving' && (change.kind === 'rename' || change.kind === 'copy') &&
-      !sameDraft(view.draft, activeDraft(view.data));
+    if (view.status !== 'saving') return view;
+    const id = view.draft.baseId;
+    const nextId = change.kind === 'apply' ? change.id
+      : change.kind === 'create' ? result.presets.find(({ name }) => name === change.name)?.id : id;
+    const next = presetDraft(result, nextId);
+    const keepDraft = (change.kind === 'rename' || change.kind === 'copy') && !sameDraft(view.draft, presetDraft(view.data, id));
     return { status: 'ready', data: result, draft: keepDraft ? view.draft : next };
   })
-  .on(saveFailed, (view, { change, error }) => view.status === 'saving' ? {
-    ...view, status: 'ready', error: change.kind === 'clear' ? errorCode(error) : undefined,
-  } : view)
+  .on(saveFailed, (view) => view.status === 'saving' ? { ...view, status: 'ready' } : view)
   .reset(sessionEnded);
 
 export const $instructionDirty = $instructions.map((view) => {
   if (view.status !== 'ready' && view.status !== 'saving') return false;
-  return !sameDraft(view.draft, activeDraft(view.data));
+  return !sameDraft(view.draft, presetDraft(view.data, view.draft.baseId));
 });
 
 export const changeInstructionFx = attach({
@@ -147,9 +154,9 @@ sample({
   filter: ({ session, view, transfer }) => {
     if (!session || transfer.pending || view.status === 'loading' || view.status === 'saving') return false;
     if (view.status !== 'ready') return true;
-    return sameDraft(view.draft, activeDraft(view.data));
+    return sameDraft(view.draft, presetDraft(view.data, view.draft.baseId));
   },
-  fn: ({ session }) => session!,
+  fn: ({ session, view }) => ({ session: session!, selectedId: view.status === 'ready' ? view.draft.baseId ?? null : undefined }),
   target: loadFx,
 });
 sample({ clock: [loadFailed, saveFailed], target: protectedRequestFailed });

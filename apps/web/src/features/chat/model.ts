@@ -49,6 +49,7 @@ export const chatStopRequested = createEvent();
 export const chatCreateRequested = createEvent();
 export const realmChatCreateRequested = createEvent<string>();
 export const chatOpenRequested = createEvent<string>();
+export const chatInstructionBindingSaved = createEvent<string>();
 export const chatLogOpenRequested = createEvent<string>();
 export type ChatManagementSurface = 'chat' | 'history';
 type ManagementDialog = { kind: 'list' } | {
@@ -598,8 +599,12 @@ const $tokenCountInput = combine($composer, $chatRevision, $tokenView, $selected
   if (view !== 'chat' || revision === null || !canGenerate(composer)) return null;
   return { session: composer.session!, id: composer.chatId, revision, draft: composer.draft };
 });
+const tokenCountRefreshed = sample({
+  clock: chatInstructionBindingSaved, source: $tokenCountInput,
+  filter: (input, chatId) => input?.id === chatId,
+});
 const tokenPreviewChanged = sample({
-  clock: $tokenCountInput.updates,
+  clock: [$tokenCountInput.updates, tokenCountRefreshed],
   source: $chatTokenCount,
   fn: (previous, input) => ({ previous, request: input && { ...input, controller: new AbortController() } }),
 });

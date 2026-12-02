@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useUnit } from 'effector-react';
 import type { PresetControlsModel } from '../../platform/presets';
 import { DiscardChangesDialog } from '../dialogs/DiscardChangesDialog';
-import { useI18n } from '../i18n/i18n';
+import { useI18n, type MessageKey } from '../i18n/i18n';
 import './presetControls.css';
 
 type Props = {
@@ -15,6 +15,7 @@ type Props = {
   saveDisabled?: boolean;
   hasUnsavedChanges?: boolean;
   onExport?: (id: string) => void;
+  selectionFeedback?: MessageKey;
   model: PresetControlsModel;
 };
 
@@ -26,7 +27,7 @@ const feedback = {
   rename: 'presets.renamed', copy: 'presets.copied', delete: 'presets.deleted',
 } as const;
 
-export function PresetControls({ presets, selectedId, disabled, saveDisabled, hasUnsavedChanges, onExport, model }: Props) {
+export function PresetControls({ presets, selectedId, disabled, saveDisabled, hasUnsavedChanges, onExport, model, selectionFeedback }: Props) {
   const { t } = useI18n();
   const [{ dialog, name, submission }, openDialog, close, setName, run, submit] = useUnit([
     model.$state, model.opened, model.closed, model.nameChanged, model.requested, model.submitted,
@@ -114,7 +115,8 @@ export function PresetControls({ presets, selectedId, disabled, saveDisabled, ha
     </div>
     {!dialog && issue && <p className="preset-controls-error" role="alert">{t(`error.${issue}`)}</p>}
     <output className="preset-controls-feedback">
-      {!dialog && (pending ? t('common.loading') : completed && t(feedback[completed]))}
+      {!dialog && (pending ? t('common.loading') : completed &&
+        t(completed === 'apply' ? selectionFeedback ?? feedback.apply : feedback[completed]))}
     </output>
 
     <DiscardChangesDialog opened={pendingPreset !== null} onClose={() => setPendingPreset(null)} onDiscard={() => {

@@ -35,10 +35,11 @@ export function RealmInstructions({ value, issue, onChange, worldId, busy }: {
   return <div className={classes['realms-record-fields']}>
     <NativeSelect label={t('realms.instructions.preset')}
       description={presetText && <TextTokenCount text={presetText} />} inputWrapperOrder={['label', 'input', 'description', 'error']}
-      value={selected} data={options} error={issue === '/instructions/preset'}
+      value={selected} data={options} disabled={busy} error={issue === '/instructions/preset'}
       onChange={(event) => {
         const next = presets.find(({ id }) => id === event.currentTarget.value);
-        onChange({ ...value, mode, preset: next ? { id: next.id, name: next.name, text: next.text, sections: next.sections } : undefined });
+        onChange({ ...value, mode: next ? value?.mode ?? 'replace' : mode,
+          preset: next ? { id: next.id, name: next.name, text: next.text, sections: next.sections } : undefined });
       }} />
     {catalog.status === 'loading' && <output className={classes['realms-muted']}>{t('common.loading')}</output>}
     {catalog.status === 'error' && <Group gap="xs">

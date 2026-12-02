@@ -1,5 +1,5 @@
 import type { ChatMessage, SavedChat } from '@kuroko/contracts/chat';
-import { instructionPresetTextLimit } from '@kuroko/contracts/instructions';
+import { instructionPresetTextLimit, type ChatInstructionSelection } from '@kuroko/contracts/instructions';
 import type { JsonValue } from '@kuroko/contracts/llm';
 import { toLlmMessages } from '@kuroko/tool-runtime/chatHistory';
 import { createHash } from 'node:crypto';
@@ -14,22 +14,26 @@ export function createChatTemplate(
   worldInstructions: ReturnType<typeof createRealmStore>['instructions'],
 ) {
   return (userId: number, chat: SavedChat, variables?: Record<string, JsonValue>) => {
-    const draft = store.active(userId);
+    const chatPreset = store.chatPreset(userId, chat.id);
+    const draft = chatPreset ?? store.active(userId);
     const first = chat.messages[0];
     const opening = first?.realmStart ? first : undefined;
     const startId = chat.realmId ? opening?.realmStart?.id : undefined;
     const worldId = chat.realmId ?? draft?.worldId;
     const config = chat.realmId ? worldInstructions(userId, chat.realmId) : undefined;
-    const preset = config?.preset;
+    const preset = chatPreset ? undefined : config?.preset;
     const pinned = preset?.id ? store.realmPreset(userId, preset.id) ?? preset : preset;
-    const includeBase = config?.mode !== 'replace';
+    const includeBase = Boolean(chatPreset) || config?.mode !== 'replace';
     const base = includeBase ? draft?.text ?? (chat.realmId ? '{{ world().context }}' : undefined) : undefined;
     const instructions = [base, pinned?.text, config?.text].filter((text): text is string => text !== undefined);
+    const active: ChatInstructionSelection['active'] = [];
+    if (includeBase && draft) active.push({ scope: chatPreset ? 'chat' : 'default', name: draft.name });
+    if (pinned) active.push({ scope: 'world', name: pinned.name });
     const version = instructionVersion(config ? JSON.stringify(instructions) : draft?.text ?? null);
     const { agent: _agent, ...extraVariables } = variables ?? {};
     const render = renderer(userId, { ...extraVariables, chat: { title: chat.title, gm_mode: chat.gmMode } }, worldId, startId,
       includeBase && !draft ? opening?.text.trim() : undefined, { overrides: chat.variableOverrides });
-    return { instructions, version, render, worldId, startId };
+    return { instructions, version, render, worldId, startId, chatPresetId: chatPreset?.id ?? null, active };
   };
 }
 

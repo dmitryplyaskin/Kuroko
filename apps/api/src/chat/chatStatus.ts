@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import type { createAgentsStore } from '../agents/agentsStore';
 import type { createConnectionStore } from '../connection/connectionStore';
 import type { createChatTemplate } from '../instructions/chatPrompt';
+import type { createInstructionStore } from '../instructions/instructionStore';
 import { record } from '../llm/json';
 import type { createPersonaStore } from '../personas/personaStore';
 import type { createToolsStore } from '../tools/toolsStore';
@@ -27,8 +28,10 @@ export function createChatStatus(
   activity: ReturnType<typeof createChatStore>['replyActivity'], presets: ReturnType<typeof createConnectionStore>,
   personas: ReturnType<typeof createPersonaStore>, chatTemplate: ReturnType<typeof createChatTemplate>,
   tools: ReturnType<typeof createToolsStore>, agents: ReturnType<typeof createAgentsStore>,
+  instructionChoices: ReturnType<typeof createInstructionStore>['choices'],
 ) {
   return (userId: number, chat: SavedChat): ChatStatus => {
+    const { version, chatPresetId, active } = chatTemplate(userId, chat);
     const warnings: ChatWarning[] = [];
     const replyIndex = chat.messages.findLastIndex((message) => message.role === 'assistant' && !message.realmStart);
     const previous = chat.messages[replyIndex]?.replyContext;
@@ -47,9 +50,8 @@ export function createChatStatus(
         warnings.push({ kind: 'persona', previous: previousPersona,
           current: selected.id === null ? null : { id: selected.id, name: selected.name }, key: warningKey(previous.personaId, selected.id) });
       }
-      const current = chatTemplate(userId, chat).version;
-      if (previous.instructionVersion !== current) {
-        warnings.push({ kind: 'instructions', key: warningKey(previous.instructionVersion, current) });
+      if (previous.instructionVersion !== version) {
+        warnings.push({ kind: 'instructions', key: warningKey(previous.instructionVersion, version) });
       }
     }
     const { realmId } = chat;
@@ -58,6 +60,6 @@ export function createChatStatus(
     const delegated = !direct && enabled.includes('subagent') && tools.subagentPresetId(userId) !== null && (
       tools.temporaryAgentTools(userId, enabled).includes('searchWorld') ||
       agents.list(userId).some(({ enabled, worldId, tools: allowed }) => enabled && (!worldId || worldId === realmId) && allowed.includes('searchWorld')));
-    return { warnings, usesWorldSearch: direct || delegated };
+    return { warnings, usesWorldSearch: direct || delegated, instructions: { chatPresetId, active, choices: instructionChoices(userId) } };
   };
 }

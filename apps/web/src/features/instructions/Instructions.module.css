@@ -5,7 +5,6 @@
 }
 
 .instruction-editor > button { justify-self: start; }
-.instruction-status { color: var(--kr-muted); font-size: .875rem; }
 .instruction-error { color: var(--kr-danger); }
 
 .structure { min-inline-size: 0; }

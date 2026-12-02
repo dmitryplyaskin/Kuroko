@@ -7,8 +7,9 @@ import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog'
 import { PresetControls } from '../../shared/presets/PresetControls';
 import { FileTransferButtons, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import library from '../../shared/library/Library.module.css';
-import { $instructionDirty, $instructions, changeInstructionFx, instructionPresetControls, instructionSectionEdited, instructionTransfer,
+import { $instructionDirty, $instructions, instructionDraftStarted, instructionPresetControls, instructionSectionEdited, instructionTransfer,
   instructionWorldChanged, instructionsOpened } from './model';
+import { InstructionBindingControls } from './InstructionBindingControls';
 import { insertPromptCode, PromptTemplateControls } from '../../shared/prompt-templates/PromptTemplateControls';
 import { InstructionSections } from './InstructionSections';
 import classes from './Instructions.module.css';
@@ -37,9 +38,9 @@ export default function Instructions() {
 
 function InstructionEditor() {
   const { t } = useI18n();
-  const [view, dirty, open, editSection, editWorld, change, transfer, request] = useUnit([
+  const [view, dirty, open, editSection, editWorld, startDraft, transfer, request] = useUnit([
     $instructions, $instructionDirty, instructionsOpened, instructionSectionEdited, instructionWorldChanged,
-    changeInstructionFx, instructionTransfer.$state, instructionTransfer.requested,
+    instructionDraftStarted, instructionTransfer.$state, instructionTransfer.requested,
   ]);
   const input = useRef<HTMLTextAreaElement>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -53,16 +54,17 @@ function InstructionEditor() {
   }
   if (view.status !== 'ready' && view.status !== 'saving') return <output>{t('instructions.loading')}</output>;
 
-  const { activePresetId, presets } = view.data;
+  const { presets } = view.data;
   const saving = view.status === 'saving' || Boolean(transfer.pending);
-  const { sections, worldId, worldTitle } = view.draft;
+  const { sections, worldId, worldTitle, baseId } = view.draft;
   const text = composeInstruction(sections);
   const baseText = sections.find((section) => section.type === 'base')!.text;
   const valid = Boolean(readInstructionContent(view.draft));
 
   return <div className={classes['instruction-editor']}>
-    <PresetControls presets={presets} selectedId={activePresetId} disabled={saving} onExport={(id) => request({ kind: 'export', id })}
-      saveDisabled={!valid} hasUnsavedChanges={dirty} model={instructionPresetControls} />
+    <PresetControls presets={presets} selectedId={baseId ?? null} disabled={saving} onExport={(id) => request({ kind: 'export', id })}
+      saveDisabled={!valid} hasUnsavedChanges={dirty} model={instructionPresetControls} selectionFeedback="instructions.selected" />
+    {baseId && <InstructionBindingControls id={baseId} disabled={saving} />}
     <PromptTemplateControls text={text} disabled={saving} worldId={worldId} worldTitle={worldTitle}
       onUpdate={({ world, code }) => {
         const next = code ? insertPromptCode(input.current, baseText, code, instructionPresetTextLimit) : undefined;
@@ -71,15 +73,14 @@ function InstructionEditor() {
         return true;
       }} />
     {text.trim() && !readInstructionText(text, instructionPresetTextLimit) && <Alert color="red" role="alert">{t('error.instruction_text_invalid')}</Alert>}
-    <InstructionSections key={activePresetId} sections={sections} disabled={saving} baseInput={input} onEdit={editSection}
-      draftHint={t(activePresetId ? 'instructions.editHint' : 'instructions.createHint')} />
-    {activePresetId ? <Button variant="default" disabled={saving}
-      onClick={() => dirty ? setConfirmClear(true) : void change({ kind: 'clear' }).catch(() => {})}>{t('instructions.clear')}</Button>
-      : <output className={classes['instruction-status']}>{t('instructions.inactive')}</output>}
+    <InstructionSections key={baseId} sections={sections} disabled={saving} baseInput={input} onEdit={editSection}
+      draftHint={t(baseId ? 'instructions.editHint' : 'instructions.createHint')} />
+    {baseId && <Button variant="default" disabled={saving} onClick={() => dirty ? setConfirmClear(true) : startDraft()}>
+      {t('instructions.newDraft')}
+    </Button>}
     <DiscardChangesDialog opened={confirmClear} onClose={() => setConfirmClear(false)} onDiscard={() => {
       setConfirmClear(false);
-      void change({ kind: 'clear' }).catch(() => {});
+      startDraft();
     }} />
-    {view.error && <Alert color="red" role="alert">{t(`error.${view.error}`)}</Alert>}
   </div>;
 }

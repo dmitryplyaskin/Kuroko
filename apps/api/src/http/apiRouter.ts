@@ -27,6 +27,7 @@ import { createConnectionRouter } from '../connection/connectionRouter';
 import { createProviderConnections } from '../connection/providerConnections';
 import { createProviderKeyStore } from '../connection/providerKeyStore';
 import { createInstructionRouter } from '../instructions/instructionRouter';
+import { createInstructionBindings } from '../instructions/instructionBindings';
 import { createInstructionStore } from '../instructions/instructionStore';
 import { createChatPrompt, createChatTemplate, renderChatOpening } from '../instructions/chatPrompt';
 import { createPromptRenderer, PromptTemplateError } from '../instructions/promptTemplate';
@@ -118,7 +119,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   router.post('/llm/text-tokens', requireUser, json({ limit: realmRequestByteLimit }), countTextTokens(tokenCounter.countEditorText, tools.subagentPresetId));
   router.use('/llm', requireUser, json({ limit: '4mb' }), createLlmRouter(llm, delegateTask, describeTools, chats.find));
   router.use('/chats', requireUser, json({ limit: '8mb' }), createChatRouter(chats, gmReply,
-    createChatStatus(chats.replyActivity, presets, personas, chatTemplate, tools, agents), countChatTokens, countLoggedTokens,
+    createChatStatus(chats.replyActivity, presets, personas, chatTemplate, tools, agents, instructions.choices), countChatTokens, countLoggedTokens,
     preparePrompt, workers.beforeReply, workers.statusForChat, chatTemplate, plugins.inputs, plugins.chatSaved, plugins.declarations));
   router.get('/server-plugins', (_request, response) => { response.json({ plugins: plugins.status() }); });
   router.get('/server-plugins/tools', requireUser, (_request, response) => { response.json({ tools: plugins.declarations(response.locals.user.id) }); });
@@ -141,7 +142,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   router.use('/personas', requireUser, json({ limit: personaRequestByteLimit }), createPersonaRouter(personas, personaBindings, renderPrompt));
   router.use('/frontend-plugins', json({ limit: '3mb' }), createFrontendPluginRouter(db, pluginPolicy, requireUser, plugins));
   router.use('/settings/instructions', requireUser, json({ limit: instructionPresetRequestByteLimit }),
-    createInstructionRouter(instructions, chats.find, realms.find, renderPrompt, preparePrompt));
+    createInstructionRouter(instructions, chats.find, realms.find, renderPrompt, preparePrompt, createInstructionBindings(db, instructions, realms)));
   router.use(json({ limit: '128kb' }));
   router.get('/health', (_request, response) => {
     response.json({ status: 'ok' });

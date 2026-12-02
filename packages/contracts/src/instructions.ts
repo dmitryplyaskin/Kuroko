@@ -15,6 +15,15 @@ export type CreateInstructionPreset = InstructionDraft & { name: string; apply?:
 export type UpdateInstructionPreset = InstructionDraft & { revision: number };
 export type InstructionPreset = Preset & UpdateInstructionPreset & { worldTitle?: string };
 export type InstructionSettings = { activePresetId: string | null; presets: InstructionPreset[] };
+export type InstructionBindingScope = 'default' | 'world' | 'chat';
+export type InstructionBindingContext = { realmId?: string; chatId?: string };
+export type InstructionBindings = Record<InstructionBindingScope, string | null>;
+export type InstructionBindingChange = { scope: InstructionBindingScope; presetId: string | null; expectedPresetId: string | null };
+export type ChatInstructionSelection = {
+  chatPresetId: string | null;
+  active: { scope: InstructionBindingScope; name: string }[];
+  choices: Preset[];
+};
 export type InstructionPreviewRequest = Pick<InstructionDraft, 'text' | 'worldId'> &
   { chatTitle?: string; gmMode?: boolean; agentName?: string; startId?: string };
 export type InstructionPreview = { text: string };

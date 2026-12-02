@@ -19,6 +19,7 @@ type SummaryRow = Omit<ChatSummary, 'realmId'> & { realmId: string | null };
 type ListRow = SummaryRow & { realmTitle: string | null; realmHasAvatar: 0 | 1; lastMessage: string };
 type Row = ListRow & {
   revision: number; messagesJson: string; gmMode: 0 | 1; customTitle: string | null; copiedFrom: string | null; overridesJson: string;
+  instructionPresetId: string | null;
 };
 export type PrivateTurn = {
   notes?: string;
@@ -43,6 +44,7 @@ export function createChatStore(
   const find = db.query<Row, [number, string]>(`
     SELECT chats.id, chats.title, chats.created_at AS createdAt, chats.updated_at AS updatedAt, chats.revision,
       messages_json AS messagesJson, last_message AS lastMessage, copied_from AS copiedFrom, variable_overrides_json AS overridesJson,
+      instruction_preset_id AS instructionPresetId,
       gm_mode AS gmMode, custom_title AS customTitle, realm_id AS realmId, realms.title AS realmTitle,
       json_type(realms.document_json, '$.avatar') IS NOT NULL AS realmHasAvatar
     FROM chats LEFT JOIN realms ON realms.id = chats.realm_id AND realms.user_id = chats.user_id
@@ -398,10 +400,11 @@ export function createChatStore(
     const customTitle = name ?? source.customTitle;
     const inserted = db.run(`
       INSERT INTO chats (id, user_id, title, custom_title, created_at, updated_at, revision, messages_json, gm_mode, realm_id,
-        last_message, copied_from, variable_overrides_json)
-      VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+        last_message, copied_from, variable_overrides_json, instruction_preset_id)
+      VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (id) DO NOTHING
-    `, [id, userId, title, customTitle, createdAt, createdAt, source.messagesJson, source.gmMode, source.realmId, source.lastMessage, sourceId, source.overridesJson]);
+    `, [id, userId, title, customTitle, createdAt, createdAt, source.messagesJson, source.gmMode, source.realmId,
+      source.lastMessage, sourceId, source.overridesJson, source.instructionPresetId]);
     if (!inserted.changes) return 'conflict';
     db.run(`INSERT INTO chat_activity (chat_id, prompt_id, entries_json)
       SELECT ?, prompt_id, entries_json FROM chat_activity WHERE chat_id = ?`, [id, sourceId]);

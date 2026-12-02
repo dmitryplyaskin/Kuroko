@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { realmFilterKey, realmTagKeys } from '../realms/realmFilterKeys';
 import { defaultChatTitle, lastMessagePreview } from '../chat/chatSummary';
 
-const latestVersion = 49;
+const latestVersion = 50;
 
 function migrateChatSummaries(db: Database) {
   db.exec(`
@@ -720,6 +720,13 @@ export function migrateDatabase(db: Database, vaultKey: Buffer) {
     if (version < 49) {
       const columns = db.query<{ name: string }, []>('PRAGMA table_info(instruction_presets)').all();
       if (!columns.some(({ name }) => name === 'sections_json')) db.exec('ALTER TABLE instruction_presets ADD COLUMN sections_json TEXT');
+    }
+    if (version < 50) {
+      const columns = db.query<{ name: string }, []>('PRAGMA table_info(chats)').all();
+      if (!columns.some(({ name }) => name === 'instruction_preset_id')) {
+        db.exec('ALTER TABLE chats ADD COLUMN instruction_preset_id TEXT REFERENCES instruction_presets(id) ON DELETE SET NULL');
+      }
+      db.exec('CREATE INDEX IF NOT EXISTS chat_instruction_preset ON chats (instruction_preset_id) WHERE instruction_preset_id IS NOT NULL');
     }
     if (version < latestVersion) db.exec(`PRAGMA user_version = ${latestVersion}`);
   }).immediate();
