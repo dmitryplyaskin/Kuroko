@@ -1,11 +1,11 @@
-import { Alert, Button, Group, Stack, Text, Title } from '@mantine/core';
+import { Alert, Button, Checkbox, Group, Stack, Text, Title } from '@mantine/core';
 import { useUnit } from 'effector-react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import changelog from '../../../../../CHANGELOG.md?raw';
 import { version } from '../../../../../package.json';
 import { useI18n } from '../../shared/i18n/i18n';
-import { $updateCheck, updateCheckRequested } from './model';
+import { $automaticUpdateChecks, $updateCheck, automaticUpdateChecksChanged, updateCheckRequested } from './model';
 import classes from './UpdatesSettings.module.css';
 
 const markdownComponents: Components = {
@@ -25,12 +25,14 @@ function ReleaseNotes({ children }: { children: string }) {
 
 export default function UpdatesSettings() {
   const { t } = useI18n();
-  const [check, requestCheck] = useUnit([$updateCheck, updateCheckRequested]);
-  const result = check.status === 'done' ? check.result : undefined;
-  const status = result?.status === 'available' ? t('updates.available', { version: result.version })
+  const [check, automatic, requestCheck, changeAutomatic] = useUnit([
+    $updateCheck, $automaticUpdateChecks, updateCheckRequested, automaticUpdateChecksChanged,
+  ]);
+  const { result, error, pending } = check;
+  const status = pending ? t('updates.checking')
+    : result?.status === 'available' ? t('updates.available', { version: result.version })
     : result?.status === 'up_to_date' ? t('updates.upToDate')
-    : result?.status === 'no_release' ? t('updates.noRelease')
-    : check.status === 'checking' ? t('updates.checking') : undefined;
+    : result?.status === 'no_release' ? t('updates.noRelease') : undefined;
 
   return <Stack gap="lg">
     <div className={classes.panel}>
@@ -39,10 +41,12 @@ export default function UpdatesSettings() {
           <Text size="sm" c="dimmed">{t('updates.installed')}</Text>
           <Text fw={600} className={classes.version}>v{version}</Text>
         </div>
-        <Button onClick={() => requestCheck()} loading={check.status === 'checking'}>{t('updates.check')}</Button>
+        <Button onClick={() => requestCheck()} loading={pending}>{t('updates.check')}</Button>
       </Group>
       <Text component="output" display="block" size="sm" mt={status ? 'md' : 0}>{status}</Text>
-      {check.status === 'failed' && <Alert variant="light" color="red" mt="md" role="alert">{t(`error.${check.error}`)}</Alert>}
+      {error && <Alert variant="light" color="red" mt="md" role="alert">{t(`error.${error}`)}</Alert>}
+      <Checkbox mt="md" color="var(--kr-accent)" checked={automatic} onChange={({ currentTarget }) => changeAutomatic(currentTarget.checked)}
+        label={t('updates.checkOnStartup')} />
     </div>
     {result?.status === 'available' && <section className={classes.panel} aria-labelledby="update-release-title">
       <Title id="update-release-title" order={2} size="h4">{t('updates.releaseNotes', { version: result.version })}</Title>

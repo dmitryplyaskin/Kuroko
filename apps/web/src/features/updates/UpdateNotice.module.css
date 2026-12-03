@@ -1,0 +1,26 @@
+.notice { position: relative; isolation: isolate; }
+
+.link {
+  display: block;
+  color: var(--kr-accent);
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
+
+.link::after {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  content: '';
+}
+
+.notice :global(.mantine-Notification-closeButton), .ignore { position: relative; z-index: 2; }
+
+.ignore {
+  max-inline-size: 100%;
+  min-block-size: 36px;
+  block-size: auto;
+  padding: 4px 0;
+}
+
+.ignoreLabel { white-space: normal; text-align: start; }
