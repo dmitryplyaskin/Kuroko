@@ -1,0 +1,114 @@
+name: CI and Release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  check:
+    name: Check (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x64
+            archive: kuroko-linux-x64.tar.gz
+          - runner: windows-2025
+            platform: windows-x64
+            archive: kuroko-windows-x64.zip
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Lint
+        run: bun run lint
+      - name: Test on Windows
+        if: runner.os == 'Windows'
+        run: bun test
+      - name: Test and report coverage on Linux
+        if: runner.os == 'Linux'
+        run: |
+          bun test --coverage --coverage-reporter=lcov
+          awk '/^SF:(apps|packages)\/[^/]+\/src\// && !/\.(test|spec)\./ { files[$0] = 1 }
+               END { print "Project source files in LCOV: " length(files) }' coverage/lcov.info >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload LCOV
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: coverage-lcov
+          path: coverage/lcov.info
+          if-no-files-found: error
+          overwrite: true
+      - name: Typecheck and build
+        run: bun run build
+      - name: Package the production build
+        shell: pwsh
+        env:
+          ARCHIVE: ${{ matrix.archive }}
+        run: tar -caf "$env:RUNNER_TEMP/$env:ARCHIVE" dist package.json .env.example README.md LICENSE packages/tool-runtime/LICENSE.mayori
+      - name: Check the extracted archive
+        shell: pwsh
+        env:
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          $directory = Join-Path $env:RUNNER_TEMP 'kuroko-release-check'
+          New-Item -ItemType Directory $directory | Out-Null
+          tar -xf "$env:RUNNER_TEMP/$env:ARCHIVE" -C $directory
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Location $directory
+          bun "$env:GITHUB_WORKSPACE/scripts/check-release.ts"
+      - name: Upload release archive
+        if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: release-${{ matrix.platform }}
+          path: ${{ runner.temp }}/${{ matrix.archive }}
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  release:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Publish the archives and release notes
+        shell: bash
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [[ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null)" == false ]]; then
+            echo "Release $GITHUB_REF_NAME is already published."
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            kuroko-linux-x64.tar.gz kuroko-windows-x64.zip
