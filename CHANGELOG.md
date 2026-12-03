@@ -1,5 +1,9 @@
 # История изменений Kuroko
 
+## 0.3.0
+
+- feat: check for app updates on startup and notify users (`82f0239`)
+
 ## 0.2.0
 
 - feat: add app update checks and release notes to settings (`4d03371`)
