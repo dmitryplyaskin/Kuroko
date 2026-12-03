@@ -217,6 +217,49 @@ test('connection draft survives leaving settings and is cleared on logout', asyn
   assert.equal(scope.getState($connectionDirty), false);
 });
 
+test('correcting a Custom API address clears the error and re-enables loading models and saving', async () => {
+  const baseUrl = 'https://models.example.com/v1/';
+  const correctedUrl = 'https://models.example.com/v2/';
+  const preset = { ...connection.presets[0]!, provider: 'custom' as const, baseUrl };
+  const state: ConnectionState = { ...connection, presets: [preset], keys: [
+    { id: 'key', name: 'Custom API', provider: 'custom', origin: new URL(baseUrl).origin },
+  ] };
+  const catalogUrls: (string | undefined)[] = [];
+  const savedUrls: (string | undefined)[] = [];
+  const scope = fork({ handlers: [
+    [loadConnectionFx, () => state],
+    [loadModelCatalogFx, ({ baseUrl }: Parameters<typeof loadModelCatalogFx>[0]) => {
+      catalogUrls.push(baseUrl);
+      return { models: [{ id: preset.model }] };
+    }],
+    [mutateConnectionFx, ({ mutation }: Parameters<typeof mutateConnectionFx>[0]) => {
+      if (mutation.kind !== 'savePreset') throw new Error('Expected a preset save');
+      savedUrls.push(mutation.preset.settings.baseUrl);
+      return { kind: 'savePreset', state: { ...state, presets: [{ ...preset, baseUrl: mutation.preset.settings.baseUrl, revision: 1 }] } };
+    }],
+  ] });
+  const wrongUrl = 'https://other.example.com/v1';
+  await allSettled(sessionUserReceived, { scope, params: user });
+  await allSettled(connectionOpened, { scope });
+  await allSettled(connectionDraftChanged, { scope, params: { baseUrl: wrongUrl } });
+  assert.equal(scope.getState($connectionSelection).keyOriginIssue, 'custom_api_key_origin_mismatch');
+  await allSettled(connectionModelsRequested, { scope });
+  assert.deepEqual(catalogUrls, []);
+  assert.equal((await allSettled(connectionPresetChangeFx, { scope, params: { kind: 'update', id: preset.id } })).status, 'fail');
+  assert.deepEqual(savedUrls, []);
+
+  await allSettled(connectionDraftChanged, { scope, params: { baseUrl: correctedUrl } });
+  assert.equal(scope.getState($connectionSelection).keyOriginIssue, null);
+  await allSettled(connectionModelsRequested, { scope });
+  assert.deepEqual(catalogUrls, [correctedUrl]);
+  assert.equal((await allSettled(connectionPresetChangeFx, { scope, params: { kind: 'update', id: preset.id } })).status, 'done');
+  assert.deepEqual(savedUrls, [correctedUrl]);
+
+  await allSettled(connectionDraftChanged, { scope, params: { baseUrl: wrongUrl } });
+  await allSettled(sessionEndRequested, { scope, params: { session: scope.getState($activeSession)! } });
+  assert.equal(scope.getState($connectionSelection).keyOriginIssue, null);
+});
+
 test('a connection save finishing after leaving clears the saved draft', async () => {
   const pending = Promise.withResolvers<ConnectionState>();
   const saved = { ...connection, presets: connection.presets.map((preset) => ({ ...preset, model: 'changed' })) };

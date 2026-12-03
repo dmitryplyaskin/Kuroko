@@ -179,7 +179,7 @@ const $draft = combine($editedDraft, $activePreset, (edited, preset) => edited ?
 const $providerKeys = combine($data, $draft, (data, draft) => data?.keys.filter(({ provider }) => provider === draft.provider) ?? []);
 const $keyId = combine($draft, $providerKeys, (draft, keys) => keys.some(({ id }) => id === draft.keyId) ? draft.keyId : '');
 const $keyOriginIssue = combine($draft, $providerKeys, $keyId, (draft, keys, keyId) =>
-  draft.provider === 'custom' && keyId ? customKeyOriginIssue(keys.find(({ id }) => id === keyId)?.origin, draft.baseUrl) : undefined);
+  draft.provider === 'custom' && keyId ? customKeyOriginIssue(keys.find(({ id }) => id === keyId)?.origin, draft.baseUrl) ?? null : null);
 
 export const $connectionSelection = combine({
   presetId: $presetId, activePreset: $activePreset, draft: $draft,

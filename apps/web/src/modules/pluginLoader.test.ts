@@ -164,3 +164,63 @@ test('a stalled external plugin times out and cleans up even if it finishes late
     assert.equal(cleanups, 2);
   } finally { console.error = original; }
 });
+
+test('stalled plugins share a deadline while an independent dependency chain still registers', async () => {
+  const original = console.error;
+  console.error = () => {};
+  const stalledIds = ['external.stalled-one', 'external.stalled-two', 'external.stalled-three'];
+  const started = new Set<string>();
+  const cleaned = new Set<string>();
+  const healthyOrder: string[] = [];
+  const inFlight = Promise.withResolvers<void>();
+  const stalled = stalledIds.map((id): PluginDefinition => ({
+    ...definition(id, () => {}, { source: 'external' }),
+    async load() {
+      started.add(id);
+      await inFlight.promise;
+      return { id, name: 'home.label', description: 'plugins.description', modules: [] };
+    },
+  }));
+  const healthy = definition('external.healthy', () => healthyOrder.push('load parent'), { source: 'external' });
+  const child = definition('external.child', () => {
+    assert.deepEqual(started, new Set(stalledIds));
+    assert.equal(cleaned.size, 0);
+    healthyOrder.push('load child');
+  }, { source: 'external', dependsOn: [healthy.id] });
+  const blocked = definition('external.blocked', () => assert.fail('A dependent of a stalled plugin must stay unloaded'),
+    { source: 'external', dependsOn: [stalledIds[0]!] });
+  try {
+    const definitions = [...stalled, blocked, child, healthy];
+    const plugins = await loadPlugins(definitions, {
+      policy: { mode: 'enabled', allowlist: [] }, externalLoadTimeoutMs: 25,
+      validateExternal: ({ definition: { id } }) => healthyOrder.push(`register ${id}`),
+      disposeExternal: (id) => { cleaned.add(id); },
+    });
+    assert.deepEqual(plugins.map(({ definition }) => definition.id), definitions.map(({ id }) => id));
+    assert.deepEqual(healthyOrder, ['load parent', 'register external.healthy', 'load child', 'register external.child']);
+    assert.deepEqual(plugins.filter(({ failed }) => failed).map(({ definition }) => definition.id), stalledIds);
+    assert.deepEqual(plugins.find(({ definition }) => definition === blocked)?.unavailableDependencies, [stalledIds[0]]);
+    assert.deepEqual(cleaned, new Set(stalledIds));
+  } finally {
+    inFlight.resolve();
+    console.error = original;
+  }
+});
+
+test('a dependency cycle behind another pending dependency does not hold up independent plugins', async () => {
+  const original = console.error;
+  console.error = () => {};
+  const stalled = Promise.withResolvers<never>();
+  const source = 'external' as const;
+  const avoid = () => assert.fail('A cyclic plugin must stay unloaded');
+  const first = definition('external.first', avoid, { source, dependsOn: ['external.pending', 'external.second'] });
+  const second = definition('external.second', avoid, { source, dependsOn: ['external.first'] });
+  const pending = { ...definition('external.pending', avoid, { source }), load: () => stalled.promise };
+  const independent = definition('external.independent', () => {}, { source });
+  try {
+    const plugins = await loadPlugins([first, second, pending, independent], { policy: { mode: 'enabled', allowlist: [] }, externalLoadTimeoutMs: 5 });
+    assert.deepEqual(plugins.map(({ plugin }) => plugin?.id), [undefined, undefined, undefined, independent.id]);
+    assert.deepEqual(plugins[0]?.unavailableDependencies, [pending.id, second.id]);
+    assert.equal(plugins[1]?.failed, true);
+  } finally { console.error = original; }
+});
