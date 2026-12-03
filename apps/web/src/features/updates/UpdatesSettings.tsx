@@ -5,7 +5,7 @@ import remarkGfm from 'remark-gfm';
 import changelog from '../../../../../CHANGELOG.md?raw';
 import { version } from '../../../../../package.json';
 import { useI18n } from '../../shared/i18n/i18n';
-import { $automaticUpdateChecks, $updateCheck, automaticUpdateChecksChanged, updateCheckRequested } from './model';
+import { $automaticUpdateChecks, $updateCheck, automaticUpdateChecksChanged, updateCheckRequested, updateNoticePreviewRequested } from './model';
 import classes from './UpdatesSettings.module.css';
 
 const markdownComponents: Components = {
@@ -25,8 +25,8 @@ function ReleaseNotes({ children }: { children: string }) {
 
 export default function UpdatesSettings() {
   const { t } = useI18n();
-  const [check, automatic, requestCheck, changeAutomatic] = useUnit([
-    $updateCheck, $automaticUpdateChecks, updateCheckRequested, automaticUpdateChecksChanged,
+  const [check, automatic, requestCheck, changeAutomatic, previewNotice] = useUnit([
+    $updateCheck, $automaticUpdateChecks, updateCheckRequested, automaticUpdateChecksChanged, updateNoticePreviewRequested,
   ]);
   const { result, error, pending } = check;
   const status = pending ? t('updates.checking')
@@ -45,8 +45,11 @@ export default function UpdatesSettings() {
       </Group>
       <Text component="output" display="block" size="sm" mt={status ? 'md' : 0}>{status}</Text>
       {error && <Alert variant="light" color="red" mt="md" role="alert">{t(`error.${error}`)}</Alert>}
-      <Checkbox mt="md" color="var(--kr-accent)" checked={automatic} onChange={({ currentTarget }) => changeAutomatic(currentTarget.checked)}
-        label={t('updates.checkOnStartup')} />
+      <Group justify="space-between" align="center" gap="sm" mt="md">
+        <Checkbox color="var(--kr-accent)" checked={automatic} onChange={({ currentTarget }) => changeAutomatic(currentTarget.checked)}
+          label={t('updates.checkOnStartup')} />
+        <Button display="none" variant="default" size="sm" onClick={() => previewNotice()}>{t('updates.previewNotice')}</Button>
+      </Group>
     </div>
     {result?.status === 'available' && <section className={classes.panel} aria-labelledby="update-release-title">
       <Title id="update-release-title" order={2} size="h4">{t('updates.releaseNotes', { version: result.version })}</Title>

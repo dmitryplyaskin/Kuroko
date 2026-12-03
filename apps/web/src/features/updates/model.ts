@@ -9,6 +9,12 @@ export const updatesInitialized = createEvent();
 export const updateCheckRequested = createEvent();
 export const updateNoticeClosed = createEvent();
 export const updateNoticeIgnored = createEvent();
+export const updateNoticePreviewRequested = createEvent();
+export const updateNoticePreviewClosed = createEvent();
+
+export const $updateNoticePreview = createStore(false)
+  .on(updateNoticePreviewRequested, () => true)
+  .reset(updateNoticePreviewClosed, sessionStarted, sessionEnded);
 
 const $updatesInitialized = createStore(false).on(updatesInitialized, () => true);
 const automaticChecks = createBrowserPreference('kuroko-check-updates-on-startup', true, (value) => value !== 'false', String);
