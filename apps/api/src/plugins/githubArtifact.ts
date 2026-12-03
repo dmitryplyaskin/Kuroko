@@ -1,8 +1,10 @@
 import { CodedError } from '@kuroko/contracts/errors';
 import { readGitHubReleaseAsset } from '@kuroko/contracts/githubRelease';
+import { gitHubApiHeaders, readGitHubText, type GitHubRequest } from '../http/github';
+
+export type { GitHubRequest } from '../http/github';
 
 const assetHosts = new Set(['release-assets.githubusercontent.com', 'objects.githubusercontent.com']);
-export type GitHubRequest = (url: URL, init: RequestInit) => Promise<Response>;
 type ReleaseAsset = NonNullable<ReturnType<typeof readGitHubReleaseAsset>>;
 
 function secureUrl(url: URL) {
@@ -30,30 +32,6 @@ export async function readGitHubPluginArtifact(source: string, limit: number, re
   throw new Error('Too many GitHub asset redirects');
 }
 
-async function readGitHubText(response: Response, limit: number, signal: AbortSignal) {
-  if (!response.ok || !response.body || Number(response.headers.get('Content-Length')) > limit) {
-    await response.body?.cancel();
-    throw new Error('GitHub response is unavailable or too large');
-  }
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-  let bytes = 0;
-  let text = '';
-  try {
-    while (true) {
-      const chunk = await reader.read();
-      signal.throwIfAborted();
-      if (chunk.done) return text + decoder.decode();
-      bytes += chunk.value.length;
-      if (bytes > limit) throw new Error('GitHub response is too large');
-      text += decoder.decode(chunk.value, { stream: true });
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
-}
-
 export function isSameGitHubReleaseAsset(left: ReleaseAsset, right: ReleaseAsset) {
   return left.owner === right.owner && left.repo === right.repo && left.asset === right.asset;
 }
@@ -69,8 +47,7 @@ export function comparePluginVersions(candidate: string, current: string) {
 
 export async function findLatestGitHubAsset(source: ReleaseAsset, request: GitHubRequest, signal: AbortSignal) {
   const url = new URL(`https://api.github.com/repos/${source.owner}/${source.repo}/releases/latest`);
-  const response = await request(url, { redirect: 'manual', signal,
-    headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2026-03-10' } });
+  const response = await request(url, { redirect: 'manual', signal, headers: gitHubApiHeaders });
   if (response.status === 404) {
     await response.body?.cancel();
     return null;

@@ -45,6 +45,7 @@ import { createWorldSearchManager } from '../realms/semantic/manager';
 import { createWorldSearchSettingsRouter } from '../realms/semantic/settingsRouter';
 import { createWorldSearchSettingsStore } from '../realms/semantic/settingsStore';
 import { createWorldLookup } from '../realms/worldLookup';
+import { createAppUpdateCheck } from '../releases/appUpdates';
 import { createDelegateTask, createSubagentToolDescriptions } from '../tools/delegateTask';
 import { createToolsRouter } from '../tools/toolsRouter';
 import { createToolsStore } from '../tools/toolsStore';
@@ -78,6 +79,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   const semantic = createWorldSearchManager(db, realms.find, worldSearchSettings, keys, worldSearch?.services ?? readWorldSearchServices({}));
   if (worldSearch) semantic.start(worldSearch.signal);
   const { router: authRouter, requireUser, passwordConfirmation } = createAuthRouter(createAccountStore(db), secureCookie, semantic.requestCleanup);
+  const checkAppUpdate = createAppUpdateCheck();
   const plugins = createServerPluginRuntime(db, vaultKey, {
     findChat: chats.find,
     renderChatTemplate: (userId, chat, template, variables) => chatTemplate(userId, chat, variables).render(template),
@@ -151,6 +153,13 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
     response.json({ status: 'ok' });
   });
   router.use('/auth', authRouter);
+  router.post('/app/update-check', requireUser, async (_request, response) => {
+    try {
+      response.json(await checkAppUpdate());
+    } catch {
+      response.status(502).json(errorBody('app_updates_unavailable'));
+    }
+  });
   router.use('/agents', requireUser, createAgentsRouter(agents, worldExists, renderPrompt));
   router.use('/settings/chat', requireUser, createChatSettingsRouter(createChatSettingsStore(db)));
   router.use('/settings/tools', requireUser, createToolsRouter(tools, presets.listPresets));

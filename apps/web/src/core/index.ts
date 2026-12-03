@@ -10,6 +10,7 @@ import { realmsModule } from '../features/realms/module';
 import { appearanceModule } from '../features/settings/appearanceModule';
 import { settingsModule } from '../features/settings/module';
 import { toolsModule } from '../features/tools/module';
+import { updatesModule } from '../features/updates/module';
 import { workersModule } from '../features/workers/module';
 import type { WebPlugin } from '../modules/contracts';
 
@@ -18,11 +19,12 @@ export const corePlugin = {
   name: 'plugins.coreName',
   description: 'plugins.coreDescription',
   modules: [homeModule, realmsModule, personasModule, chatModule, instructionsModule, toolsModule, agentsModule, copyMessageTextModule, settingsModule,
-    appearanceModule, connectionModule, embeddingsModule, workersModule],
+    appearanceModule, connectionModule, embeddingsModule, updatesModule, workersModule],
   routeAliases: [
     { route: '#scenes', screen: 'kuroko.home.index' },
     { route: '#settings/connection', screen: 'kuroko.settings.index', settingsTab: 'connection' },
     { route: '#settings/embeddings', screen: 'kuroko.settings.index', settingsTab: 'embeddings' },
+    { route: '#settings/updates', screen: 'kuroko.settings.index', settingsTab: 'updates' },
     { route: '#settings/workers', screen: 'kuroko.workers.index' },
     { route: '#appearance', screen: 'kuroko.settings.index' },
     { route: '#secrets', screen: 'kuroko.settings.index', settingsTab: 'connection' },
