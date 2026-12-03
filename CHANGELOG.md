@@ -1,5 +1,9 @@
 # История изменений Kuroko
 
+## 0.4.0
+
+- feat: add source install and update scripts for Kuroko (`113f2d8`)
+
 ## 0.3.0
 
 - feat: check for app updates on startup and notify users (`82f0239`)
