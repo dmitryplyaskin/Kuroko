@@ -2,11 +2,11 @@ import { Button, Modal, TagsInput, TextInput } from '@mantine/core';
 import type { Realm, RealmPlayerRole, RealmStart } from '@kuroko/contracts/realms';
 import { useUnit } from 'effector-react';
 import { Download, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
 import { useI18n, type MessageKey } from '../../shared/i18n/i18n';
 import { LibraryBackButton } from '../../shared/library/LibraryControls';
-import { LibraryEditorSlot } from '../../shared/library/LibrarySlots';
+import { LibraryEditorActionsSlot, LibraryEditorSlot } from '../../shared/library/LibrarySlots';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
 import {
   $realmEditorDirty, $realmExportPending, $realmFavoriteError, newRealmId, realmEditorActionRequested, realmEditorClosed, realmEditorDeleteErrorCleared,
@@ -32,11 +32,13 @@ export function RealmEditor({ editor }: { editor: RealmEditorState }) {
   const { saved, baseline, draft, imported, variables, issue, saving, deleting, deleteError, saveNotice } = editor;
   const [part, onPart] = useState<RealmPart>('base');
   const avatarPending = editor.avatarOperation?.status === 'processing';
+  const formId = useId();
   const [dialog, setDialog] = useState<'discard' | 'leave' | 'delete' | null>(null);
   const focusSection = useRef<string>(null);
   const unsavedImport = Boolean(imported && !saved);
   const section = getRealmSection(draft, part);
   const busy = saving || deleting || avatarPending;
+  const slotContext = { entity: 'realm', id: saved?.id ?? null, title: draft.title, dirty: dirty || unsavedImport, busy } as const;
 
   useEffect(() => {
     if (!issue?.field) return;
@@ -76,37 +78,38 @@ export function RealmEditor({ editor }: { editor: RealmEditorState }) {
   const invalidSectionEntry = section && invalidPart === 'sections' && invalidEntry !== undefined &&
     draft.sections?.[Number(invalidRecord)]?.id === section.id
     ? Number(invalidEntry) : undefined;
-  return <>
-    <form className={classes['realms-editor']} onSubmit={(event) => {
+  return <div className={classes['realms-editor']}>
+    <div className={classes['realms-editor-nav']}>
+      <LibraryBackButton label={t('realms.back')} disabled={busy} onClick={() => dirty || unsavedImport ? setDialog('leave') : close()} />
+      <div className={classes['realms-actions']}>
+        {saved && <RealmFavoriteButton id={saved.id} title={saved.realm.title} favorite={Boolean(saved.favorite)} disabled={busy} />}
+        <Button type="button" variant="default" disabled={busy} loading={exporting} onClick={() => action('export')}
+          leftSection={<Download size={16} aria-hidden="true" />}>
+          {t('realms.export')}
+        </Button>
+      </div>
+    </div>
+    <header className={['page-heading', classes['realms-heading']].join(' ')}>
+      <div className={classes['realms-title']}>
+        {(saved || unsavedImport) && <PreviewableRealmAvatar src={draft.avatar} kind="realm" />}
+        <h1 tabIndex={-1}>{saved?.realm.title ?? (unsavedImport && draft.title ? draft.title : t('realms.create'))}</h1>
+      </div>
+      <div className={[classes['realms-actions'], classes['realms-heading-actions']].join(' ')}>
+        {saveNotice && <output className={classes['realms-muted']}>{t('realms.saved')}</output>}
+        {saved && <WorldIndexControl key={saved.id} realmId={saved.id} revision={saved.revision} dirty={dirty} busy={busy} />}
+        <LibraryEditorActionsSlot {...slotContext} />
+        {saved && <Button type="button" variant="subtle" color="red" disabled={busy}
+          onClick={() => { clearDeleteError(); setDialog('delete'); }} leftSection={<Trash2 size={16} aria-hidden="true" />}>
+          {t('realms.deleteRealm')}
+        </Button>}
+        <Button type="button" variant="default" disabled={busy || !dirty} onClick={() => setDialog('discard')}>{t('common.cancel')}</Button>
+        <Button type="submit" form={formId} loading={saving} disabled={deleting || avatarPending}>{t('common.save')}</Button>
+      </div>
+    </header>
+    <form id={formId} onSubmit={(event) => {
       event.preventDefault();
       if (!busy && !dialog) action('save');
     }} noValidate>
-      <div className={classes['realms-editor-nav']}>
-        <LibraryBackButton label={t('realms.back')} disabled={busy} onClick={() => dirty || unsavedImport ? setDialog('leave') : close()} />
-        <div className={classes['realms-actions']}>
-          {saved && <RealmFavoriteButton id={saved.id} title={saved.realm.title} favorite={Boolean(saved.favorite)} disabled={busy} />}
-          <Button type="button" variant="default" disabled={busy} loading={exporting} onClick={() => action('export')}
-            leftSection={<Download size={16} aria-hidden="true" />}>
-            {t('realms.export')}
-          </Button>
-        </div>
-      </div>
-      <header className={['page-heading', classes['realms-heading']].join(' ')}>
-        <div className={classes['realms-title']}>
-          {(saved || unsavedImport) && <PreviewableRealmAvatar src={draft.avatar} kind="realm" />}
-          <h1 tabIndex={-1}>{saved?.realm.title ?? (unsavedImport && draft.title ? draft.title : t('realms.create'))}</h1>
-        </div>
-        <div className={[classes['realms-actions'], classes['realms-heading-actions']].join(' ')}>
-          {saveNotice && <output className={classes['realms-muted']}>{t('realms.saved')}</output>}
-          {saved && <WorldIndexControl key={saved.id} realmId={saved.id} revision={saved.revision} dirty={dirty} busy={busy} />}
-          {saved && <Button type="button" variant="subtle" color="red" disabled={busy}
-            onClick={() => { clearDeleteError(); setDialog('delete'); }} leftSection={<Trash2 size={16} aria-hidden="true" />}>
-            {t('realms.deleteRealm')}
-          </Button>}
-          <Button type="button" variant="default" disabled={busy || !dirty} onClick={() => setDialog('discard')}>{t('common.cancel')}</Button>
-          <Button type="submit" loading={saving} disabled={deleting || avatarPending}>{t('common.save')}</Button>
-        </div>
-      </header>
       {favoriteError && favoriteError.id === saved?.id && <p className={[classes['realms-error'], classes['realms-save-error']].join(' ')} role="alert">{t(`error.${favoriteError.code}`)}</p>}
       {issue && <p className={[classes['realms-error'], classes['realms-save-error']].join(' ')} role="alert">{t(issueMessage(issue))}</p>}
       {unsavedImport && imported?.avatarFailed && !draft.avatar && <div className={classes['realms-save-error']}>
@@ -180,8 +183,8 @@ export function RealmEditor({ editor }: { editor: RealmEditorState }) {
         </div>
       </Modal>
     </form>
-    <LibraryEditorSlot entity="realm" id={saved?.id ?? null} title={draft.title} dirty={dirty || unsavedImport} busy={busy} />
-  </>;
+    <LibraryEditorSlot {...slotContext} />
+  </div>;
 }
 
 function issueMessage({ code, field }: RealmSaveIssue): MessageKey {

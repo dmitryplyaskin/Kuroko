@@ -8,11 +8,14 @@ export type ChatInputMode = 'loading' | 'manual' | 'manual-hidden' | 'automatic'
 export type ChatInputSelection = { id: string; transformRevision?: number };
 export type { MessagePresentationControl, MessagePresentationProps } from '@kuroko/plugin-sdk';
 
+export const defaultMessagePresentation = 'default';
+export const originalMessagePresentation = 'original';
+
 declare module '../../modules/contracts' {
   interface ExtensionContributions {
     'chat.composer.input': { label: import('../../modules/contracts').PluginText; mode: Store<ChatInputMode>; revision?: Store<number | undefined>;
       Icon: ComponentType<{ size: number; 'aria-hidden': true }> };
-    'chat.message.presentation': { View: ComponentType<MessagePresentationProps> };
+    'chat.message.presentation': { View: ComponentType<MessagePresentationProps>; label?: PluginText };
   }
 }
 

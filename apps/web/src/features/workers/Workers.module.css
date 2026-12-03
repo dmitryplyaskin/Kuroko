@@ -2,6 +2,7 @@
 .libraryHeading, .row { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
 .row.row { display: flex; }
 .row { padding: 16px 20px; }
+.rowExtension { flex: 1 1 100%; }
 .row + .row { border-block-start: 1px solid var(--kr-border); }
 .rowIcon { display: grid; place-items: center; width: 40px; height: 40px; color: var(--kr-accent); background: var(--kr-accent-surface); border-radius: var(--kr-radius-control); }
 .rowName { flex: 1 1 12rem; min-inline-size: 0; }

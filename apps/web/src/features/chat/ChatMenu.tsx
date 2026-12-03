@@ -1,22 +1,27 @@
-import { Menu } from '@mantine/core';
+import { Menu, Modal, Radio, Stack } from '@mantine/core';
 import { useUnit } from 'effector-react';
-import { ArrowDownToLine, ArrowUpToLine, BookOpen, ChevronRight, List, Plus } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpToLine, BookOpen, ChevronRight, List, MessageSquare, Plus } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useI18n } from '../../shared/i18n/i18n';
+import { useModuleExtensions } from '../../modules/ModuleExtensions';
 import { TemplateGuideModal } from '../../shared/prompt-templates/TemplateHelp';
 import { ChatPluginActions } from './ChatPluginActions';
+import { defaultMessagePresentation, originalMessagePresentation } from './extensions';
 import {
   $chatGmMode, $chatLocked, $unlinkedChat,
   chatCreateRequested, chatGmModeChanged, chatManagementDialogOpened, chatOpenRequested,
 } from './model';
 import chatClasses from './Chat.module.css';
 
-export function ChatMenu({ chatId, title, hasMessages, scrollToStart, scrollToEnd }: {
+export function ChatMenu({ chatId, title, hasMessages, scrollToStart, scrollToEnd, presentation }: {
   chatId: string; title?: string; hasMessages: boolean; scrollToStart: () => void; scrollToEnd: () => void;
+  presentation?: { value: string; select: (value: string) => void };
 }) {
-  const { t } = useI18n();
+  const { t, pluginText } = useI18n();
   const trigger = useRef<HTMLButtonElement>(null);
   const [guideOpened, setGuideOpened] = useState(false);
+  const [presentationOpened, setPresentationOpened] = useState(false);
+  const presentations = useModuleExtensions('chat.message.presentation');
   const {
     locked, gmMode, unlinkedChat, create, open, changeGmMode, show,
   } = useUnit({
@@ -42,6 +47,10 @@ export function ChatMenu({ chatId, title, hasMessages, scrollToStart, scrollToEn
             <Menu.Divider />
             <Menu.CheckboxItem checked={gmMode} onChange={changeGmMode} disabled={!chatId || locked}
               title={t('chat.gmModeDescription')}>{t('chat.gmMode')}</Menu.CheckboxItem>
+            {chatId && presentation && presentations.length > 0 && <Menu.Item aria-haspopup="dialog"
+              leftSection={<MessageSquare size={16} aria-hidden="true" />} onClick={() => setPresentationOpened(true)}>
+              {t('chat.messagePresentation')}
+            </Menu.Item>}
             {hasMessages && (
               <>
                 <Menu.Divider />
@@ -58,6 +67,18 @@ export function ChatMenu({ chatId, title, hasMessages, scrollToStart, scrollToEn
         </Menu>}
       </ChatPluginActions>
 
+      {presentation && <Modal opened={presentationOpened} onClose={() => setPresentationOpened(false)} returnFocus={false}
+        onExitTransitionEnd={() => trigger.current?.focus({ preventScroll: true })}
+        title={t('chat.messagePresentation')} closeButtonProps={{ 'aria-label': t('common.close') }}>
+        <Radio.Group className={chatClasses['chat-presentation-options']} aria-label={t('chat.messagePresentation')}
+          value={presentation.value} onChange={presentation.select}>
+          <Stack gap="sm">
+            <Radio value={defaultMessagePresentation} label={t('chat.presentationDefault')} />
+            <Radio value={originalMessagePresentation} label={t('chat.presentationOriginal')} />
+            {presentations.map(({ id, label }) => <Radio key={id} value={id} label={<bdi>{label ? pluginText(label) : id}</bdi>} />)}
+          </Stack>
+        </Radio.Group>
+      </Modal>}
       <TemplateGuideModal scope="chat" opened={guideOpened} onClose={() => setGuideOpened(false)}
         onExitTransitionEnd={() => trigger.current?.focus({ preventScroll: true })} />
 

@@ -6,6 +6,7 @@ import { useId, useRef, useState } from 'react';
 import { $expandedPluginDetails, $pluginChangeFailed, $pluginFileError, $pluginOperationError, $pluginOperationPending, $pluginPackage, $pluginSearch,
   pluginChangeRequested, pluginDetailsToggled, pluginFileSelected, pluginInstallCancelled, pluginInstallRequested, pluginRemoveRequested, pluginSearchChanged } from './model';
 import { usePlugins } from '../../modules/ModuleExtensions';
+import { UiSlot } from '../../modules/UiSlot';
 import { useI18n } from '../../shared/i18n/i18n';
 import library from '../../shared/library/Library.module.css';
 import classes from './Plugins.module.css';
@@ -131,6 +132,8 @@ export default function PluginsPage() {
               leftSection={<Upload size={16} aria-hidden="true" />}>{t('plugins.install')}</Button>}
           </FileButton>}
         </div>
+        <UiSlot name="plugins.toolbar" className={library['library-toolbar-slot']} inline
+          context={{ visibleCount: visiblePlugins.length, totalCount: plugins.length, installationEnabled }} />
         {visiblePlugins.length ? <ul className={library['library-list']} aria-label={t('plugins.label')}>
           {visiblePlugins.map((plugin) => <PluginItem key={plugin.id} plugin={plugin} expanded={expanded.has(plugin.id)}
             installationEnabled={installationEnabled} pluginName={pluginName}

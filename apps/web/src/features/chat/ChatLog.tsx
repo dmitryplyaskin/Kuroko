@@ -55,9 +55,10 @@ function LogSectionTitle({ turn }: { turn?: number }) {
   return turn === undefined ? t('chat.logSceneStart') : t('chat.logTurn', { number: number.format(turn) });
 }
 
-function LogInspector({ row, turn, source, heading, id, onClose, onSource, onOpenAgent }: {
+function LogInspector({ row, turn, source, heading, id, onClose, onSource, onOpenAgent, extension }: {
   row: LogRow; turn?: number; source?: LogRow; heading: Ref<HTMLHeadingElement>; id: string;
   onClose: () => void; onSource: () => void; onOpenAgent: (key: string) => void;
+  extension?: ReactNode;
 }) {
   const { t, date, number } = useI18n();
   const { event, text } = row;
@@ -119,6 +120,7 @@ function LogInspector({ row, turn, source, heading, id, onClose, onSource, onOpe
             leftSection={<ArrowDownRight size={15} aria-hidden="true" />}>{t('chat.logOpenModel')}</Button>}
         </div>
       )}
+      {extension}
     </>
   );
   return (
@@ -274,14 +276,16 @@ export const ChatLog = memo(function ChatLog({ chatId, entries, messages, liveRe
     [entries, messages, instruction, openingTokens, visible]);
   const turns = liveReply ? withLiveLogReply(baseTurns, liveReply) : baseTurns;
   return <ChatLogView visible={visible} turns={turns} emptyMessage={t(gmMode ? 'chat.gmModeDescription' : 'chat.logEmpty')} onOpenAgent={onOpenAgent}
+    slotContext={{ chatId, agentKey: null }}
     controls={chatId ? <>
       <PromptPreviewControl messages={messages} state={state} reload={() => load(chatId)} gmMode={gmMode} />
       {visible && <UiSlot name="chat.log.toolbar" inline context={{ chatId, turnCount: turns.length }} />}
     </> : undefined} />;
 });
 
-export function ChatLogView({ turns, emptyMessage, visible, onOpenAgent, controls }: {
+export function ChatLogView({ turns, emptyMessage, visible, onOpenAgent, controls, slotContext }: {
   turns: LogTurn[]; emptyMessage: string; visible: boolean; onOpenAgent: (key: string) => void; controls?: ReactNode;
+  slotContext?: { chatId: string; agentKey: string | null };
 }) {
   const { t, locale, number } = useI18n();
   const [query, setQuery] = useState('');
@@ -377,6 +381,9 @@ export function ChatLogView({ turns, emptyMessage, visible, onOpenAgent, control
         </section>
         {selected && <LogInspector key={selected.row.key} id={inspectorId} heading={heading} row={selected.row}
           turn={selected.turn.number} source={related?.row} onClose={() => select(undefined)} onOpenAgent={onOpenAgent}
+          extension={visible && slotContext?.chatId && <UiSlot name="chat.log.details" context={{ ...slotContext,
+            turnId: selected.turn.id, rowKey: selected.row.key, kind: selected.row.kind, pending: Boolean(selected.row.pending),
+          }} />}
           onSource={() => { if (related) select(related.row.key); }} />}
       </div>
     </div>

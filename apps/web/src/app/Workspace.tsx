@@ -20,12 +20,14 @@ import './workspace.css';
 function Screen({ entry, active }: { entry: RegisteredScreen; active: boolean }) {
   const container = useRef<HTMLDivElement>(null);
   const focusHeading = useCallback(() => {
-    container.current?.querySelector<HTMLHeadingElement>('h1')?.focus({
+    container.current?.querySelector<HTMLHeadingElement>('h1:not([data-plugin-slot] h1)')?.focus({
       preventScroll: entry.layout === 'viewport',
     });
   }, [entry.layout]);
 
   const view = <>
+    {entry.layout !== 'viewport' && <UiSlot name="workspace.page.top" className="workspace-page-top-slot"
+      context={{ screenId: entry.id, route: entry.route }} />}
     <ModuleView entry={entry} onReady={focusHeading} />
     {entry.layout !== 'viewport' && <UiSlot name="workspace.page" className="workspace-page-slot"
       context={{ screenId: entry.id, route: entry.route }} />}
@@ -82,7 +84,7 @@ export function Workspace({ user, registry, model }: {
   }, [hasUnsavedChanges]);
 
   function focusContent() {
-    const heading = main.current?.querySelector<HTMLHeadingElement>('h1:not([hidden] h1)');
+    const heading = main.current?.querySelector<HTMLHeadingElement>('h1:not([hidden] h1, [data-plugin-slot] h1)');
     (heading ?? main.current)?.focus();
   }
 

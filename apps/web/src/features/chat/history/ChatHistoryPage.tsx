@@ -6,7 +6,7 @@ import { DiscardChangesDialog } from '../../../shared/dialogs/DiscardChangesDial
 import { useI18n } from '../../../shared/i18n/i18n';
 import { LibraryPagination } from '../../../shared/library/LibraryControls';
 import { LibraryAvatar } from '../../../shared/library/LibraryItem';
-import { LibraryItemSlot, LibraryToolbarSlot } from '../../../shared/library/LibrarySlots';
+import { LibraryItemActionsSlot, LibraryItemSlot, LibraryToolbarSlot } from '../../../shared/library/LibrarySlots';
 import library from '../../../shared/library/Library.module.css';
 import { RealmLink } from '../../realms/RealmLink';
 import { useRealmNavigation } from '../../realms/useRealmNavigation';
@@ -96,6 +96,7 @@ export default function ChatHistoryPage() {
                 </div>
                 <time className={classes.updated} dateTime={new Date(updatedAt).toISOString()}>{date.format(updatedAt)}</time>
                 <div className={classes.actions}>
+                  <LibraryItemActionsSlot entity="chat" id={id} title={name} />
                   <ChatActions chat={chat} surface="history" locked={chatLocked} onOpenLog={() => goToChat(id, 'log')} />
                 </div>
                 <LibraryItemSlot entity="chat" id={id} title={name} />

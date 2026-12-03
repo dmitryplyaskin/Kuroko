@@ -3,9 +3,14 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   min-inline-size: 0;
+  max-inline-size: 100%;
   overflow-wrap: anywhere;
 }
 
 .slot.inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .entry { min-inline-size: 0; max-inline-size: 100%; }
+.entry > :where(*) { min-inline-size: 0; max-inline-size: 100%; }
+.entry :where(img, video, canvas, iframe, pre) { max-inline-size: 100%; }
+.entry :where(pre) { overflow-x: auto; }
+.entry :where(img, video) { block-size: auto; }
 .entry:empty, .slot:not(:has(> .entry:not(:empty))) { display: none; }

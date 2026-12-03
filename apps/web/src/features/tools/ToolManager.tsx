@@ -137,9 +137,10 @@ function ToolRow({ id, enabled, disabled, configuration, onToggle }: {
   const { t } = useI18n();
   const { icon: Icon, label, description, parameters, example } = tools[id];
   const name = t(label);
+  const [expanded, setExpanded] = useState(false);
 
   return <li className={classes['tool-manager-row']} data-enabled={enabled || undefined}>
-    <details>
+    <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary className={classes['tool-manager-summary']} aria-label={t('tools.detailsFor', { name })}>
         <span className={classes['tool-manager-icon']} aria-hidden="true"><Icon size={18} /></span>
         <span className={classes['tool-manager-copy']}>
@@ -163,6 +164,7 @@ function ToolRow({ id, enabled, disabled, configuration, onToggle }: {
           ))}
         </dl>
         <pre aria-label={t('tools.example')}>{JSON.stringify(example, null, 2)}</pre>
+        {expanded && <UiSlot name="tools.item" context={{ toolId: id, enabled }} />}
       </div>
     </details>
     <Switch className={classes['tool-manager-switch']} aria-label={t('tools.toggle', { name })} checked={enabled}

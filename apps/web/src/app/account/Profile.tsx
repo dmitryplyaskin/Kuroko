@@ -5,6 +5,7 @@ import { ChevronRight, KeyRound, LogOut, Trash2, UserRound } from 'lucide-react'
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { useUnit } from 'effector-react';
 import type { User } from '@kuroko/contracts/auth';
+import { UiSlot } from '../../modules/UiSlot';
 import { $profileError, $profilePending, profileActionRequested, profileErrorCleared } from './profileModel';
 import './profile.css';
 
@@ -78,6 +79,7 @@ export function Profile({ user }: { user: User }) {
               </button>
             </div>
             <div role="alert" className="profile-error">{error && t(`error.${error.code}`)}</div>
+            {opened && <UiSlot name="workspace.profile" className="profile-extension" context={{ userId: user.id }} />}
           </div>
         ) : (
           <form className="profile-form" key={view} ref={form} onSubmit={submit}>

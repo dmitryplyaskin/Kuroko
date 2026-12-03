@@ -1,4 +1,5 @@
 .widgets { margin-block-start: 20px; }
+.forwardIcon:dir(rtl) { transform: scaleX(-1); }
 
 .feature {
   display: grid;

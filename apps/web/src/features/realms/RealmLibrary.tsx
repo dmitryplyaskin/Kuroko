@@ -10,7 +10,7 @@ import { useI18n } from '../../shared/i18n/i18n';
 import { ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import { LibraryPagination, LibraryViewSwitch } from '../../shared/library/LibraryControls';
 import { LibraryItem } from '../../shared/library/LibraryItem';
-import { LibraryItemSlot, LibraryToolbarSlot } from '../../shared/library/LibrarySlots';
+import { LibraryItemActionsSlot, LibraryItemSlot, LibraryToolbarSlot } from '../../shared/library/LibrarySlots';
 import library from '../../shared/library/Library.module.css';
 import { $chatLocked, realmChatCreateRequested } from '../chat/model';
 import { $realmFavoriteError, $realmList, listRealmsFx } from './model';
@@ -187,6 +187,7 @@ function RealmLibraryItem({ item, disabled, chatLocked, onOpen, onChat }: {
       <time dateTime={modified.toISOString()}>{new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(modified)}</time>
     </>}
     actions={<>
+      <LibraryItemActionsSlot entity="realm" id={item.id} title={item.title} />
       <ActionIcon type="button" variant="subtle" size={44} className={classes['realms-start-chat']}
         disabled={disabled || chatLocked} aria-label={t('realms.startChatNamed', { title: item.title })}
         title={t('realms.startChat')} onClick={onChat}>

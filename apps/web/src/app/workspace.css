@@ -65,6 +65,7 @@ html:has(.workspace) { scrollbar-gutter: stable; }
 
 .workspace-screen:not([hidden]) { display: contents; }
 .workspace-page-slot { margin-block-start: 24px; }
+.workspace-page-top-slot { margin-block-end: 24px; }
 .module-view-status { display: block; color: var(--kr-muted); }
 .workspace-content[data-layout='viewport'] .module-view-status { padding: 24px; }
 

@@ -2,6 +2,7 @@ import { defaultEmbeddingModels, embeddingProviders, isEmbeddingProvider } from 
 import { Alert, Button, NativeSelect, NumberInput, Switch, TextInput } from '@mantine/core';
 import { useUnit } from 'effector-react';
 import { useEffect } from 'react';
+import { UiSlot } from '../../modules/UiSlot';
 import { useI18n } from '../../shared/i18n/i18n';
 import { PresetControls } from '../../shared/presets/PresetControls';
 import {
@@ -30,6 +31,8 @@ export default function EmbeddingsSettings() {
   return <div className={classes.form}>
     <PresetControls presets={state.presets} selectedId={state.activePresetId} disabled={disabled}
       saveDisabled={!canSave} model={embeddingPresetControls} />
+    <UiSlot key={state.activePresetId} name="settings.embeddings"
+      context={{ presetId: state.activePresetId, provider: draft.provider, model: draft.model, enabled: draft.enabled }} />
     <Switch checked={draft.enabled} label={t('embeddings.enable')} description={t('embeddings.enableHelp')}
       disabled={disabled} onChange={({ currentTarget }) => change({ enabled: currentTarget.checked })} />
     <div className={classes.fields}>

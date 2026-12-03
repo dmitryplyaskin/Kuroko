@@ -1,6 +1,5 @@
+import type { MessageActionContext } from '@kuroko/plugin-sdk';
 import type { ExtensionContribution } from '../../modules/contracts';
-
-export type MessageActionContext = Readonly<{ text: string }>;
 
 declare module '../../modules/contracts' {
   interface ExtensionContributions {

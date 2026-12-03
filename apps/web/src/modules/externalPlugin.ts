@@ -131,9 +131,10 @@ export function externalPluginDefinition(installed: InstalledFrontendPlugin, sco
           views[id] = async () => ({ default: screen.View });
         }
         for (const tab of result.settings ?? []) {
-          if (!validId(tab.id) || !localized(tab.title) || typeof tab.View !== 'function') throw new Error('Invalid plugin settings tab');
+          if (!tab || !validId(tab.id) || !localized(tab.title) || typeof tab.View !== 'function' ||
+            (tab.pluginOnly !== undefined && typeof tab.pluginOnly !== 'boolean')) throw new Error('Invalid plugin settings tab');
           const id = `${manifest.id}.settings.${tab.id}`;
-          contributions.push({ kind: 'settings.tab', id, key: `${manifest.id}.${tab.id}`, label: tab.title, order: 80 });
+          contributions.push({ kind: 'settings.tab', id, key: `${manifest.id}.${tab.id}`, label: tab.title, order: 80, pluginOnly: tab.pluginOnly });
           views[id] = async () => ({ default: tab.View });
         }
         for (const input of result.inputs ?? []) {
@@ -143,8 +144,10 @@ export function externalPluginDefinition(installed: InstalledFrontendPlugin, sco
             label: input.label, mode: createStore<ChatInputMode>(input.mode), Icon: input.Icon ?? Pencil });
         }
         for (const presentation of result.presentations ?? []) {
-          if (!validId(presentation.id) || typeof presentation.View !== 'function') throw new Error('Invalid message presentation');
-          contributions.push({ kind: 'chat.message.presentation', id: `${manifest.id}.presentation.${presentation.id}`, order: 100, View: presentation.View });
+          if (!presentation || !validId(presentation.id) || typeof presentation.View !== 'function' ||
+            (presentation.label !== undefined && !localized(presentation.label))) throw new Error('Invalid message presentation');
+          contributions.push({ kind: 'chat.message.presentation', id: `${manifest.id}.presentation.${presentation.id}`, order: 100,
+            label: presentation.label ?? manifest.name, View: presentation.View });
         }
         return { id: manifest.id, name: manifest.name, description: manifest.description, modules: [{ id: `${manifest.id}.module`, contributions, views }] } satisfies WebPlugin;
       } catch (error) {

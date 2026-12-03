@@ -3,6 +3,7 @@ import { ActionIcon, Autocomplete, Button, NativeSelect, NumberInput, TextInput,
 import { ChevronDown, KeyRound } from 'lucide-react';
 import { useUnit } from 'effector-react';
 import { useCallback, useEffect, useId, useRef } from 'react';
+import { UiSlot } from '../../modules/UiSlot';
 import {
   connectionParameterRanges, customUrlLimit, isConnectionChoice, isModelId, isOptionalConnectionNumber, isProvider, isTokenizerRepo, providers, readCustomBaseUrl,
   type ConnectionNumericField,
@@ -115,6 +116,8 @@ export default function ConnectionSettings() {
         <PresetControls presets={load.data.presets} selectedId={load.data.activePresetId} disabled={saving || keyPending}
           saveDisabled={loadingModels || loadingEndpoints || Boolean(keyOriginIssue)} hasUnsavedChanges={dirty} model={connectionPresetControls} />
       </div>
+      <UiSlot key={load.data.activePresetId} name="settings.connection" className={classes.extension}
+        context={{ presetId: load.data.activePresetId, provider, model: draft.model, dirty }} />
       <div className={classes['connection-columns']}>
         <fieldset className={['field-group', classes['connection-group']].join(' ')} disabled={saving}>
           <legend>{t('connection.providerAndModel')}</legend>

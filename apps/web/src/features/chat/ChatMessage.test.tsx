@@ -38,6 +38,27 @@ test('shows subagent activity in the current reply alongside existing text', () 
   assert.match(html, /Субагент Хронолог работает…/);
 });
 
+test('renders the selected presentation even when another presentation has priority', () => {
+  const registry = createModuleRegistry(corePlugin, [{ id: 'test.presentations', contributions: [{
+    kind: 'chat.message.presentation', id: 'test.first', order: 10, View: ({ render }) => render(['First presentation']),
+  }, {
+    kind: 'chat.message.presentation', id: 'test.selected', order: 100, View: ({ render }) => render(['Selected presentation']),
+  }] }]);
+  const noop = () => {};
+  function render(presentationId?: string) {
+    return renderToStaticMarkup(<Provider value={fork()}><MantineProvider>
+      <ModuleExtensionsProvider registry={registry}>
+        <ChatMessage chatId="chat" presentationId={presentationId} message={{ id: 1, role: 'assistant', text: 'Original line', time: 0 }}
+          username="Player" onToggleReasoning={noop} onEdit={noop} onDraftChange={noop} onCancelEdit={noop}
+          onSaveEdit={noop} onDelete={noop} onPreview={noop} />
+      </ModuleExtensionsProvider>
+    </MantineProvider></Provider>);
+  }
+  assert.match(render(), /First presentation/);
+  assert.match(render('test.selected'), /Selected presentation/);
+  assert.match(render('original'), /Original line/);
+});
+
 test('runs toolbar and registered menu actions for the selected message and keeps tools in place while editing', async () => {
   const window = new Window();
   const { document } = window;

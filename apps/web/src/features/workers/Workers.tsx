@@ -86,6 +86,8 @@ export default function Workers() {
               <Button variant="default" aria-label={t('workers.editNamed', { name: worker.name })}
                 disabled={Boolean(busy)} onClick={() => edit(worker)}>{t('workers.edit')}</Button>
             </div>
+            <UiSlot name="workers.item" className={classes.rowExtension}
+              context={{ workerId: worker.id, type: worker.type, enabled: worker.enabled }} />
           </li>)}
         </ul> : <p className={`${library['library-message']} ${classes.empty}`}>{t('workers.empty')}</p>}
       </div> : !error && <output>{t('workers.loading')}</output>}

@@ -4,6 +4,7 @@ import { ActionIcon, NativeSelect, Popover, UnstyledButton } from '@mantine/core
 import { useUnit } from 'effector-react';
 import { ChevronDown, CircleAlert, CircleCheck, TriangleAlert, X } from 'lucide-react';
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import { UiSlot } from '../../modules/UiSlot';
 import { useI18n } from '../../shared/i18n/i18n';
 import { $personaSelection, personaRestorationRequested } from '../personas/selectionModel';
 import { WorldIndexDeleteDialog, WorldIndexDetails, useWorldIndex } from '../realms/WorldIndexControl';
@@ -120,6 +121,8 @@ export function ChatStatus({ chatId, realmId, locked }: { chatId: string; realmI
             {showIndex && <WorldIndexDetails controls={index} onDelete={(profile) => { setDeleteProfile(profile); setOpened(false); }} />}
           </div>
         </div>}
+        {opened && <UiSlot name="chat.status.details" className={classes.extension}
+          context={{ chatId, realmId: realmId ?? null, severity, checking: status.pending || index.pending }} />}
       </Popover.Dropdown>
     </Popover>
     <output className={classes.announcement}>{severity !== 'ok' && label}</output>

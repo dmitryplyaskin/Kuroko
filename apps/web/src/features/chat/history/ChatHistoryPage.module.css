@@ -29,7 +29,7 @@
 .copy > button { max-inline-size: 100%; overflow-wrap: anywhere; text-align: start; }
 .title { color: var(--kr-text); font: 550 1.125rem / 1.3 var(--kr-font-story); }
 .title:enabled::after { position: absolute; inset: 0; content: ''; }
-.actions { position: relative; }
+.actions { position: relative; display: flex; align-items: center; flex-wrap: wrap; justify-content: end; gap: 4px; }
 .row:has(.title:enabled:hover) { background: var(--kr-hover); }
 .title:enabled:hover { color: var(--kr-accent); text-decoration: underline; }
 .title:disabled { cursor: default; opacity: .6; }

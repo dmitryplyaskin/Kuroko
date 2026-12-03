@@ -24,7 +24,7 @@ import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog'
 import { personaSelectionOpened } from '../personas/selectionModel';
 import { useRealmNavigation } from '../realms/useRealmNavigation';
 import { chatDisplayStyle } from './chatDisplayStyle';
-import { useChatInputTransforms } from './extensions';
+import { defaultMessagePresentation, useChatInputTransforms } from './extensions';
 import type { ChatImage, Message } from './message';
 import {
   $activeSubagents, $chatAnnouncement, $chatRows, $chatVisible, $expandedReasoning, $messageEditor, $replyId, $replyPhase,
@@ -46,6 +46,7 @@ export default function Chat() {
   const scheme = useComputedColorScheme('light');
   const [dialog, setDialog] = useState<Preview | Delete>();
   const [selectedTab, setSelectedTab] = useState<{ entry: ChatEntry | null; value: string | null }>();
+  const [presentations, setPresentations] = useState<Record<string, string>>({});
   const [agentView, setAgentView] = useState<{ entry: ChatEntry | null; key: string }>();
   const scope = useProvidedScope();
   const { automatic, manual } = useChatInputTransforms();
@@ -69,6 +70,7 @@ export default function Chat() {
     retryLoad: chatLoadRetryRequested, retrySave: chatSaveRetryRequested,
   });
   const username = session?.user.username ?? '';
+  const presentationId = presentations[chatId] ?? defaultMessagePresentation;
   const title = useRef<HTMLHeadingElement>(null);
   const chatTab = useRef<HTMLButtonElement>(null);
   const logTab = useRef<HTMLButtonElement>(null);
@@ -131,7 +133,7 @@ export default function Chat() {
   }, [requestRegeneration]);
   const renderMessage = useCallback((message: Message) => (
     <ChatMessage chatId={chatId} message={message} username={username} realm={realm ?? undefined}
-      presentationActive={conversationVisible}
+      presentationActive={conversationVisible} presentationId={presentationId}
       userAvatar={message.author?.avatarId ? `/api/chats/${encodeURIComponent(chatId)}/author-avatars/${message.author.avatarId}` : undefined}
       onAvatarToggle={togglePortrait} activePortrait={portraits[message.role]}
       phase={message.id === replyId && replyPhase ? replyPhase : undefined} locked={locked}
@@ -149,7 +151,7 @@ export default function Chat() {
       onDelete={openDelete} onPreview={openPreview} />
   ), [username, chatId, realm, togglePortrait, portraits, replyId, replyPhase, activeSubagents, locked, editor, expandedReasoning, setReasoningOpen, openEditor, updateMessageDraft,
     closeEditor, saveEdit, prepareEdit, automatic, manual, regenerateId, regenerate, variants, selectVariant, openDelete, openPreview,
-    conversationVisible]);
+    conversationVisible, presentationId]);
 
   useEffect(() => {
     if (!scope) return;
@@ -231,6 +233,7 @@ export default function Chat() {
             <ChatHistory key={chatId} ref={history} messages={rows} renderMessage={renderMessage} />
           ) : <p className={chatClasses['chat-empty']}>{loading ? t('chat.loading') : chatId && t('chat.empty')}</p>}
           <ChatComposer active={conversationVisible} menu={conversationVisible && <ChatMenu key={chatId} chatId={chatId} title={chat?.title}
+            presentation={{ value: presentationId, select: (value) => setPresentations((current) => ({ ...current, [chatId]: value })) }}
             hasMessages={Boolean(rows.length)} scrollToStart={() => history.current?.scrollToStart()}
             scrollToEnd={() => history.current?.scrollToEnd()} />} />
           <ChatPortraits side={side} portraits={portraits} onClose={closePortrait} />
@@ -242,7 +245,8 @@ export default function Chat() {
           <ChatLog key={chatId} chatId={chatId} visible={logVisible && !agent} entries={entries} messages={messages} gmMode={gmMode} onOpenAgent={selectAgent}
             liveReply={logVisible && !agent && replyId !== null ? rows.at(-1) : undefined} />
         </div>
-        {agent && <ChatLogView key={agent.key} visible={logVisible} turns={logVisible ? agentTurns : []} emptyMessage={t('chat.logEmpty')} onOpenAgent={selectAgent} />}
+        {agent && <ChatLogView key={agent.key} visible={logVisible} turns={logVisible ? agentTurns : []} emptyMessage={t('chat.logEmpty')}
+          onOpenAgent={selectAgent} slotContext={{ chatId, agentKey: agent.key }} />}
       </Tabs.Panel>
       {!agent && agents.length > 0 && (
         <Tabs.Panel className={chatClasses['chat-agents-pane']} value="agents">

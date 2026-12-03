@@ -11,7 +11,7 @@ import { FileTransferButtons, ImportFeedback } from '../../shared/file-transfer/
 import { LibraryPagination, LibraryViewSwitch } from '../../shared/library/LibraryControls';
 import { LibraryAvatar, LibraryFavoriteButton, LibraryItem } from '../../shared/library/LibraryItem';
 import library from '../../shared/library/Library.module.css';
-import { LibraryItemSlot, LibraryToolbarSlot } from '../../shared/library/LibrarySlots';
+import { LibraryItemActionsSlot, LibraryItemSlot, LibraryToolbarSlot } from '../../shared/library/LibrarySlots';
 import { personaCreated, personaOpened } from './editorModel';
 import {
   $personaCriteria, $personaFavorite, $personaList, listPersonasFx, personaCriteriaChanged, personaFavoriteChanged, personaPageChanged,
@@ -125,6 +125,7 @@ export function PersonaLibrary({ session }: { session: ActiveSession }) {
                   <span>{t(`personas.variableCount.${plural.select(variableCount)}`, { count: number.format(variableCount) })}</span>
                 </>}
                 actions={<>
+                  <LibraryItemActionsSlot entity="persona" id={id} title={name} />
                   <ActionIcon type="button" variant="subtle" size={44} className={classes.personaAction} aria-pressed={active}
                     aria-label={t('personas.selectNamed', { name })} title={t(active ? 'personas.clearSelection' : 'personas.select')}
                     loading={selection.savingId === id} disabled={selection.selected === undefined || Boolean(selection.pending && selection.savingId !== id)}

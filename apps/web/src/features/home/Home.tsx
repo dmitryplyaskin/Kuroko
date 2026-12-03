@@ -62,7 +62,7 @@ function RecentRow({ title, avatar, metadata, preview, disabled, onOpen }: {
       {preview && <Text dir="auto" size="sm" c="var(--kr-muted)" truncate>{preview}</Text>}
       {metadata}
     </div>
-    <ChevronRight className={classes.muted} size={16} aria-hidden="true" />
+    <ChevronRight className={`${classes.muted} ${classes.forwardIcon}`} size={16} aria-hidden="true" />
   </li>;
 }
 
@@ -140,8 +140,8 @@ export default function Home() {
         {latest && chatMetadata(latest)}
         <div className={classes.featureActions}>
           {latest ? <Button type="button" disabled={chatLocked} onClick={() => goToChat(latest.id)}
-            rightSection={<ArrowRight size={16} aria-hidden="true" />}>{t('home.continueChat')}</Button>
-            : <Button component="a" href="#chat" rightSection={<ArrowRight size={16} aria-hidden="true" />}>
+            rightSection={<ArrowRight className={classes.forwardIcon} size={16} aria-hidden="true" />}>{t('home.continueChat')}</Button>
+            : <Button component="a" href="#chat" rightSection={<ArrowRight className={classes.forwardIcon} size={16} aria-hidden="true" />}>
               {t(chats.status === 'ready' ? 'home.startChat' : 'home.openChat')}
             </Button>}
           {needsConnection ? <Button component="a" href="#settings/connection" variant="default">{t('home.configureConnection')}</Button>
@@ -208,6 +208,7 @@ export default function Home() {
           </div>
         </section>
 
+        <UiSlot name="home.sidebar.widgets" context={{ latestChatId: latest?.id ?? null }} />
         <section className={classes.panel} aria-labelledby="home-activity">
           <PanelHeading id="home-activity" title={t('home.activity')} />
           {activity.length > 0 && <ol className={classes.activity}>

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useI18n } from '../shared/i18n/i18n';
 import { Button, Loader, Stack, Text, useDirection } from '@mantine/core';
 import { useUnit } from 'effector-react';
+import { ModuleExtensionsProvider } from '../modules/ModuleExtensions';
 import type { ModuleRegistry } from '../modules/registry';
 import { $session, sessionRetryRequested } from '../platform/session/model';
 import { AuthForm } from './account/AuthForm';
@@ -30,7 +31,9 @@ export function App({ registry, workspace }: { registry: ModuleRegistry; workspa
   }
 
   if (session.status === 'guest') {
-    return <GuestLayout><AuthForm notice={session.notice} /></GuestLayout>;
+    return <ModuleExtensionsProvider registry={registry}>
+      <GuestLayout><AuthForm notice={session.notice} /></GuestLayout>
+    </ModuleExtensionsProvider>;
   }
 
   return (

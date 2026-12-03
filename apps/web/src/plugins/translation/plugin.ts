@@ -13,7 +13,7 @@ export const translationPlugin = {
     hasUnsavedChanges: $translationDirty,
     contributions: [
       { kind: 'settings.tab', id: settingsId, key: 'translation', label: 'translation.name', order: 25, pluginOnly: true },
-      { kind: 'chat.message.presentation', id: 'kuroko.translation.presentation', order: 10, View: TranslationMessage },
+      { kind: 'chat.message.presentation', id: 'kuroko.translation.presentation', order: 10, label: 'translation.name', View: TranslationMessage },
       { kind: 'chat.composer.input', id: translationInputTransform, order: 10, label: 'translation.draft', mode: $translationInputMode, revision: $translationRevision, Icon: Languages },
     ],
     views: { [settingsId]: () => import('./TranslationSettings') },

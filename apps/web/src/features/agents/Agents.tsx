@@ -7,7 +7,7 @@ import { useI18n } from '../../shared/i18n/i18n';
 import { LocalizedText } from '../../shared/i18n/LocalizedText';
 import { FileTransferButtons, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import libraryClasses from '../../shared/library/Library.module.css';
-import { LibraryItemSlot, LibraryToolbarSlot } from '../../shared/library/LibrarySlots';
+import { LibraryItemActionsSlot, LibraryItemSlot, LibraryToolbarSlot } from '../../shared/library/LibrarySlots';
 import { $subagentSetupNeeded } from '../tools/model';
 import { AgentEditor } from './AgentEditor';
 import {
@@ -85,6 +85,7 @@ export default function Agents() {
                 {agent.descriptionIssue && <p className={classes['agents-error']}>{t('agents.descriptionTemplateInvalid')}</p>}
               </div>
               <div className={classes['agents-row-actions']}>
+                <LibraryItemActionsSlot entity="agent" id={agent.id} title={agent.name} />
                 <Switch label={t('agents.modelAccess')} aria-label={t('agents.modelAccessNamed', { name: agent.name })}
                   checked={agent.enabled} aria-disabled={pending || undefined} aria-busy={pending || undefined}
                   onChange={(event) => toggle({ id: agent.id, enabled: event.currentTarget.checked })} />

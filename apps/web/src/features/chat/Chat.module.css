@@ -75,6 +75,7 @@
 .chat-banner { max-block-size: min(24dvh, 12rem); overflow: auto; padding: 8px var(--chat-gutter); }
 .chat-plugin-pane { grid-area: content; min-inline-size: 0; min-block-size: 0; overflow: auto; padding: 16px var(--chat-gutter); }
 .chat-message-extension { margin-block-start: 8px; }
+.chat-message-toolbar-slot { max-inline-size: min(10rem, 45%); }
 
 .chat-conversation-pane, .chat-agents-pane {
   grid-area: content;
@@ -562,6 +563,7 @@ button.chat-avatar:focus-visible img { outline: 2px solid var(--kr-accent); outl
 .chat-presentation-menu[aria-checked='true'] { background: var(--kr-accent-surface); color: var(--kr-accent); }
 
 .chat-presentation-menu .chat-presentation-indicator { display: none; }
+.chat-presentation-options { overflow-wrap: anywhere; }
 
 .chat-composer-box:focus-within { border-color: var(--kr-accent); }
 .chat-composer-box:has(.chat-composer-input:focus-visible) {

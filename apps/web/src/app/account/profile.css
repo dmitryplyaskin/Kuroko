@@ -39,6 +39,7 @@
 .profile-error { color: var(--kr-danger); font-size: .875rem; }
 .profile-form .profile-error:not(:empty) { margin-block-end: 10px; }
 .profile-overview .profile-error:not(:empty) { margin-block-start: 10px; }
+.profile-extension { margin-block-start: 12px; }
 
 @media (min-width: 741px) {
   .workspace[data-menu-collapsed] .profile-trigger { display: flex; justify-content: center; padding: 0; }

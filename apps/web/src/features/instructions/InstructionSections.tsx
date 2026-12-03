@@ -4,6 +4,7 @@ import { presetNameLimit, readPresetName } from '@kuroko/contracts/presets';
 import { ActionIcon, Button, Group, Modal, NativeSelect, Switch, TextInput, Tooltip, UnstyledButton } from '@mantine/core';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, FileText, Folder, GripVertical, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useRef, useState, type ReactNode, type Ref } from 'react';
+import { UiSlot } from '../../modules/UiSlot';
 import { newLocalId } from '../../shared/browser/id';
 import { useI18n } from '../../shared/i18n/i18n';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
@@ -11,6 +12,7 @@ import type { InstructionSectionEdit, SectionDestination } from './editInstructi
 import classes from './Instructions.module.css';
 
 type EditorProps = {
+  presetId: string | null;
   sections: InstructionSection[];
   disabled: boolean;
   baseInput: Ref<HTMLTextAreaElement>;
@@ -18,7 +20,7 @@ type EditorProps = {
   draftHint: string;
 };
 
-export function InstructionSections({ sections, disabled, onEdit, baseInput, draftHint }: EditorProps) {
+export function InstructionSections({ presetId, sections, disabled, onEdit, baseInput, draftHint }: EditorProps) {
   const { t, number } = useI18n();
   const [openEditors, setOpenEditors] = useState<ReadonlySet<string>>(() => new Set(sections.length === 1 ? ['base'] : []));
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -125,6 +127,8 @@ export function InstructionSections({ sections, disabled, onEdit, baseInput, dra
         ref={section.type === 'base' ? baseInput : undefined} value={section.text} readOnly={disabled}
         minRows={section.type === 'base' ? 5 : 3} autosize maxRows={20} maxLength={instructionPresetTextLimit} resize="vertical"
         onChange={(event) => onEdit({ kind: 'update', id: section.id, patch: { text: event.currentTarget.value } })} />}
+      <UiSlot name="instructions.section" context={{ presetId, sectionId: section.id, kind: section.type,
+        title: name, enabled: (section.type === 'base' || section.enabled) && (group?.enabled ?? true) }} />
     </div>;
 
     return <li key={section.id} className={groupSection ? classes.group : classes.entry} data-instruction-section={section.id}>

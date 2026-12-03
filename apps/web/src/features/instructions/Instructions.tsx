@@ -75,7 +75,7 @@ function InstructionEditor() {
         return true;
       }} />
     {text.trim() && !readInstructionText(text, instructionPresetTextLimit) && <Alert color="red" role="alert">{t('error.instruction_text_invalid')}</Alert>}
-    <InstructionSections key={baseId} sections={sections} disabled={saving} baseInput={input} onEdit={editSection}
+    <InstructionSections key={baseId} presetId={baseId ?? null} sections={sections} disabled={saving} baseInput={input} onEdit={editSection}
       draftHint={t(baseId ? 'instructions.editHint' : 'instructions.createHint')} />
     {baseId && <Button variant="default" disabled={saving} onClick={() => dirty ? setConfirmClear(true) : startDraft()}>
       {t('instructions.newDraft')}

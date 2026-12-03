@@ -3,6 +3,7 @@ import { Button, Checkbox, Stack, Text, TextInput } from '@mantine/core';
 import { ArrowRight } from 'lucide-react';
 import { useEffect, useRef, type SubmitEvent } from 'react';
 import { useUnit } from 'effector-react';
+import { UiSlot } from '../../modules/UiSlot';
 import {
   $authError, $authPending, $registered, $registering, $username, authModeSwitched, authSubmitted, usernameChanged,
 } from './authFormModel';
@@ -93,6 +94,7 @@ export function AuthForm({ notice }: { notice?: MessageKey }) {
             {registering ? t('auth.login') : t('auth.register')}
           </button>
         </div>
+        <UiSlot name="guest.footer" context={{ mode: registering ? 'register' : 'sign-in' }} />
       </Stack>
     </div>
   );

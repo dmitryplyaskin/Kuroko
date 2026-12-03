@@ -83,3 +83,4 @@
 .connection-hint { color: var(--kr-muted); }
 .connection-error, .connection-feedback p { color: var(--kr-danger); }
 .connection-hint:empty { display: none; }
+.extension { margin-block-end: 16px; }

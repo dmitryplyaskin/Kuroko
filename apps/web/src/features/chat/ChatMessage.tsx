@@ -1,4 +1,5 @@
 import { useI18n } from '../../shared/i18n/i18n';
+import type { MessageActionContext } from '@kuroko/plugin-sdk';
 import { chatMessageText, type ChatRealm, type ChatReplyVariants, type ChatReplyVariantSelection, type ChatToolCall } from '@kuroko/contracts/chat';
 import { isSubagentTool, readSubagentName, readSubagentResultName, scratchpadToolId } from '@kuroko/contracts/tools';
 import { Button, Menu, VisuallyHidden } from '@mantine/core';
@@ -11,11 +12,11 @@ import type { ErrorCode } from '../../shared/http/api';
 import { notify } from '../../shared/notifications/notifications';
 import { activityObject } from './ChatActivity';
 import { ChatText } from './ChatText';
-import type { MessagePresentationControl } from './extensions';
+import { defaultMessagePresentation, originalMessagePresentation, type MessagePresentationControl } from './extensions';
 import type { ChatPortrait } from './ChatPortraits';
 import { ScratchpadNote } from './ScratchpadNote';
 import { displayMessageBlocks, type ActiveSubagent, type ChatImage, type Message, type ReplyPhase } from './message';
-import type { MessageAction, MessageActionContext } from './messageActions';
+import type { MessageAction } from './messageActions';
 import chatClasses from './Chat.module.css';
 
 type PortraitControls = {
@@ -158,6 +159,7 @@ type Props = PortraitControls & {
   editor?: { texts: readonly string[]; canSave: boolean; error?: ErrorCode | null };
   chatId?: string;
   presentationActive?: boolean;
+  presentationId?: string;
   expandedReasoning?: ReadonlySet<string | undefined>;
   onToggleReasoning: (id: number, afterToolCallId: string | undefined, open: boolean) => void;
   onEdit: (id: number) => void;
@@ -173,8 +175,10 @@ type Props = PortraitControls & {
 };
 
 export const ChatMessage = memo(function ChatMessage(props: Props) {
-  const { chatId, message, phase, editor, presentationActive = true } = props;
-  const slot = useModuleExtensions('chat.message.presentation')[0];
+  const { chatId, message, phase, editor, presentationActive = true, presentationId = defaultMessagePresentation } = props;
+  const presentations = useModuleExtensions('chat.message.presentation');
+  const slot = presentationId === originalMessagePresentation ? undefined
+    : presentations.find(({ id }) => id === presentationId) ?? presentations[0];
   const blocks = displayMessageBlocks(message);
   const original = <ChatMessageBody {...props} blocks={blocks} />;
   if (!slot || !chatId || editor) return original;
@@ -202,7 +206,7 @@ function ChatMessageBody({
   const realmAvatar = realm?.hasAvatar ? `/api/realms/${encodeURIComponent(realm.id)}/avatar` : undefined;
   const editing = editor !== undefined;
   const actions = useModuleExtensions('chat.message.actions');
-  const actionContext: MessageActionContext = { text };
+  const actionContext: MessageActionContext = { text, chatId: chatId || null, messageId: id, role: message.role };
   const visibleActions = actions.filter((action) => {
     try {
       return action.isVisible?.(actionContext) ?? true;
@@ -240,7 +244,7 @@ function ChatMessageBody({
 
   async function runAction(action: MessageAction) {
     try {
-      await action.run(action === copyAction && displayedTexts ? { text: displayedTexts.join('') } : actionContext);
+      await action.run(action === copyAction && displayedTexts ? { ...actionContext, text: displayedTexts.join('') } : actionContext);
     } catch {
       notify({ tone: 'error', ...(typeof action.label === 'string' ? { title: action.label } : {}), message: 'error.message_action_failed' });
     }
@@ -309,6 +313,8 @@ function ChatMessageBody({
   }
   const copyLabel = pluginText(copyAction?.label ?? 'chat.copy');
   const ellipsis = <Ellipsis size={17} aria-hidden="true" />;
+  const slotContext = chatId && presentationActive !== false && !editor
+    ? { chatId, messageId: id, role: message.role, text, ready: !phase } : null;
 
   return (
     <ChatMessageFrame role={message.role} author={author} avatar={assistant ? realmAvatar : userAvatar}
@@ -358,6 +364,8 @@ function ChatMessageBody({
             disabled={locked} onClick={() => onDelete(message)}>
             <Trash2 size={16} aria-hidden="true" />
           </button>
+          {slotContext && <UiSlot name="chat.message.toolbar" inline className={chatClasses['chat-message-toolbar-slot']}
+            context={{ ...slotContext, locked: Boolean(locked) }} />}
           {menuActions.length || menuControl ? (
             <Menu position="bottom-end" transitionProps={{ duration: 0 }}>
               <Menu.Target>
@@ -393,8 +401,7 @@ function ChatMessageBody({
           <ChatPicture image={image} />
         </button>
       )}
-      {chatId && presentationActive !== false && !editor && <UiSlot name="chat.message.footer" inline
-        className={chatClasses['chat-message-extension']} context={{ chatId, messageId: id, role: message.role, text, ready: !phase }} />}
+      {slotContext && <UiSlot name="chat.message.footer" inline className={chatClasses['chat-message-extension']} context={slotContext} />}
     </ChatMessageFrame>
   );
 }
