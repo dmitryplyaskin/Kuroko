@@ -8,10 +8,12 @@ import type { createWorkerRuntime } from './workerRuntime';
 function readChange(body: Record<string, unknown>): WorkerUpdate | undefined {
   const name = body.name === undefined ? undefined : readWorkerName(body.name);
   if (body.name !== undefined && !name) return;
+  const { automaticContext } = body;
+  if (automaticContext !== undefined && typeof automaticContext !== 'boolean') return;
   const hasSettings = ['enabled', 'presetId', 'mode', 'instruction', 'triggers'].some((key) => Object.hasOwn(body, key));
   const settings = hasSettings && readSceneWorkerUpdate(body);
   if (hasSettings && !settings) return;
-  return { ...settings, name };
+  return { ...settings, name, automaticContext };
 }
 
 function readRevision(value: unknown) {

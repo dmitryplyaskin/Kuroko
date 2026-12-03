@@ -111,6 +111,8 @@ export const en = {
   'workers.triggers': "When to run",
   'workers.triggerTiming': "Chat waits up to {seconds} seconds for workers triggered before generation. Other runs happen in the background.",
   'workers.memoryTiming': "Reviews run in the background and use tokens from the selected preset. Check and apply suggestions in Chat memory.",
+  'workers.automaticContext': 'Optimize context automatically',
+  'workers.automaticContextHelp': 'The model receives recent turns and relevant excerpts from earlier scenes. The worker preset is used for manual reviews.',
   'workers.triggerGroup.reply': "New reply",
   'workers.triggerGroup.regeneration': "Regeneration",
   'workers.triggerGroup.history': "Chat changes",

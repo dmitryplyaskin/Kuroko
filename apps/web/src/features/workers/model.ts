@@ -51,7 +51,7 @@ export const $workerEditing = createStore<{ saved?: SavedWorker; initial: Worker
   .on(workerEditorOpened, (_, saved) => {
     const initial: WorkerDraft = saved
       ? { name: saved.name, type: saved.type, enabled: saved.enabled, presetId: saved.presetId,
-        mode: saved.mode, instruction: saved.instruction, triggers: saved.triggers }
+        mode: saved.mode, instruction: saved.instruction, triggers: saved.triggers, automaticContext: saved.automaticContext }
       : { name: '', type: 'scene', enabled: false, presetId: null, mode: 'standard', instruction: '', triggers: defaultSceneWorkerTriggers };
     return { saved, initial, draft: initial };
   })

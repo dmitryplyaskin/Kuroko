@@ -99,6 +99,7 @@ export function createChatRouter(
     } catch (error) {
       if (controller.signal.aborted) return;
       if (error instanceof PromptTemplateError) response.status(422).json(error.body);
+      else if (error instanceof LlmError) response.status(error.status).json(error.body);
       else response.json({ kind: 'unavailable' } satisfies ChatTokenCount);
     } finally {
       response.off('close', disconnect);
@@ -292,8 +293,9 @@ export function createChatRouter(
       const tools = pluginTools(userId);
       response.json({ ...preparePrompt(userId, chat, history), ...(tools.length && { pluginTools: tools }) });
     } catch (error) {
-      if (!(error instanceof PromptTemplateError)) throw error;
-      response.status(422).json(error.body);
+      if (error instanceof PromptTemplateError) response.status(422).json(error.body);
+      else if (error instanceof LlmError) response.status(error.status).json(error.body);
+      else throw error;
     } finally {
       response.off('close', disconnect);
     }

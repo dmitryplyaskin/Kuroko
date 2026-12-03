@@ -1,9 +1,11 @@
 import type { ChatMessage, SavedChat } from '@kuroko/contracts/chat';
 import { instructionPresetTextLimit, type ChatInstructionSelection } from '@kuroko/contracts/instructions';
-import type { JsonValue } from '@kuroko/contracts/llm';
-import { toLlmMessages } from '@kuroko/tool-runtime/chatHistory';
+import type { JsonValue, LlmTool } from '@kuroko/contracts/llm';
+import { toLlmMessages, withChatInstruction, withChatScenes } from '@kuroko/tool-runtime/chatHistory';
 import { createHash } from 'node:crypto';
+import type { createCampaignContext } from '../chat/campaignContext';
 import type { createWorkerRuntime } from '../chat/workerRuntime';
+import type { createConnectionStore } from '../connection/connectionStore';
 import type { createPersonaStore } from '../personas/personaStore';
 import type { createRealmStore } from '../realms/realmStore';
 import type { createInstructionStore } from './instructionStore';
@@ -48,9 +50,17 @@ export function renderChatOpening(history: ChatMessage[], render: (text: string)
   return message?.role === 'assistant' ? message : undefined;
 }
 
+type PromptOptions = {
+  notes?: ReadonlyMap<number, string>;
+  tools?: LlmTool[];
+  systemText?: (customInstruction: string) => string;
+};
+
 export function createChatPrompt(chatTemplate: ReturnType<typeof createChatTemplate>, selection: ReturnType<typeof createPersonaStore>['selection'],
-  readScene: ReturnType<typeof createWorkerRuntime>['read']) {
-  return (userId: number, chat: SavedChat, history: ChatMessage[], notes?: ReadonlyMap<number, string>) => {
+  readScene: ReturnType<typeof createWorkerRuntime>['read'], automaticContext: ReturnType<typeof createWorkerRuntime>['automaticContext'],
+  prepareContext: ReturnType<typeof createCampaignContext>['prepare'], findPreset: ReturnType<typeof createConnectionStore>['find'],
+  defaultTools: (userId: number) => LlmTool[]) {
+  return (userId: number, chat: SavedChat, history: ChatMessage[], { notes, tools, systemText }: PromptOptions = {}) => {
     const { instructions, version, render } = chatTemplate(userId, chat);
     const rendered = new Map<string, string>();
     const renderText = (text: string) => {
@@ -64,10 +74,16 @@ export function createChatPrompt(chatTemplate: ReturnType<typeof createChatTempl
     if (latest?.role === 'user' && !(latest.modelText ?? latest.renderedText ?? renderText(latest.text)).trim()) throw new PromptTemplateError();
     const instruction = instructions.map((text) => render(text, { outputLimit: instructionPresetTextLimit }).trim()).filter(Boolean).join('\n\n');
     const hasOpening = history[0]?.role === 'assistant' && history[0].realmStart;
-    const opening = renderChatOpening(history, renderText, notes);
-    const messages = toLlmMessages(hasOpening ? history.slice(1) : history, notes, renderText);
-    if (opening) messages.unshift(opening);
     const scenes = readScene(userId, chat.id, history);
+    const preset = automaticContext(userId) && findPreset(userId);
+    const compact = preset && prepareContext({
+      preset, chatId: chat.id, history, tools: tools ?? defaultTools(userId),
+      render: (message) => toLlmMessages([message], notes, renderText)[0],
+      fixed: withChatInstruction(systemText ? systemText(instruction) : instruction, withChatScenes(scenes, [])),
+    });
+    const opening = hasOpening && (!compact || !compact.compacted) && renderChatOpening(history, renderText, notes);
+    const messages = compact ? compact.messages : toLlmMessages(hasOpening ? history.slice(1) : history, notes, renderText);
+    if (!compact && opening) messages.unshift(opening);
     return { text: instruction || null, messages, ...(opening && { openingMessage: true as const }), ...(scenes.length && { scenes }),
       replyContext: { personaId: selection(userId).id, instructionVersion: version } };
   };

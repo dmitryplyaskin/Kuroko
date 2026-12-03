@@ -1564,11 +1564,11 @@ test('loads models with the selected provider’s stored key without echoing pro
 const generatePath = '/llm/generate';
 const greeting = [{ role: 'user', content: 'Привет' }] satisfies LlmRequest['messages'];
 
-async function saveGenerationPreset(cookie: string, provider: string, apiKey: string, model = 'test-model') {
+async function saveGenerationPreset(cookie: string, provider: string, apiKey: string, model = 'test-model', contextTokens = 12) {
   const key = await (await addKey(cookie, provider, 'Generation key', apiKey)).json() as ProviderKey;
   const saved = await request(`${connectionPath}/presets`, { method: 'POST', cookie, body: {
     name: provider, provider, keyId: key.id,
-    settings: { ...defaultConnectionSettings, model, responseTokens: 100, contextTokens: 12, temperature: 0.5 },
+    settings: { ...defaultConnectionSettings, model, responseTokens: 100, contextTokens, temperature: 0.5 },
   } });
   expect(saved.status).toBe(201);
   const { activePresetId } = await saved.json() as { activePresetId: string };
@@ -1942,6 +1942,98 @@ test('configures automatic memory reviews and preserves proposals until the play
     mock.mockRestore();
   }
 }, 20_000);
+
+test('automatically compacts both chat modes and retrieves the selected old reply from the saved history', async () => {
+  const cookie = createTestSession('campaign-context-owner');
+  await saveGenerationPreset(cookie, 'openai', 'campaign-context-key', 'gpt-4o', 4096);
+  const created = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const path = `/chats/${created.id}`;
+  const save = async (revision: number, messages: ChatMessage[], change: Partial<ChatSnapshot> = {}) => {
+    const response = await request(path, { method: 'PUT', cookie, body: { revision, messages, ...change } });
+    expect(response.status).toBe(200);
+    return await response.json() as SavedChat;
+  };
+  const select = async (revision: number, index: number) => {
+    const response = await request(`${path}/reply-variant`, { method: 'PUT', cookie, body: { revision, replyId: 2, index } });
+    expect(response.status).toBe(200);
+    return await response.json() as SavedChat;
+  };
+  const prompt = async (revision: number) => {
+    const response = await request(`${path}/reply-prompt`, { method: 'POST', cookie, body: { revision } });
+    expect(response.status).toBe(200);
+    return (await response.json() as ActiveChatInstruction).messages!;
+  };
+  const exchange: ChatMessage[] = [
+    { id: 1, role: 'user', text: 'Кто отвечает за старый груз?', time: 1 },
+    { id: 2, role: 'assistant', text: 'Груз 271 приняла Мира по записке с печатью.', time: 2 },
+  ];
+  const original = await save(created.revision, exchange);
+  const alternate = await save(original.revision, [
+    exchange[0]!, { ...exchange[1]!, text: 'Груз 271 приняла Лида по записке без печати.' },
+  ], { replaceId: 2 });
+  const selected = await select(alternate.revision, 0);
+  const padding = Array.from({ length: 24 }, (_, position): ChatMessage => ({
+    id: position + 3, role: position % 2 ? 'assistant' : 'user', time: position + 3,
+    text: `Сцена ${position + 1}. ` + 'Морской ветер гонит волны вдоль каменной набережной. '.repeat(22),
+  }));
+  const latest: ChatMessage = { id: 27, role: 'user', text: 'Что мы знаем о грузе 271?', time: 27 };
+  const saved = await save(selected.revision, [...selected.messages, ...padding, latest]);
+  expect(await prompt(saved.revision)).toHaveLength(27);
+  const configured = await request(workersPath, { method: 'POST', cookie, body: {
+    type: 'memory', name: 'Память кампании', enabled: true, automaticContext: true,
+  } });
+  expect(configured.status).toBe(201);
+  expect((await readWorkers(cookie)).workers[0]).toMatchObject({ automaticContext: true });
+
+  const messages = await prompt(saved.revision);
+  expect(messages.length).toBeLessThan(27);
+  expect(messages[0]?.role).toBe('system');
+  expect(JSON.stringify(messages[0])).toContain(exchange[1]!.text);
+  expect(messages.at(-1)).toEqual({ role: 'user', content: latest.text });
+  expect(messages.every((message) => message.role !== 'assistant' ||
+    message.parts.every((part) => part.type !== 'text' || !part.text.includes('Груз 271')))).toBe(true);
+  expect(db.query('SELECT COUNT(*) AS count FROM chat_context_sources').get()).toEqual({ count: 27 });
+
+  let ordinaryRequests = 0;
+  let gmRequests = 0;
+  const mock = mockGeneration((_url, init) => {
+    const body = JSON.parse(String(init?.body)) as { stream: boolean; messages: { role: string; content: string }[] };
+    expect(body.messages.at(-1)).toEqual({ role: 'user', content: latest.text });
+    if (!body.stream) {
+      ordinaryRequests++;
+      const holder = ordinaryRequests === 1 ? 'Мира' : 'Лида';
+      expect(body.messages.some(({ role, content }) => role === 'system' && content.includes(`Груз 271 приняла ${holder}`))).toBe(true);
+      return Response.json({ choices: [{ message: { content: `Груз приняла ${holder}.` }, finish_reason: 'stop' }] });
+    }
+    gmRequests++;
+    expect(body.messages.some(({ role, content }) => role === 'system' && content.includes('Груз 271 приняла Лида'))).toBe(true);
+    expect(JSON.stringify(body.messages)).not.toContain('Груз 271 приняла Мира');
+    return gmProviderStream('', [{ name: 'publishScene', arguments: { text: 'Вы сверяетесь с записью в журнале.' } }]);
+  });
+  try {
+    const fromOriginal = await request(generatePath, { method: 'POST', cookie, body: { messages } });
+    expect(fromOriginal.status, await fromOriginal.text()).toBe(200);
+    const switched = await select(saved.revision, 1);
+    const revised = await prompt(switched.revision);
+    expect(JSON.stringify(revised)).toContain('Груз 271 приняла Лида');
+    expect(JSON.stringify(revised)).not.toContain('Груз 271 приняла Мира');
+    expect(db.query('SELECT COUNT(*) AS count FROM chat_context_sources').get()).toEqual({ count: 27 });
+    const fromRevised = await request(generatePath, { method: 'POST', cookie, body: { messages: revised } });
+    expect(fromRevised.status, await fromRevised.text()).toBe(200);
+    const demoGm = await save(switched.revision, switched.messages, { gmMode: true });
+    const reply = await request(`${path}/gm-reply`, { method: 'POST', cookie, body: { revision: demoGm.revision } });
+    expect(reply.status).toBe(200);
+    expect(ordinaryRequests).toBe(2);
+    expect(gmRequests).toBe(1);
+    const published = await reply.json() as SavedChat;
+    expect(published.messages).toHaveLength(28);
+    expect(db.query('SELECT COUNT(*) AS count FROM chat_context_sources').get()).toEqual({ count: 28 });
+    expect((await request(path, { method: 'DELETE', cookie, body: { revision: published.revision } })).status).toBe(204);
+    expect(db.query("SELECT COUNT(*) AS count FROM chat_context_search WHERE chat_context_search MATCH 'груз'").get()).toEqual({ count: 0 });
+  } finally {
+    mock.mockRestore();
+  }
+});
 
 test('includes a public scene snapshot in the next GM request and persists the exact state in its log', async () => {
   await restartWithSceneWorker();

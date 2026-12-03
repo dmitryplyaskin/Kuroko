@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { realmFilterKey, realmTagKeys } from '../realms/realmFilterKeys';
 import { defaultChatTitle, lastMessagePreview } from '../chat/chatSummary';
 
-const latestVersion = 54;
+const latestVersion = 55;
 
 function migrateChatSummaries(db: Database) {
   db.exec(`
@@ -774,6 +774,34 @@ export function migrateDatabase(db: Database, vaultKey: Buffer) {
     if (version < 54) {
       const columns = db.query<{ name: string }, []>('PRAGMA table_info(frontend_plugins)').all();
       if (!columns.some(({ name }) => name === 'github_url')) db.exec('ALTER TABLE frontend_plugins ADD COLUMN github_url TEXT');
+    }
+    if (version < 55) {
+      const columns = db.query<{ name: string }, []>('PRAGMA table_info(workers)').all();
+      if (!columns.some(({ name }) => name === 'automatic_context')) {
+        db.exec('ALTER TABLE workers ADD COLUMN automatic_context INTEGER NOT NULL DEFAULT 0 CHECK (automatic_context IN (0, 1))');
+      }
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS chat_context_indexes (
+          chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS chat_context_sources (
+          id INTEGER PRIMARY KEY,
+          chat_id TEXT NOT NULL REFERENCES chat_context_indexes(chat_id) ON DELETE CASCADE,
+          message_id INTEGER NOT NULL,
+          role TEXT NOT NULL,
+          body TEXT NOT NULL,
+          UNIQUE (chat_id, message_id)
+        ) STRICT;
+        CREATE VIRTUAL TABLE IF NOT EXISTS chat_context_search USING fts5(
+          chat_id, body, content='chat_context_sources', content_rowid='id', prefix='4'
+        );
+        CREATE TRIGGER IF NOT EXISTS chat_context_source_insert AFTER INSERT ON chat_context_sources BEGIN
+          INSERT INTO chat_context_search (rowid, chat_id, body) VALUES (new.id, new.chat_id, new.body);
+        END;
+        CREATE TRIGGER IF NOT EXISTS chat_context_source_delete AFTER DELETE ON chat_context_sources BEGIN
+          INSERT INTO chat_context_search (chat_context_search, rowid, chat_id, body) VALUES ('delete', old.id, old.chat_id, old.body);
+        END;
+      `);
     }
     if (version < latestVersion) db.exec(`PRAGMA user_version = ${latestVersion}`);
   }).immediate();

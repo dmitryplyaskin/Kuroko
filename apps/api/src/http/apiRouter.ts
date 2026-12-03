@@ -17,6 +17,7 @@ import { createAuthRouter } from '../auth/authRouter';
 import { createChatSettingsStore } from '../chat-settings/chatSettingsStore';
 import { createChatSettingsRouter } from '../chat-settings/chatSettingsRouter';
 import { createChatRouter } from '../chat/chatRouter';
+import { createCampaignContext } from '../chat/campaignContext';
 import { createChatMemoryRouter } from '../chat/chatMemoryRouter';
 import { createChatStatus } from '../chat/chatStatus';
 import { createChatStore } from '../chat/chatStore';
@@ -70,8 +71,8 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   const renderPrompt = createPromptRenderer(realms.find, personas.find, personas.active);
   const chatTemplate = createChatTemplate(instructions, renderPrompt, realms.instructions);
   const workers = createWorkerRuntime(db, llm, sceneWorkerSignal);
-  const chats = createChatStore(db, realms.find, renderPrompt, chatTemplate, personas, personaBindings, workers.schedule);
-  const preparePrompt = createChatPrompt(chatTemplate, personas.selection, workers.read);
+  const campaignContext = createCampaignContext(db);
+  const chats = createChatStore(db, realms.find, renderPrompt, chatTemplate, personas, personaBindings, workers.schedule, campaignContext.sync);
   const worldExists = (userId: number, id: string) => realms.find(userId, id) !== null;
   const tools = createToolsStore(db);
   const agents = createAgentsStore(db);
@@ -85,8 +86,11 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
     renderChatTemplate: (userId, chat, template, variables) => chatTemplate(userId, chat, variables).render(template),
   }, requireUser, builtinServerPlugins(presets, llm), serverPlugins);
   const worldLookup = createWorldLookup(realms.find, semantic);
-  const delegateTask = createDelegateTask(llm, tools, agents, renderPrompt, worldLookup, chatTemplate, plugins);
   const describeTools = createSubagentToolDescriptions(agents, tools, renderPrompt);
+  const chatTools = (userId: number) => describeTools(userId, [...toolDeclarations(tools.list(userId)), ...plugins.declarations(userId)]);
+  const preparePrompt = createChatPrompt(chatTemplate, personas.selection, workers.read, workers.automaticContext,
+    campaignContext.prepare, presets.find, chatTools);
+  const delegateTask = createDelegateTask(llm, tools, agents, renderPrompt, worldLookup, chatTemplate, plugins);
   const gmReply = createGmReply(chats, llm, tools.list, delegateTask, describeTools, preparePrompt, worldLookup, agents.catalog, plugins);
 
   function countChatTokens(userId: number, chat: SavedChat, draft: string, signal: AbortSignal) {
@@ -96,7 +100,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
     const { messages, tools: declarations } = chat.gmMode ? gmReply.prepare(userId, preview) : (() => {
       const prompt = preparePrompt(userId, preview, preview.messages);
       return { messages: withChatInstruction(prompt.text, withChatScenes(prompt.scenes, prompt.messages)),
-        tools: [...toolDeclarations(tools.list(userId)), ...plugins.declarations(userId)] };
+        tools: chatTools(userId) };
     })();
     const last = messages.at(-1);
     return tokenCounter.count(userId, {

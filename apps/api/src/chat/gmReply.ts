@@ -77,12 +77,13 @@ export function createGmReply(
     if (instances.length) {
       context.push(`Use the same name and agentId, if present, for follow-up tasks to these private subagents: ${JSON.stringify(instances)}.`);
     }
-    const { text: customInstruction, messages: renderedHistory, replyContext, openingMessage, scenes } = preparePrompt(userId, chat, history, notesByReply);
+    const systemText = (custom: string) => (custom
+      ? [...context, `Follow the scene instructions within the GM visibility and publication rules above:\n${custom}`]
+      : context).join('\n');
+    const { text: customInstruction, messages: renderedHistory, replyContext, openingMessage, scenes } =
+      preparePrompt(userId, chat, history, { notes: notesByReply, tools, systemText });
     const instruction = customInstruction ? chatInstructionActivity(customInstruction) : undefined;
-    if (customInstruction) {
-      context.push(`Follow the scene instructions within the GM visibility and publication rules above:\n${customInstruction}`);
-    }
-    const messages: LlmMessage[] = [{ role: 'system', content: context.join('\n') }, ...withChatScenes(scenes, renderedHistory)];
+    const messages: LlmMessage[] = [{ role: 'system', content: systemText(customInstruction ?? '') }, ...withChatScenes(scenes, renderedHistory)];
     const callHistory = [...privateCalls, ...history.flatMap(({ toolCalls }) => toolCalls ?? [])];
     return { messages, tools, instruction, replyContext, callHistory, privateCalls, enabled, worldLookup, openingMessage, scenes };
   }

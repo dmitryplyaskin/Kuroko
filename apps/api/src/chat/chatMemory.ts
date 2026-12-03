@@ -68,8 +68,8 @@ export function createChatMemory(db: Database, generate: ReturnType<typeof creat
     SELECT chat.user_id AS userId, chat.messages_json AS history, worker.type = 'memory' AS configured FROM chats AS chat
     JOIN workers AS worker ON worker.user_id = chat.user_id WHERE worker.id = ? AND chat.id = ? AND worker.type IN ('memoryReview', 'memory')
   `);
-  const workerConfig = db.query<{ enabled: number; presetId: string | null; triggersJson: string }, [string]>(`
-    SELECT enabled, preset_id AS presetId, triggers_json AS triggersJson FROM workers WHERE id = ? AND type = 'memory'
+  const workerConfig = db.query<{ enabled: number; presetId: string | null; triggersJson: string; automaticContext: number }, [string]>(`
+    SELECT enabled, preset_id AS presetId, triggers_json AS triggersJson, automatic_context AS automaticContext FROM workers WHERE id = ? AND type = 'memory'
   `);
   const activePreset = db.query<{ id: string }, [number]>('SELECT id FROM connection_presets WHERE user_id = ? AND active = 1');
   const memoryByChat = db.query<{ revision: number; factsJson: string }, [string]>(
@@ -133,7 +133,7 @@ export function createChatMemory(db: Database, generate: ReturnType<typeof creat
     const workerId = memoryWorkerId(userId);
     const config = workerConfig.get(workerId);
     const automatic = trigger !== manualMemoryTrigger;
-    if (automatic && (!config?.enabled || !(JSON.parse(config.triggersJson) as SceneWorkerTriggers)[trigger])) return;
+    if (automatic && (!config?.enabled || config.automaticContext || !(JSON.parse(config.triggersJson) as SceneWorkerTriggers)[trigger])) return;
     const chat = chatByOwner.get(userId, chatId);
     if (!chat) return 'chat_not_found' as const;
     const history = JSON.parse(chat.history) as ChatMessage[];

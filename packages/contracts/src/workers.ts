@@ -39,11 +39,11 @@ export type WorkersState = {
   activePresetId: string | null;
   presets: Pick<ConnectionPreset, 'id' | 'name' | 'model'>[];
 };
-export type WorkerDraft = { type: WorkerType; name: string } & SceneWorkerSettings;
+export type WorkerDraft = { type: WorkerType; name: string; automaticContext?: boolean } & SceneWorkerSettings;
 export type SavedWorker = WorkerDraft & SceneWorkerStatus & { id: string; revision: number } & (
   { type: 'scene'; recentResults: SceneWorkerResult[] } | { type: 'memory'; recentResults: MemoryWorkerResult[] }
 );
-export type WorkerUpdate = SceneWorkerUpdate & { name?: string };
+export type WorkerUpdate = SceneWorkerUpdate & { name?: string; automaticContext?: boolean };
 type WorkerResult = { chatId: string; chatTitle: string; createdAt: number };
 export type SceneWorkerResult = WorkerResult & { state: ChatSceneState };
 export type MemoryWorkerResult = WorkerResult & { proposed: number };

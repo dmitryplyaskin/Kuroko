@@ -125,8 +125,8 @@ function WorkerEditor({ state, initial, draft, busy, error, close, changeDraft, 
       <form id={formId} className={classes.settings} onSubmit={(event) => {
         event.preventDefault();
         if (!name || !valid || stale || busy || dialog || (initial && !dirty)) return;
-        const { type, ...change } = { ...draft, name };
-        const settingsChange = memory ? { ...change, mode: 'standard' as const, instruction: '' } : change;
+        const { type, automaticContext, ...change } = { ...draft, name };
+        const settingsChange = memory ? { ...change, automaticContext, mode: 'standard' as const, instruction: '' } : change;
         if (initial) request({ kind: 'update', id: initial.id, revision: initial.revision, change: settingsChange, closeEditor: true });
         else request({ kind: 'create', draft: { ...settingsChange, type } });
       }}>
@@ -152,8 +152,11 @@ function WorkerEditor({ state, initial, draft, busy, error, close, changeDraft, 
                 const type = workerTypes.find((type) => type === value);
                 if (type) changeDraft({ type });
               }} />}
+            {memory && <Switch label={t('workers.automaticContext')} description={t('workers.automaticContextHelp')}
+              checked={draft.automaticContext ?? false} onChange={({ currentTarget: { checked } }) => changeDraft({ automaticContext: checked })} />}
           </section>
-          <WorkerTriggers type={draft.type} enabled={draft.enabled} triggers={draft.triggers} onChange={(triggers) => changeDraft({ triggers })} />
+          {(!memory || !draft.automaticContext) &&
+            <WorkerTriggers type={draft.type} enabled={draft.enabled} triggers={draft.triggers} onChange={(triggers) => changeDraft({ triggers })} />}
           {!memory && <WorkerTracking draft={draft} onChange={changeDraft} />}
         </fieldset>
       </form>

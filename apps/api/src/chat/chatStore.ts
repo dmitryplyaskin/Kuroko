@@ -12,6 +12,7 @@ import type { createChatTemplate } from '../instructions/chatPrompt';
 import { PromptTemplateError, type createPromptRenderer } from '../instructions/promptTemplate';
 import type { createPersonaBindingsStore } from '../personas/personaBindingsStore';
 import type { createPersonaStore } from '../personas/personaStore';
+import type { createCampaignContext } from './campaignContext';
 import { defaultChatTitle, lastMessagePreview } from './chatSummary';
 import type { createWorkerRuntime } from './workerRuntime';
 
@@ -33,6 +34,7 @@ export function createChatStore(
   personas: Pick<ReturnType<typeof createPersonaStore>, 'avatar' | 'find' | 'select' | 'selection'>,
   bindings: Pick<ReturnType<typeof createPersonaBindingsStore>, 'forNewChat' | 'forSavedChat'>,
   scheduleScene: ReturnType<typeof createWorkerRuntime>['schedule'],
+  syncCampaignContext: ReturnType<typeof createCampaignContext>['sync'],
 ) {
   const list = db.query<ListRow, [number]>(`
     SELECT chats.id, coalesce(chats.custom_title, chats.title) AS title, chats.created_at AS createdAt,
@@ -315,7 +317,10 @@ export function createChatStore(
     if (newAuthor?.avatar) insertAuthorAvatar.run(id, newAuthor.author.avatarId!, newAuthor.avatar);
     update.run(updatedAt, messagesJson, Number(mode), lastMessagePreview(messages.at(-1)), userId, id);
     if (activity && entriesJson) insertActivity.run(id, activity.promptId, entriesJson);
-    if (row.messagesJson !== messagesJson) scheduleScene(userId, id, messages, { previous: chat.messages, replaceId });
+    if (row.messagesJson !== messagesJson) {
+      syncCampaignContext(id, chat.messages, messages);
+      scheduleScene(userId, id, messages, { previous: chat.messages, replaceId });
+    }
     return withVariants({ ...chat, updatedAt, revision: revision + 1, messages, gmMode: mode });
   });
 
@@ -330,14 +335,14 @@ export function createChatStore(
     const prompt = chatReplyPrompt(chat.messages, replaceId);
     if (!prompt) return 'conflict';
     const reply: ChatMessage = { id: prompt.id + 1, role: 'assistant', text, time: Date.now(), replyContext };
-    if (replaceId !== undefined) {
-      archiveReply(id, chat.messages.pop()!, reply.id, prompt.id);
-    }
+    const replaced = replaceId === undefined ? undefined : chat.messages.pop();
+    if (replaced) archiveReply(id, replaced, reply.id, prompt.id);
     chat.messages.push(reply);
     update.run(reply.time, JSON.stringify(chat.messages), row.gmMode, lastMessagePreview(reply), userId, id);
     if (activity.length) insertActivity.run(id, prompt.id, JSON.stringify(activity));
     else deleteActivity.run(id, prompt.id);
     insertPrivate.run(id, reply.id, prompt.id, JSON.stringify(turn));
+    syncCampaignContext(id, replaced ? [replaced] : [], [reply]);
     scheduleScene(userId, id, chat.messages, replaceId === undefined ? 'afterReply' : 'afterRegenerate');
     return withActivity(withVariants({ ...chat, revision: revision + 1, updatedAt: reply.time }));
   });
@@ -357,7 +362,8 @@ export function createChatStore(
     if (row.revision !== revision) return 'conflict';
 
     const { archived } = variants;
-    archived.splice(variants.index, 0, readVersion(id, chat.messages[position]!, promptId));
+    const previous = chat.messages[position]!;
+    archived.splice(variants.index, 0, readVersion(id, previous, promptId));
     const [selected] = archived.splice(index, 1);
     const { message, activity, privateTurn } = selected!;
     chat.messages[position] = { ...message, id: replyId };
@@ -369,6 +375,7 @@ export function createChatStore(
     upsertVariants.run(id, replyId, index, JSON.stringify(archived));
     const updatedAt = Date.now();
     update.run(updatedAt, JSON.stringify(chat.messages), row.gmMode, lastMessagePreview(chat.messages.at(-1)), userId, id);
+    syncCampaignContext(id, [previous], [chat.messages[position]!]);
     scheduleScene(userId, id, chat.messages, 'variantChanged');
     return withActivity(withVariants({ ...chat, revision: revision + 1, updatedAt }));
   });

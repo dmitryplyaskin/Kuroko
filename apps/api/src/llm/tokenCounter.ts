@@ -30,6 +30,12 @@ function openAiTextCounter(model: string): ((text: string) => number) | undefine
   if (encoding) return textEncoder(encoding);
 }
 
+export function localContextCounter({ provider, model }: Pick<ConnectionPreset, 'provider' | 'model'>) {
+  const known = provider === 'openai' || provider === 'openrouter' && model.startsWith('openai/')
+    ? openAiTextCounter(model.replace(/^openai\//, '')) : undefined;
+  return known ?? textEncoder('o200k_base');
+}
+
 export function createTokenCounter(
   presets: ReturnType<typeof createConnectionStore>, keys: ProviderKeyStore, connections: ProviderConnections, cacheDir?: string,
 ) {

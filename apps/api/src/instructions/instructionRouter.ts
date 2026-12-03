@@ -6,6 +6,7 @@ import { isPresetRevision, readPresetName } from '@kuroko/contracts/presets';
 import { orderedRealmRecords, type SavedRealm } from '@kuroko/contracts/realms';
 import { Router, type RequestHandler } from 'express';
 import { createPresetRouter, respondToPresetWrite } from '../http/presetRouter';
+import { LlmError } from '../llm/llmErrors';
 import type { createInstructionStore } from './instructionStore';
 import type { createInstructionBindings } from './instructionBindings';
 import type { createChatPrompt } from './chatPrompt';
@@ -68,8 +69,9 @@ export function createInstructionRouter(
     try {
       response.json(preparePrompt(userId, chat, replace === undefined ? chat.messages : chat.messages.slice(0, -1)));
     } catch (error) {
-      if (!(error instanceof PromptTemplateError)) throw error;
-      response.status(422).json(error.body);
+      if (error instanceof PromptTemplateError) response.status(422).json(error.body);
+      else if (error instanceof LlmError) response.status(error.status).json(error.body);
+      else throw error;
     }
   });
   router.get('/preview/worlds/:id', (request, response) => {

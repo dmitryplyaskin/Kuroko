@@ -109,6 +109,8 @@ export const ru = {
   'workers.triggers': "Когда запускать",
   'workers.triggerTiming': "Перед генерацией чат ждёт запущенные воркеры до {seconds} с. Остальные запуски идут в фоне.",
   'workers.memoryTiming': "Ревизия идёт в фоне и расходует токены выбранного пресета. Предложения можно проверить и применить в «Памяти чата».",
+  'workers.automaticContext': 'Оптимизировать контекст автоматически',
+  'workers.automaticContextHelp': 'Модель получает недавние ходы и нужные фрагменты из старых сцен. Пресет воркера используется для ручной ревизии.',
   'workers.triggerGroup.reply': "Новый ответ",
   'workers.triggerGroup.regeneration': "Повторная генерация",
   'workers.triggerGroup.history': "Изменения в чате",

@@ -68,8 +68,8 @@ function triggerForSave(history: ChatMessage[], previous: ChatMessage[], replace
 
 export function createWorkerRuntime(db: Database, llm: Pick<ReturnType<typeof createLlmService>, 'generate'>, signal?: AbortSignal) {
   const columns = `id, name, type, revision, enabled, preset_id AS presetId, generation,
-    tracking_mode AS mode, instruction, triggers_json AS triggersJson`;
-  type Row = Omit<Settings, 'triggers'> & { triggersJson: string };
+    tracking_mode AS mode, instruction, triggers_json AS triggersJson, automatic_context AS automaticContext`;
+  type Row = Omit<Settings, 'triggers' | 'automaticContext'> & { triggersJson: string; automaticContext: number };
   const listByOwner = db.query<Row, [number]>(`SELECT ${columns} FROM workers WHERE user_id = ? AND type IN ('scene', 'memory') ORDER BY rowid`);
   const enabledByOwner = db.query<Row, [number]>(`SELECT ${columns} FROM workers WHERE user_id = ? AND type = 'scene' AND enabled = 1 ORDER BY rowid`);
   const byId = db.query<Row, [number, string]>(`SELECT ${columns} FROM workers WHERE user_id = ? AND type IN ('scene', 'memory') AND id = ?`);
@@ -77,18 +77,18 @@ export function createWorkerRuntime(db: Database, llm: Pick<ReturnType<typeof cr
     INSERT INTO workers (id, user_id, name, type, enabled, preset_id, tracking_mode, instruction, triggers_json)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  const createMemorySettings = db.query(`INSERT INTO workers (id, user_id, name, type, enabled, preset_id, tracking_mode, instruction, triggers_json)
-    VALUES (?, ?, ?, 'memory', ?, ?, 'standard', '', ?)
+  const createMemorySettings = db.query(`INSERT INTO workers (id, user_id, name, type, enabled, preset_id, tracking_mode, instruction, triggers_json, automatic_context)
+    VALUES (?, ?, ?, 'memory', ?, ?, 'standard', '', ?, ?)
     ON CONFLICT(id) DO UPDATE SET type = excluded.type, name = excluded.name, enabled = excluded.enabled, preset_id = excluded.preset_id,
-      triggers_json = excluded.triggers_json, revision = workers.revision + 1
+      triggers_json = excluded.triggers_json, automatic_context = excluded.automatic_context, revision = workers.revision + 1
     WHERE workers.user_id = excluded.user_id AND workers.type = 'memoryReview'`);
   const saveSettings = db.query(`
     UPDATE workers SET name = ?, enabled = ?, preset_id = ?, generation = ?, tracking_mode = ?, instruction = ?,
-      triggers_json = ?, revision = revision + 1 WHERE id = ?
+      triggers_json = ?, automatic_context = ?, revision = revision + 1 WHERE id = ?
   `);
   const dropWorker = db.query("DELETE FROM workers WHERE id = ? AND user_id = ? AND revision = ? AND type = 'scene'");
   const hideMemoryWorker = db.query(`UPDATE workers SET type = 'memoryReview', name = 'Memory review', enabled = 1, preset_id = NULL,
-    triggers_json = '{}', revision = revision + 1 WHERE id = ? AND user_id = ? AND revision = ? AND type = 'memory'`);
+    triggers_json = '{}', automatic_context = 0, revision = revision + 1 WHERE id = ? AND user_id = ? AND revision = ? AND type = 'memory'`);
   const clearWorkerResults = db.query('DELETE FROM worker_results WHERE worker_id = ?');
   const ownedPreset = db.query('SELECT 1 FROM connection_presets WHERE user_id = ? AND id = ?');
   const clearWorkerJobs = db.query('DELETE FROM worker_jobs WHERE worker_id = ?');
@@ -186,12 +186,12 @@ export function createWorkerRuntime(db: Database, llm: Pick<ReturnType<typeof cr
     )
   `);
 
-  function settings({ triggersJson, ...config }: Row): Settings {
+  function settings({ triggersJson, automaticContext, ...config }: Row): Settings {
     const saved = JSON.parse(triggersJson) as NonNullable<WorkerUpdate['triggers']>;
     // Older cards only stored the shared regeneration switch, which defaulted to enabled.
     const legacy = !Object.hasOwn(saved, 'beforeRegenerate') && !Object.hasOwn(saved, 'afterRegenerate');
     const triggers = workerTriggers(config.type, defaultSceneWorkerTriggers, config.type === 'scene' && legacy ? { regenerate: true, ...saved } : saved);
-    return { ...config, triggers };
+    return { ...config, triggers, ...(config.type === 'memory' && { automaticContext: Boolean(automaticContext) }) };
   }
 
   function getSettings(userId: number, workerId: string) {
@@ -228,13 +228,14 @@ export function createWorkerRuntime(db: Database, llm: Pick<ReturnType<typeof cr
     const instruction = change.instruction ?? previous.instruction;
     const mode = change.mode ?? previous.mode;
     const memory = previous.type === 'memory';
+    const automaticContext = memory && (change.automaticContext ?? previous.automaticContext ?? false);
     if (memory ? mode !== 'standard' || instruction !== '' : !sceneWorkerDefinition.valid({ mode, instruction })) return 'instruction_required' as const;
     const triggers = workerTriggers(previous.type, previous.triggers, change.triggers);
-    const blocked = workerJobTriggers.filter((trigger) => (previous.triggers[trigger] && !triggers[trigger]) || (memory && !enabled));
+    const blocked = workerJobTriggers.filter((trigger) => (previous.triggers[trigger] && !triggers[trigger]) || (memory && (!enabled || automaticContext)));
     const instructionChanged = mode !== previous.mode || (mode === 'custom' && instruction !== previous.instruction);
     const presetChanged = memory && presetId !== previous.presetId;
     const generation = previous.generation + Number(instructionChanged || enabled !== Boolean(previous.enabled));
-    saveSettings.run(name, Number(enabled), presetId, generation, mode, instruction, JSON.stringify(triggers), id);
+    saveSettings.run(name, Number(enabled), presetId, generation, mode, instruction, JSON.stringify(triggers), Number(automaticContext), id);
     if ((!memory && !enabled) || presetChanged) clearWorkerJobs.run(id);
     else {
       if (blocked.length) clearTriggerJobs.run(id, JSON.stringify(blocked));
@@ -335,6 +336,10 @@ export function createWorkerRuntime(db: Database, llm: Pick<ReturnType<typeof cr
 
   return {
     memory,
+    automaticContext(userId: number) {
+      const row = byId.get(userId, memoryWorkerId(userId));
+      return Boolean(row?.enabled && row.automaticContext);
+    },
     statusForChat(userId: number, chatId: string, details: boolean): ChatWorkersStatus | null {
       if (!ownedChat.get(userId, chatId)) return null;
       const rows = listByOwner.all(userId).filter(({ enabled }) => enabled);
@@ -373,7 +378,8 @@ export function createWorkerRuntime(db: Database, llm: Pick<ReturnType<typeof cr
       const triggers = JSON.stringify(workerTriggers(type, defaultSceneWorkerTriggers, change.triggers));
       if (type === 'memory') {
         if (mode !== 'standard' || instruction !== '') return 'instruction_required';
-        if (!createMemorySettings.run(memoryWorkerId(userId), userId, name, Number(change.enabled ?? false), change.presetId ?? null, triggers).changes) {
+        if (!createMemorySettings.run(memoryWorkerId(userId), userId, name, Number(change.enabled ?? false), change.presetId ?? null,
+          triggers, Number(change.automaticContext ?? false)).changes) {
           return 'memory_exists';
         }
         return;
@@ -410,7 +416,7 @@ export function createWorkerRuntime(db: Database, llm: Pick<ReturnType<typeof cr
       const modelTextChanged = !trigger && memoryRow?.enabled && typeof change !== 'string' &&
         history.some((message, index) => index < change.previous.length && message.modelText !== change.previous[index]?.modelText);
       const memoryTrigger = memoryWorkerTriggers.find((event) => event === (modelTextChanged ? 'historyEdited' : trigger));
-      if (memoryRow?.enabled && memoryTrigger) memory.schedule(userId, chatId, memoryTrigger);
+      if (memoryRow?.enabled && !memoryRow.automaticContext && memoryTrigger) memory.schedule(userId, chatId, memoryTrigger);
       if (!trigger) return;
       const source = target(history, trigger);
       for (const row of rows) {
