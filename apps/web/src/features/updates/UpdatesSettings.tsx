@@ -1,0 +1,59 @@
+import { Alert, Button, Group, Stack, Text, Title } from '@mantine/core';
+import { useUnit } from 'effector-react';
+import Markdown, { type Components } from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import changelog from '../../../../../CHANGELOG.md?raw';
+import { version } from '../../../../../package.json';
+import { useI18n } from '../../shared/i18n/i18n';
+import { $updateCheck, updateCheckRequested } from './model';
+import classes from './UpdatesSettings.module.css';
+
+const markdownComponents: Components = {
+  a: ({ href, children }) => href ? <a href={href} target="_blank" rel="noreferrer">{children}</a> : <>{children}</>,
+  h1: ({ children }) => <h3>{children}</h3>,
+  h2: ({ children }) => <h3>{children}</h3>,
+};
+
+function ReleaseNotes({ children }: { children: string }) {
+  return <div className={classes.notes}>
+    <Markdown components={markdownComponents} remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}
+      urlTransform={(url) => url.startsWith('https://') ? url : undefined}>
+      {children}
+    </Markdown>
+  </div>;
+}
+
+export default function UpdatesSettings() {
+  const { t } = useI18n();
+  const [check, requestCheck] = useUnit([$updateCheck, updateCheckRequested]);
+  const result = check.status === 'done' ? check.result : undefined;
+  const status = result?.status === 'available' ? t('updates.available', { version: result.version })
+    : result?.status === 'up_to_date' ? t('updates.upToDate')
+    : result?.status === 'no_release' ? t('updates.noRelease')
+    : check.status === 'checking' ? t('updates.checking') : undefined;
+
+  return <Stack gap="lg">
+    <div className={classes.panel}>
+      <Group justify="space-between" align="center" gap="md">
+        <div>
+          <Text size="sm" c="dimmed">{t('updates.installed')}</Text>
+          <Text fw={600} className={classes.version}>v{version}</Text>
+        </div>
+        <Button onClick={() => requestCheck()} loading={check.status === 'checking'}>{t('updates.check')}</Button>
+      </Group>
+      <Text component="output" display="block" size="sm" mt={status ? 'md' : 0}>{status}</Text>
+      {check.status === 'failed' && <Alert variant="light" color="red" mt="md" role="alert">{t(`error.${check.error}`)}</Alert>}
+    </div>
+    {result?.status === 'available' && <section className={classes.panel} aria-labelledby="update-release-title">
+      <Title id="update-release-title" order={2} size="h4">{t('updates.releaseNotes', { version: result.version })}</Title>
+      {result.notes.trim() && <ReleaseNotes>{result.notes}</ReleaseNotes>}
+      <Button component="a" href={result.url} target="_blank" rel="noreferrer" variant="default" mt="md">
+        {t('updates.openRelease')}
+      </Button>
+    </section>}
+    <section className={classes.panel} aria-labelledby="update-history-title">
+      <Title id="update-history-title" order={2} size="h4">{t('updates.history')}</Title>
+      <ReleaseNotes>{changelog.replace(/^# .+\r?\n/, '')}</ReleaseNotes>
+    </section>
+  </Stack>;
+}

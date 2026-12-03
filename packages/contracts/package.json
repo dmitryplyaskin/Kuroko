@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./agents": "./src/agents.ts",
+    "./appUpdates": "./src/appUpdates.ts",
     "./auth": "./src/auth.ts",
     "./avatar": "./src/avatar.ts",
     "./chat": "./src/chat.ts",
