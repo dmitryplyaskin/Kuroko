@@ -1,10 +1,12 @@
 import { ActionIcon, Button, FileButton, Group, Modal, Switch, TextInput } from '@mantine/core';
-import { ChevronDown, Search, Settings, Upload } from 'lucide-react';
-import type { BrowserPluginManifest } from '@kuroko/contracts/frontendPlugin';
+import { ChevronDown, Link, RefreshCw, Search, Settings, Upload } from 'lucide-react';
+import type { InstalledFrontendPlugin } from '@kuroko/contracts/frontendPlugin';
+import { readGitHubReleaseAsset } from '@kuroko/contracts/githubRelease';
 import { useUnit } from 'effector-react';
 import { useId, useRef, useState } from 'react';
-import { $expandedPluginDetails, $pluginChangeFailed, $pluginFileError, $pluginOperationError, $pluginOperationPending, $pluginPackage, $pluginSearch,
-  pluginChangeRequested, pluginDetailsToggled, pluginFileSelected, pluginInstallCancelled, pluginInstallRequested, pluginRemoveRequested, pluginSearchChanged } from './model';
+import { $expandedPluginDetails, $githubLookup, $pluginChangeFailed, $pluginFileError, $pluginOperationError, $pluginOperationPending, $pluginPackage, $pluginSearch,
+  githubInstallRequested, githubLookupRequested, pluginChangeRequested, pluginDetailsToggled, pluginFileSelected, pluginInstallCancelled,
+  pluginInstallRequested, pluginRemoveRequested, pluginSearchChanged } from './model';
 import { usePlugins } from '../../modules/ModuleExtensions';
 import { UiSlot } from '../../modules/UiSlot';
 import { useI18n } from '../../shared/i18n/i18n';
@@ -13,25 +15,39 @@ import classes from './Plugins.module.css';
 
 type Plugin = ReturnType<typeof usePlugins>['plugins'][number];
 
-function PackageFields({ manifest, sha256 }: { manifest: BrowserPluginManifest; sha256: string }) {
+function PackageFields({ manifest, sha256, githubUrl, previous }: InstalledFrontendPlugin & { previous?: InstalledFrontendPlugin }) {
   const { t } = useI18n();
+  const release = readGitHubReleaseAsset(githubUrl);
   return <>
-    <div><dt>{t('plugins.version')}</dt><dd>{manifest.version}</dd></div>
+    <div><dt>{t('plugins.version')}</dt><dd>{previous && previous.manifest.version !== manifest.version
+      ? t('plugins.versionChange', { from: previous.manifest.version, to: manifest.version }) : manifest.version}</dd></div>
     {manifest.manifestVersion === 3 && <div><dt>{t('locale.label')}</dt><dd><bdi>{manifest.locale.label}</bdi>{' '}<code dir="ltr">{manifest.locale.code}</code></dd></div>}
     <div><dt>{t('plugins.author')}</dt><dd>{manifest.author}</dd></div>
     <div><dt>{t('plugins.apiVersion')}</dt><dd>{manifest.apiVersion}</dd></div>
     <div><dt>{t('plugins.manifestVersion')}</dt><dd>{manifest.manifestVersion}</dd></div>
-    <div><dt>{t('plugins.source')}</dt><dd>{manifest.source
-      ? <a href={manifest.source} target="_blank" rel="noopener noreferrer">{manifest.source}</a> : t('plugins.sourceUnknown')}</dd></div>
+    {(manifest.source || !release) && <div><dt>{t('plugins.source')}</dt><dd>{manifest.source
+      ? <a href={manifest.source} target="_blank" rel="noopener noreferrer">{manifest.source}</a> : t('plugins.sourceUnknown')}</dd></div>}
+    {release && <div className={classes.packageHash}><dt>{t('plugins.githubRelease')}</dt><dd>
+      <a href={release.url} dir="ltr" target="_blank" rel="noopener noreferrer">{release.url}</a>
+    </dd><dd>
+      <a href={`https://github.com/${release.owner}/${release.repo}/releases/tag/${encodeURIComponent(release.tag)}`}
+        target="_blank" rel="noopener noreferrer">{t('plugins.githubReleaseNotes')}</a>
+    </dd></div>}
     {manifest.documentation && <div><dt>{t('plugins.documentation')}</dt><dd>
       <a href={manifest.documentation} target="_blank" rel="noopener noreferrer">{t('plugins.openDocumentation')}</a>
     </dd></div>}
     <div><dt>{t('plugins.capabilities')}</dt><dd>{manifest.capabilities.join(', ') || t('plugins.noCapabilities')}</dd></div>
+    {previous && manifest.capabilities.join('\0') !== previous.manifest.capabilities.join('\0') && <div>
+      <dt>{t('plugins.previousCapabilities')}</dt><dd>{previous.manifest.capabilities.join(', ') || t('plugins.noCapabilities')}</dd>
+    </div>}
+    {previous && previous.sha256 !== sha256 && <div className={classes.packageHash}>
+      <dt>{t('plugins.previousHash')}</dt><dd><code dir="ltr">{previous.sha256}</code></dd>
+    </div>}
     <div className={classes.packageHash}><dt>{t('plugins.packageHash')}</dt><dd><code dir="ltr">{sha256}</code></dd></div>
   </>;
 }
 
-function PluginItem({ plugin, expanded, installationEnabled, pluginName, onDetails, onToggle, onRemove }: {
+function PluginItem({ plugin, expanded, installationEnabled, pluginName, onDetails, onToggle, onRemove, onGitHubUpdate }: {
   plugin: Plugin;
   expanded: boolean;
   installationEnabled: boolean;
@@ -39,6 +55,7 @@ function PluginItem({ plugin, expanded, installationEnabled, pluginName, onDetai
   onDetails: () => void;
   onToggle: (enabled: boolean) => void;
   onRemove: () => void;
+  onGitHubUpdate: () => void;
 }) {
   const { t, pluginText } = useI18n();
   const detailsId = useId();
@@ -79,15 +96,17 @@ function PluginItem({ plugin, expanded, installationEnabled, pluginName, onDetai
           {plugin.server.pendingRestart && ` · ${t('plugins.serverRestartPending', { version: plugin.server.version })}`}</dd></div>}
         <div><dt>{t('plugins.origin')}</dt><dd>{t(plugin.source === 'builtin' ? 'plugins.builtin' : 'plugins.external')}</dd></div>
         <div><dt>{t('plugins.dependencies')}</dt><dd>{plugin.dependencies.length ? plugin.dependencies.map(pluginName).join(', ') : t('plugins.noDependencies')}</dd></div>
-        {plugin.installed && <PackageFields manifest={plugin.installed.manifest} sha256={plugin.installed.sha256} />}
+        {plugin.installed && <PackageFields {...plugin.installed} />}
       </dl>
       {plugin.failed && <p role="alert" className={classes.problem}>{t('plugins.loadFailed')}</p>}
       {plugin.blockedByPolicy && <p className={classes.note}>{t('plugins.blockedByPolicy')}</p>}
       {unmet.length > 0 && <p className={classes.note}>{t('plugins.dependencyUnavailable', { ids: unmet.map(pluginName).join(', ') })}</p>}
       {plugin.installed && <p className={classes.note}>{t(plugin.installed.manifest.manifestVersion === 3 ? 'plugins.localePackHint' : 'plugins.capabilitiesHint')}</p>}
-      {plugin.installed && !plugin.installed.managedByServer && installationEnabled && <Button className={classes.remove} type="button" variant="subtle" color="red" size="compact-sm" onClick={onRemove}>
-        {t('plugins.remove')}
-      </Button>}
+      {plugin.installed && !plugin.installed.managedByServer && installationEnabled && <Group className={classes.packageActions} gap="xs">
+        {plugin.installed.githubUrl && <Button type="button" variant="default" size="compact-sm" onClick={onGitHubUpdate}
+          leftSection={<RefreshCw size={16} aria-hidden="true" />}>{t('plugins.githubCheckUpdate')}</Button>}
+        <Button type="button" variant="subtle" color="red" size="compact-sm" onClick={onRemove}>{t('plugins.remove')}</Button>
+      </Group>}
     </div>
   </li>;
 }
@@ -99,10 +118,19 @@ export default function PluginsPage() {
   const [pkg, fileError, operationError, pending, selectFile, cancelInstall, install, remove] = useUnit([
     $pluginPackage, $pluginFileError, $pluginOperationError, $pluginOperationPending, pluginFileSelected, pluginInstallCancelled, pluginInstallRequested, pluginRemoveRequested,
   ]);
+  const [github, lookupGitHub, installGitHub] = useUnit([$githubLookup, githubLookupRequested, githubInstallRequested]);
+  const [githubFormOpen, setGitHubFormOpen] = useState(false);
+  const [githubUrl, setGitHubUrl] = useState('');
+  const githubPreview = github?.status === 'ready' ? github.preview : null;
+  const candidate = githubPreview?.candidate ?? (pkg && { manifest: pkg.pkg.manifest, sha256: pkg.sha256, githubUrl: undefined });
+  const checkingUpdate = github?.lookup.kind === 'update';
+  const lookingUp = github?.status === 'pending';
+  const closeInstall = () => { cancelInstall(); setGitHubFormOpen(false); setGitHubUrl(''); };
   const fileReset = useRef<() => void>(null);
-  const target = pkg ? plugins.find((item) => item.id === pkg.pkg.manifest.id) : undefined;
+  const target = candidate ? plugins.find((item) => item.id === candidate.manifest.id) : undefined;
   const managedByServer = Boolean(target?.server);
-  const previous = target?.installed;
+  const previous = githubPreview ? githubPreview.previous : target?.installed;
+  const attachingSource = Boolean(githubPreview && previous && !previous.githubUrl && previous.sha256 === candidate?.sha256);
   const [removeId, setRemoveId] = useState<string | null>(null);
   const removing = plugins.find(({ id }) => id === removeId);
   const closeRemove = () => setRemoveId(null);
@@ -118,6 +146,9 @@ export default function PluginsPage() {
     const plugin = plugins.find((entry) => entry.id === id);
     return plugin ? pluginText(plugin.name) : id;
   };
+  const previewChangedDependencies = candidate && previous && candidate.manifest.dependencies.join('\0') !== previous.manifest.dependencies.join('\0');
+  const installTitle = candidate ? t(attachingSource ? 'plugins.githubTrack' : previous ? 'plugins.updateTitle' : 'plugins.installTitle')
+    : t(checkingUpdate ? 'plugins.githubCheckUpdate' : 'plugins.githubImport');
   return (
     <>
       <header className="page-heading">
@@ -127,10 +158,14 @@ export default function PluginsPage() {
         <div className={library['library-toolbar']}>
           <TextInput ref={search} type="search" aria-label={t('plugins.search')} placeholder={t('plugins.search')}
             leftSection={<Search size={16} aria-hidden="true" />} value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
-          {installationEnabled && <FileButton accept=".json,application/json" resetRef={fileReset} onChange={(file) => { fileReset.current?.(); if (file) selectFile(file); }}>
-            {(props) => <Button {...props} variant="default" disabled={pending}
-              leftSection={<Upload size={16} aria-hidden="true" />}>{t('plugins.install')}</Button>}
-          </FileButton>}
+          {installationEnabled && <div className={library['library-toolbar-options']}>
+            <FileButton accept=".json,application/json" resetRef={fileReset} onChange={(file) => { fileReset.current?.(); if (file) selectFile(file); }}>
+              {(props) => <Button {...props} variant="default" disabled={pending}
+                leftSection={<Upload size={16} aria-hidden="true" />}>{t('plugins.install')}</Button>}
+            </FileButton>
+            <Button type="button" variant="default" disabled={pending} leftSection={<Link size={16} aria-hidden="true" />}
+              onClick={() => { cancelInstall(); setGitHubFormOpen(true); }}>{t('plugins.githubImport')}</Button>
+          </div>}
         </div>
         <UiSlot name="plugins.toolbar" className={library['library-toolbar-slot']} inline
           context={{ visibleCount: visiblePlugins.length, totalCount: plugins.length, installationEnabled }} />
@@ -139,7 +174,7 @@ export default function PluginsPage() {
             installationEnabled={installationEnabled} pluginName={pluginName}
             onDetails={() => toggleDetails(plugin.id)}
             onToggle={(enabled) => changePlugin({ id: plugin.id, required: plugin.required, enabled, hasUnsavedChanges, confirmMessage: t('plugins.unsavedConfirm') })}
-            onRemove={() => setRemoveId(plugin.id)} />)}
+            onRemove={() => setRemoveId(plugin.id)} onGitHubUpdate={() => lookupGitHub({ kind: 'update', id: plugin.id })} />)}
         </ul> : <div className={[library['library-message'], library['library-state']].join(' ')}>
           <output>{t(terms.length ? 'plugins.noResults' : 'plugins.empty')}</output>
           {terms.length > 0 && <Button type="button" variant="default" onClick={() => { setQuery(''); search.current?.focus(); }}>
@@ -149,29 +184,59 @@ export default function PluginsPage() {
       </div>
       {!installationEnabled && <p className={classes.catalogNote}>{t('plugins.installDisabled')}</p>}
       {fileError && <p role="alert">{t('plugins.fileInvalid')}</p>}
-      {operationError && <p role="alert">{t(`error.${operationError}`)}</p>}
       {pending && <output>{t('plugins.operationPending')}</output>}
       {failed && <p role="alert">{t('plugins.saveFailed')}</p>}
-      <Modal opened={pkg !== null} onClose={cancelInstall} title={t(previous ? 'plugins.updateTitle' : 'plugins.installTitle')} size="lg"
+      <Modal opened={candidate !== null || githubFormOpen || checkingUpdate} onClose={closeInstall} title={installTitle} size={candidate ? 'lg' : 'md'}
         closeOnEscape={!pending} closeOnClickOutside={!pending} closeButtonProps={closeButtonProps}>
-        {pkg && <div className={classes.dialog}>
+        {!candidate && githubFormOpen && <form className={classes.dialog} onSubmit={(event) => {
+          event.preventDefault();
+          lookupGitHub({ kind: 'url', url: githubUrl.trim() });
+        }}>
+          <TextInput data-autofocus required type="url" maxLength={2048} spellCheck={false} autoComplete="off" dir="ltr"
+            label={t('plugins.githubUrl')} description={t('plugins.githubUrlHint')}
+            value={githubUrl} onChange={(event) => setGitHubUrl(event.currentTarget.value)} disabled={lookingUp} />
+          {github?.status === 'failed' && <p role="alert">{t(`error.${github.error}`)}</p>}
+          {lookingUp && <output>{t('plugins.githubLookingUp')}</output>}
+          <Group className={classes.dialogActions} justify="flex-end" gap="xs" wrap="nowrap">
+            <Button type="button" variant="default" onClick={closeInstall}>{t('common.cancel')}</Button>
+            <Button type="submit" loading={lookingUp}>{t('plugins.githubPreview')}</Button>
+          </Group>
+        </form>}
+        {!candidate && checkingUpdate && <div className={classes.dialog}>
+          {lookingUp && <output>{t('plugins.githubLookingUp')}</output>}
+          {github.status === 'failed' && <p role="alert">{t(`error.${github.error}`)}</p>}
+          {github.status === 'ready' && <output>{t('plugins.githubUpToDate')}</output>}
+          <Group className={classes.dialogActions} justify="flex-end" gap="xs" wrap="nowrap">
+            <Button type="button" variant="default" data-autofocus onClick={closeInstall}>{t('common.close')}</Button>
+            {github.status === 'failed' && <Button type="button" onClick={() => lookupGitHub({ ...github.lookup })}>{t('common.retry')}</Button>}
+          </Group>
+        </div>}
+        {candidate && <div className={classes.dialog}>
           {operationError && <p role="alert">{t(`error.${operationError}`)}</p>}
-          <p tabIndex={-1} data-autofocus>{t(pkg.pkg.manifest.manifestVersion === 3 ? 'plugins.installLocalePack' : 'plugins.installWarning')}</p>
-          {pkg.pkg.manifest.details && <p className={classes.longDescription} dir="auto">{pluginText(pkg.pkg.manifest.details)}</p>}
-          {previous && <p>{t('plugins.updateFrom', { version: previous.manifest.version, hash: previous.sha256 })}</p>}
+          {operationError && github && <Button type="button" variant="default" onClick={() => lookupGitHub({ ...github.lookup })}>
+            {t('plugins.githubReviewAgain')}
+          </Button>}
+          <p tabIndex={-1} data-autofocus>{t(candidate.manifest.manifestVersion === 3 ? 'plugins.installLocalePack' : 'plugins.installWarning')}</p>
+          {candidate.manifest.details && <p className={classes.longDescription} dir="auto">{pluginText(candidate.manifest.details)}</p>}
+          {previous?.githubUrl && !githubPreview && previous.sha256 !== candidate.sha256 && <p>{t('plugins.githubFileReplacesSource')}</p>}
           <dl className={classes.metadata}>
-            <div><dt>{t('plugins.pluginName')}</dt><dd dir="auto">{pluginText(pkg.pkg.manifest.name)}</dd></div>
-            <div><dt>{t('plugins.pluginId')}</dt><dd><code dir="ltr">{pkg.pkg.manifest.id}</code></dd></div>
-            <div><dt>{t('plugins.dependencies')}</dt><dd>{pkg.pkg.manifest.dependencies.length ? pkg.pkg.manifest.dependencies.map(pluginName).join(', ') : t('plugins.noDependencies')}</dd></div>
-            <PackageFields manifest={pkg.pkg.manifest} sha256={pkg.sha256} />
+            <div><dt>{t('plugins.pluginName')}</dt><dd dir="auto">{pluginText(candidate.manifest.name)}</dd></div>
+            <div><dt>{t('plugins.pluginId')}</dt><dd><code dir="ltr">{candidate.manifest.id}</code></dd></div>
+            <PackageFields {...candidate} previous={previous} />
+            <div><dt>{t('plugins.dependencies')}</dt><dd>{candidate.manifest.dependencies.length ? candidate.manifest.dependencies.map(pluginName).join(', ') : t('plugins.noDependencies')}</dd></div>
+            {previewChangedDependencies && <div><dt>{t('plugins.previousDependencies')}</dt><dd>{previous.manifest.dependencies.map(pluginName).join(', ') || t('plugins.noDependencies')}</dd></div>}
           </dl>
-          {pkg.pkg.manifest.manifestVersion === 1 && <p>{t('plugins.capabilitiesHint')}</p>}
+          {candidate.manifest.manifestVersion === 1 && <p>{t('plugins.capabilitiesHint')}</p>}
           {managedByServer && <p>{t('plugins.serverManaged')}</p>}
           <Group className={classes.dialogActions} justify="flex-end" align="stretch" gap="xs" wrap="nowrap">
-            <Button type="button" variant="default" disabled={pending} onClick={cancelInstall}>{t('common.cancel')}</Button>
+            <Button type="button" variant="default" disabled={pending} onClick={closeInstall}>{t('common.cancel')}</Button>
             <Button type="button" disabled={managedByServer} loading={pending}
-              onClick={() => { if (!hasUnsavedChanges || window.confirm(t('plugins.unsavedConfirm'))) install({ hasUnsavedChanges: false, confirmMessage: '', previousSha256: previous?.sha256 }); }}>
-              {t(previous ? 'plugins.updateConfirm' : 'plugins.installConfirm')}
+              onClick={() => {
+                if (hasUnsavedChanges && !window.confirm(t('plugins.unsavedConfirm'))) return;
+                const options = { hasUnsavedChanges: false, confirmMessage: '' };
+                if (githubPreview) installGitHub(options); else install({ ...options, previousSha256: previous?.sha256 });
+              }}>
+              {t(attachingSource ? 'plugins.githubTrackConfirm' : previous ? 'plugins.updateConfirm' : 'plugins.installConfirm')}
             </Button>
           </Group>
         </div>}

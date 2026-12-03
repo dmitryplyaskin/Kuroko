@@ -28,7 +28,14 @@ export type LocalePackManifest = Omit<FrontendPluginManifest, 'manifestVersion' 
 export type LocalePack = { manifest: LocalePackManifest; messages: Record<string, string> };
 export type BrowserPluginPackage = FrontendPluginPackage | LocalePack;
 export type BrowserPluginManifest = BrowserPluginPackage['manifest'];
-export type InstalledFrontendPlugin = { manifest: BrowserPluginManifest; sha256: string; managedByServer?: true };
+export type InstalledFrontendPlugin = { manifest: BrowserPluginManifest; sha256: string; managedByServer?: true; githubUrl?: string };
+export type PreviewGitHubPluginRequest = { url: string };
+export type ConfirmGitHubPluginRequest = { url: string; sha256: string; previousSha256?: string };
+export type GitHubPluginPreview = {
+  candidate: InstalledFrontendPlugin & { githubUrl: string };
+  previous?: InstalledFrontendPlugin;
+};
+export type GitHubPluginUpdate = { update: GitHubPluginPreview | null };
 export const frontendPluginPackageByteLimit = 2 * 1024 * 1024;
 const encoder = new TextEncoder();
 

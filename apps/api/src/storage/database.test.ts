@@ -53,7 +53,7 @@ test.each(['trigger', 'job_trigger'])('keeps scene jobs when migrating the versi
     }
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 53 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 54 });
       expect(migrated.query('SELECT chat_id, source_key, message_count, run_at, job_trigger FROM worker_jobs').all())
         .toEqual([{ chat_id: 'chat', source_key: 'source', message_count: 1, run_at: 123, job_trigger: 'beforeReply' }]);
     } finally {
@@ -100,7 +100,7 @@ test.each(['legacy', 'current'] as const)('upgrades the %s version 44 translatio
 
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 53 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 54 });
       expect(migrated.query('SELECT chat_id, source_key FROM translation_cache').all())
         .toEqual(layout === 'legacy' ? [] : [{ chat_id: 'chat', source_key: 'linked' }]);
       expect(migrated.query("SELECT json_extract(messages_json, '$[0].modelText') AS text FROM chats").get()).toEqual({ text: 'I open the door' });
@@ -142,7 +142,7 @@ test.each(['early', 'current'] as const)('upgrades the %s version 46 server plug
     db.exec('PRAGMA user_version = 46');
 
     migrateDatabase(db, vaultKey);
-    expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 53 });
+    expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 54 });
     const catalog = createServerPluginCatalog(db);
     expect(catalog.list()).toMatchObject([{ id, digest: current.digest, version: current.version, previous_digest: previous.digest,
       last_good_digest: previous.digest, enabled: 0 }]);
@@ -164,14 +164,15 @@ test('upgrades a version 47 database with an installed JavaScript plugin', () =>
     db.exec(`
       DROP INDEX frontend_plugins_locale;
       ALTER TABLE frontend_plugins DROP COLUMN locale;
+      ALTER TABLE frontend_plugins DROP COLUMN github_url;
       INSERT INTO frontend_plugins (id, manifest_json, code, sha256, installed_at)
         VALUES ('example.legacy', '{}', 'export {}', 'checksum', 1);
       PRAGMA user_version = 47;
     `);
     migrateDatabase(db, vaultKey);
-    expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 53 });
-    expect(db.query('SELECT id, code, sha256, locale FROM frontend_plugins').get())
-      .toEqual({ id: 'example.legacy', code: 'export {}', sha256: 'checksum', locale: null });
+    expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 54 });
+    expect(db.query('SELECT id, code, sha256, locale, github_url FROM frontend_plugins').get())
+      .toEqual({ id: 'example.legacy', code: 'export {}', sha256: 'checksum', locale: null, github_url: null });
   } finally {
     db.close();
   }
@@ -377,7 +378,7 @@ test.each([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2
 
     const migrated = openDatabase(path, vaultKey);
     try {
-      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 53 });
+      expect(migrated.query('PRAGMA user_version').get()).toEqual({ user_version: 54 });
       expect(migrated.query('SELECT * FROM chat_author_avatars').all()).toEqual([]);
       const personas = createPersonaStore(migrated);
       expect(personas.selection(1)).toEqual({ id: null });
@@ -458,7 +459,7 @@ test('keeps saved facts and partially processed version 52 memory reviews throug
     db.run(`INSERT INTO chat_memory_reviews (chat_id, id, memory_revision, source_key, through_id, preset_id, cursor, candidates_json)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, ['chat', 'review', 1, 'source', 2, 'preset', 1, JSON.stringify(candidates)]);
     migrateDatabase(db, vaultKey);
-    expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 53 });
+    expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 54 });
     expect(db.query('SELECT revision, facts_json FROM chat_memories').get()).toEqual({ revision: 1, facts_json: JSON.stringify(facts) });
     const review = db.query<{ cursor: number; candidates_json: string; cuts_json: string; preset_revision: number | null }, []>(
       'SELECT cursor, candidates_json, cuts_json, preset_revision FROM chat_memory_reviews').get()!;

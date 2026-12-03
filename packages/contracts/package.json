@@ -14,6 +14,7 @@
     "./errors": "./src/errors.ts",
     "./frontendPlugin": "./src/frontendPlugin.ts",
     "./generationSettings": "./src/generationSettings.ts",
+    "./githubRelease": "./src/githubRelease.ts",
     "./instructions": "./src/instructions.ts",
     "./llm": "./src/llm.ts",
     "./pluginPolicy": "./src/pluginPolicy.ts",

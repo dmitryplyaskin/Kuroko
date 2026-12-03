@@ -17,6 +17,7 @@ import type { ActiveChatInstruction } from '@kuroko/contracts/instructions';
 import { defaultConnectionSettings } from '@kuroko/contracts/connectionSettings';
 import type { PluginPolicy } from '@kuroko/contracts/pluginPolicy';
 import { createServerPluginCatalog } from './catalog';
+import { runServerPluginCommand } from './cli';
 import { createPluginData } from './data';
 import { deadline } from './deadline';
 import { readGitHubPluginArtifact } from './githubArtifact';
@@ -40,6 +41,7 @@ test('limits GitHub package downloads to release assets and enforces the streami
   expect(visited).toEqual(['github.com', 'release-assets.githubusercontent.com']);
   await expect(read(1)).rejects.toThrow('too large');
   await expect(read(20, 'https://example.org/plugin.json')).rejects.toThrow('Unexpected GitHub asset redirect');
+  await expect(read(20, 'https://github.com/other/demo/releases/download/v1.0.0/plugin.json')).rejects.toThrow('Unexpected GitHub asset redirect');
   await expect(readGitHubPluginArtifact('https://github.com/example/demo/releases/latest/download/plugin.json', 20, async () => {
     throw new Error('Unexpected network request');
   })).rejects.toThrow('pinned to a tag');
@@ -93,6 +95,27 @@ function artifact(server: string, pluginId = id, version = '1.0.0', dataVersion 
     name: { ru: 'Тест', en: 'Test' }, description: { ru: 'Тестовый плагин', en: 'Test package' }, capabilities: [], dependencies,
     server: { apiVersion: 1, dataVersion }, ...(frontend && { frontend: { apiVersion: 1 } }) }, server, frontend };
 }
+
+test('checks a GitHub release for a server plugin without replacing the installed package', async () => {
+  const db = openDatabase(':memory:', randomBytes(32));
+  try {
+    const catalog = createServerPluginCatalog(db);
+    const original = catalog.install(JSON.stringify(artifact('export {}')), enabled);
+    const source = 'https://github.com/example/demo/releases/download/v1/normalize.json';
+    const latest = 'https://github.com/example/demo/releases/download/v2/normalize.json';
+    const next = artifact('export {}', id, '2.0.0');
+    const result = await runServerPluginCommand(db, enabled, ['check-update', id, source], async (url) => {
+      if (url.href === 'https://api.github.com/repos/example/demo/releases/latest') return Response.json({
+        tag_name: 'v2', draft: false, prerelease: false, assets: [{ name: 'normalize.json', browser_download_url: latest }],
+      });
+      expect(url.href).toBe(latest);
+      return Response.json(next);
+    });
+    expect(result).toMatchObject({ id, currentDigest: original.digest, currentVersion: '1.0.0',
+      update: { manifest: next.manifest, artifact: latest, hostCompatible: true, digest: expect.stringMatching(/^[a-f0-9]{64}$/) } });
+    expect(catalog.list()[0]?.digest).toBe(original.digest);
+  } finally { db.close(); }
+});
 
 test('continues a plugin queue after a handler misses its deadline and ignores its late result', async () => {
   const vaultKey = randomBytes(32);

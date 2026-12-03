@@ -8,6 +8,8 @@ export const apiErrorCodes = [
   ...llmErrorCodes,
   'plugin_install_disabled', 'plugin_package_invalid', 'plugin_already_installed', 'plugin_conflict', 'plugin_unavailable', 'plugin_settings_conflict',
   'plugin_locale_taken',
+  'plugin_github_url_invalid', 'plugin_github_unavailable', 'plugin_github_asset_missing', 'plugin_github_origin_mismatch',
+  'plugin_github_package_changed', 'plugin_github_version_not_newer',
   'translation_settings_invalid', 'translation_settings_conflict', 'translation_not_configured', 'translation_failed',
   'request_rejected', 'request_failed', 'invalid_json', 'unsupported_request_format',
   'api_route_not_found', 'route_not_found', 'server_error',

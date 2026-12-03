@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { realmFilterKey, realmTagKeys } from '../realms/realmFilterKeys';
 import { defaultChatTitle, lastMessagePreview } from '../chat/chatSummary';
 
-const latestVersion = 53;
+const latestVersion = 54;
 
 function migrateChatSummaries(db: Database) {
   db.exec(`
@@ -770,6 +770,10 @@ export function migrateDatabase(db: Database, vaultKey: Buffer) {
         preset_revision INTEGER NOT NULL,
         batches_json TEXT NOT NULL
       ) STRICT`);
+    }
+    if (version < 54) {
+      const columns = db.query<{ name: string }, []>('PRAGMA table_info(frontend_plugins)').all();
+      if (!columns.some(({ name }) => name === 'github_url')) db.exec('ALTER TABLE frontend_plugins ADD COLUMN github_url TEXT');
     }
     if (version < latestVersion) db.exec(`PRAGMA user_version = ${latestVersion}`);
   }).immediate();

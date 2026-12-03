@@ -1,8 +1,9 @@
 import type { Database } from 'bun:sqlite';
-import { createServerPluginCatalog, parsePluginArtifact } from './catalog';
+import { compatiblePackage, createServerPluginCatalog, parsePluginArtifact } from './catalog';
 import { isPluginId, type PluginPolicy } from '@kuroko/contracts/pluginPolicy';
 import { serverPluginPackageByteLimit } from '@kuroko/contracts/serverPlugin';
-import { readGitHubPluginArtifact } from './githubArtifact';
+import { readGitHubReleaseAsset } from '@kuroko/contracts/githubRelease';
+import { comparePluginVersions, findLatestGitHubAsset, readGitHubPluginArtifact, type GitHubRequest } from './githubArtifact';
 
 async function readPackage(path: string | undefined) {
   if (!path) throw new Error('An artifact path is required');
@@ -20,7 +21,7 @@ export async function inspectServerPlugin(path: string | undefined) {
   return { manifest: pkg.manifest, digest, artifact: path };
 }
 
-export async function runServerPluginCommand(db: Database, policy: PluginPolicy, args: string[]) {
+export async function runServerPluginCommand(db: Database, policy: PluginPolicy, args: string[], githubRequest: GitHubRequest = fetch) {
   const [action, target, confirmation, previous] = args;
   const catalog = createServerPluginCatalog(db);
   if (action === 'list') return catalog.list().map(({ id, version, digest, previous_digest, last_good_digest, enabled, activation_json }) =>
@@ -39,6 +40,24 @@ export async function runServerPluginCommand(db: Database, policy: PluginPolicy,
     return { backup: target };
   }
   if (!isPluginId(target)) throw new Error('Supply a valid plugin ID');
+  if (action === 'check-update') {
+    const source = readGitHubReleaseAsset(confirmation);
+    if (!source) throw new Error('Supply the pinned GitHub Release URL for the installed package');
+    const installed = catalog.list().find(({ id }) => id === target);
+    if (!installed) throw new Error('Plugin is not installed');
+    const currentVersion = catalog.read(target, installed.digest).manifest.version;
+    const signal = AbortSignal.timeout(30_000);
+    const latest = await findLatestGitHubAsset(source, githubRequest, signal);
+    let update = null;
+    if (latest) {
+      const { pkg, digest } = parsePluginArtifact(await readGitHubPluginArtifact(latest.url, serverPluginPackageByteLimit * 2, githubRequest, signal));
+      if (pkg.manifest.id !== target) throw new Error('GitHub Release asset has a different plugin ID');
+      const order = comparePluginVersions(pkg.manifest.version, currentVersion);
+      if (order === 0 && digest !== installed.digest) throw new Error('GitHub Release changes the package without increasing its version');
+      if (order > 0) update = { manifest: pkg.manifest, digest, artifact: latest.url, hostCompatible: compatiblePackage(pkg) };
+    }
+    return { id: target, currentVersion, currentDigest: installed.digest, update };
+  }
   if (action === 'purge') {
     if (confirmation !== '--confirm-offline') throw new Error('Stop the server first and confirm with --confirm-offline');
     catalog.purge(target);

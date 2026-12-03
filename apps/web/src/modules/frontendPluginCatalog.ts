@@ -1,5 +1,6 @@
 import { CodedError } from '@kuroko/contracts/errors';
 import { readBrowserPluginManifest, type InstalledFrontendPlugin } from '@kuroko/contracts/frontendPlugin';
+import { readGitHubReleaseAsset } from '@kuroko/contracts/githubRelease';
 
 export function readFrontendPluginCatalog(catalog: unknown): InstalledFrontendPlugin[] {
   if (!catalog || typeof catalog !== 'object' || !('plugins' in catalog) || !Array.isArray(catalog.plugins)) {
@@ -14,7 +15,9 @@ export function readFrontendPluginCatalog(catalog: unknown): InstalledFrontendPl
       console.warn('Skipping incompatible frontend plugin catalog entry', index);
       continue;
     }
-    installed.push({ manifest, sha256: item.sha256, ...(item.managedByServer === true && { managedByServer: true as const }) });
+    const github = readGitHubReleaseAsset(item.githubUrl);
+    installed.push({ manifest, sha256: item.sha256,
+      ...(item.managedByServer === true ? { managedByServer: true } : github && { githubUrl: github.url }) });
   }
   return installed;
 }

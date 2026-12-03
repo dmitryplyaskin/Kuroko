@@ -58,7 +58,7 @@
 .packageHash { grid-column: 1 / -1; }
 .packageHash code { font-size: .875rem; }
 
-.remove { margin-block-start: 12px; }
+.packageActions { margin-block-start: 12px; }
 .note, .problem, .catalogNote { margin: 12px 0 0; font-size: .875rem; color: var(--kr-muted); }
 .problem { color: var(--kr-danger); }
 .dialog { display: grid; gap: 16px; container-type: inline-size; }
