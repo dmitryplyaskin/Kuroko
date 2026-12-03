@@ -5,6 +5,7 @@ import { useMediaQuery } from '@mantine/hooks';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import type { User } from '@kuroko/contracts/auth';
 import { useUnit } from 'effector-react';
+import { UpdateNotice } from '../features/updates/UpdateNotice';
 import { ModuleIcon } from '../modules/ModuleIcon';
 import { ModuleExtensionsProvider } from '../modules/ModuleExtensions';
 import { ModuleView } from '../modules/ModuleView';
@@ -48,6 +49,7 @@ export function Workspace({ user, registry, model }: {
   const [screen, retainedScreens, selectedKey, selectTab, menuCollapsed, toggleMenu, hasUnsavedChanges] = useUnit([
     model.$screen, model.$retainedScreens, model.$settingsTab, model.settingsTabChanged, $menuCollapsed, menuToggled, model.$hasUnsavedChanges,
   ]);
+  const changeRoute = useUnit(model.workspaceHashChanged);
   const settings = useMemo(() => ({ tabs: registry.settingsTabs, selectedKey, selectTab }),
     [registry, selectedKey, selectTab]);
   const narrowLayout = useMediaQuery('(max-width: 740px)');
@@ -90,6 +92,7 @@ export function Workspace({ user, registry, model }: {
 
   return (
     <ModuleExtensionsProvider registry={registry} hasUnsavedChanges={hasUnsavedChanges}>
+      <UpdateNotice onRouteChange={changeRoute} />
       <div className="workspace" data-menu-collapsed={menuCollapsed || undefined}>
         <button type="button" className="skip-link" onClick={focusContent}>{t('workspace.skipContent')}</button>
         <aside className="workspace-sidebar">

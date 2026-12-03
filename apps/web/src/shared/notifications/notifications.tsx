@@ -1,6 +1,7 @@
 import { VisuallyHidden } from '@mantine/core';
 import { notifications, useNotifications, type NotificationData } from '@mantine/notifications';
 import { Check, CircleX, Info, TriangleAlert } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { LocalizedText } from '../i18n/LocalizedText';
 import type { MessageKey } from '../i18n/i18n';
 import classes from './notifications.module.css';
@@ -12,19 +13,21 @@ const tones = {
   error: { Icon: CircleX, color: 'var(--kr-danger)' },
 };
 
-type Notice = {
+type Notice = Pick<NotificationData, 'allowClose' | 'priority' | 'renderNotification'> & {
   tone: keyof typeof tones;
   message: MessageKey;
   title?: MessageKey;
   id?: string;
   autoClose?: number | false;
+  values?: Readonly<Record<string, ReactNode>>;
 };
 
-export function notify({ tone, message, title, id, autoClose }: Notice) {
+export function notify({ tone, message, title, id, autoClose, values, ...presentation }: Notice) {
   const { Icon, color } = tones[tone];
   const duration = autoClose ?? (tone === 'error' ? false : 5000);
-  const content = <LocalizedText id={message} />;
+  const content = <LocalizedText id={message} values={values} />;
   const notificationId: string = notifications.show({
+    ...presentation,
     id, title: title && <LocalizedText id={title} />, message: content, color,
     autoClose: duration,
     icon: <Icon size={18} aria-hidden="true" />,
