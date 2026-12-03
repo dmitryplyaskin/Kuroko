@@ -14,6 +14,9 @@
     "dev:web": "bun run --filter @kuroko/web dev",
     "lint": "bun run --bun oxlint --react-plugin --jsx-a11y-plugin --deny correctness apps packages",
     "typecheck": "bun run --parallel --filter \"@kuroko/*\" typecheck",
+    "check": "bun run lint && bun run typecheck && bun test --preload ./scripts/test-background.mjs",
+    "setup": "bun install --frozen-lockfile && bun run build",
+    "update": "git pull --ff-only && bun install --frozen-lockfile && bun run check && bun run build",
     "build": "bun run typecheck && bun run --parallel --filter \"@kuroko/*\" build",
     "start": "NODE_ENV=production bun dist/server.js --serve-web"
   },
