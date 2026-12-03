@@ -124,7 +124,10 @@ export function createTranslationPlugin(data: ReturnType<typeof createPluginData
     if (!chat) return { status: 404, body: errorBody('chat_not_found') };
     try {
       const systemPrompt = renderPrompt(context, chat, incoming, 'incoming');
-      const key = createHash('sha256').update(JSON.stringify([chatId, revision, incoming, systemPrompt, blocks])).digest('hex');
+      const hash = createHash('sha256');
+      // Older cached translations may have included Markdown code in the provider request.
+      if (blocks.some((block) => /`|~~~| {4}|\t/.test(block))) hash.update('markdown\0');
+      const key = hash.update(JSON.stringify([chatId, revision, incoming, systemPrompt, blocks])).digest('hex');
       const saved = data.cache.get(userId, chatId, key);
       if (Array.isArray(saved)) return { body: { blocks: saved } };
       const translated = await run(userId, blocks, incoming, signal, systemPrompt);

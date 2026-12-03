@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import type { Server, ServerResponse } from 'node:http';
 import type { AgentDraft, SavedAgent } from '@kuroko/contracts/agents';
@@ -19,6 +19,7 @@ import type { DelegateTaskResult, ToolsResponse } from '@kuroko/contracts/tools'
 import { createSubagentBatch, runToolCall, toolDeclarations } from '@kuroko/tool-runtime';
 import { createApp } from './app';
 import { createAccountStore } from './auth/accountStore';
+import { createPluginData } from './plugins/data';
 import { openDatabase } from './storage/database';
 import { loadCampaign } from '../../../examples/memory-campaign/fixture';
 
@@ -122,6 +123,7 @@ test('saves active translation before it reaches the prompt and keeps visual tra
       return Response.json({ translatedText: 'I open the gate' });
     }
     if (q === 'The guard nods') return Response.json({ translatedText: 'Страж кивает' });
+    if (q === 'He points north') return Response.json({ translatedText: 'Он указывает на север' });
     if (q === 'Зажигаю фонарь') return Response.json({ translatedText: 'I light the lantern' });
     return new Response(null, { status: 503 });
   } });
@@ -152,14 +154,18 @@ test('saves active translation before it reaches the prompt and keeps visual tra
     expect((await (await prompt(saved.revision)).json() as ActiveChatInstruction).messages).toEqual([{ role: 'user', content: 'I open the gate' }]);
     expect(sent).toEqual(['Открываю ворота']);
 
-    const assistant = { id: 2, role: 'assistant', text: 'The guard nods `code`', time: original.time + 1 } as const;
+    const markdown = '``use `code` here``\n\n````js\nconst fence = "```";\n````';
+    const assistant = { id: 2, role: 'assistant', text: `The guard nods ${markdown}\n\nHe points north`, time: original.time + 1 } as const;
     const withReply = await (await request(path, { method: 'PUT', cookie, body: { revision: saved.revision, messages: [original, assistant] } })).json() as SavedChat;
     const visual = { chatId: chat.id, revision: settingsRevision, blocks: [assistant.text] };
+    const oldKey = createHash('sha256').update(JSON.stringify([chat.id, settingsRevision, settings.incoming, undefined, visual.blocks])).digest('hex');
+    createPluginData(db, vaultKey, translationInputTransform).cache.set(accounts.findAccount('translation-owner')!.id, chat.id, oldKey, ['Old translation'], 250);
     expect((await request('/plugins/translation/message', { method: 'POST', cookie: other, body: { ...visual, revision: 0 } })).status).toBe(404);
     for (const _ of [1, 2]) {
-      expect(await (await request('/plugins/translation/message', { method: 'POST', cookie, body: visual })).json()).toEqual({ blocks: ['Страж кивает `code`'] });
+      expect(await (await request('/plugins/translation/message', { method: 'POST', cookie, body: visual })).json())
+        .toEqual({ blocks: [`Страж кивает ${markdown}\n\nОн указывает на север`] });
     }
-    expect(sent).toEqual(['Открываю ворота', 'The guard nods']);
+    expect(sent).toEqual(['Открываю ворота', 'The guard nods', 'He points north']);
 
     const failedEdit = await request(path, { method: 'PUT', cookie, body: { revision: withReply.revision,
       messages: [{ ...original, text: 'Другая реплика' }, assistant], inputTransform } });

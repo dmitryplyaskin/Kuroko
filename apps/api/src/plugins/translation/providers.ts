@@ -1,4 +1,5 @@
 import { getCode, Translator } from 'google-translate-api-x';
+import { parse, postprocess, preprocess } from 'micromark';
 import type { TranslationProfile } from '@kuroko/contracts/translation';
 import { ChatInputError } from '../../chat/chatInputTransforms';
 import type { createLlmService } from '../../llm/llmService';
@@ -7,7 +8,26 @@ import { LlmError } from '../../llm/llmErrors';
 export const translationTextLimit = 24_000;
 export const translationBlockLimit = 80;
 const chunkLimit = 3500;
-const protectedText = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`|!?\[[^\]\n]*\]\([^\n]*?\)|https?:\/\/[^\s<>]+|\{\{[^{}\n]+\}\})/g;
+const protectedText = /(!?\[[^\]\n]*\]\([^\n]*?\)|https?:\/\/[^\s<>]+|\{\{[^{}\n]+\}\})/g;
+const protectedMarkdown = new Set(['codeText', 'codeFenced', 'codeIndented', 'link', 'image']);
+
+function splitProtectedText(text: string): string[] {
+  const events = postprocess(parse().document().write(preprocess()(text, undefined, true)));
+  const segments: string[] = [];
+  let offset = 0;
+  // Micromark strips an initial BOM before counting offsets.
+  const bom = text.startsWith('\uFEFF') ? 1 : 0;
+  for (const [event, token] of events) {
+    if (event !== 'enter' || !protectedMarkdown.has(token.type)) continue;
+    const start = token.start.offset + bom;
+    if (start < offset) continue;
+    const end = token.end.offset + bom;
+    segments.push(...text.slice(offset, start).split(protectedText), text.slice(start, end));
+    offset = end;
+  }
+  segments.push(...text.slice(offset).split(protectedText));
+  return segments;
+}
 
 function splitText(text: string): string[] {
   const parts: string[] = [];
@@ -119,7 +139,7 @@ export function createTranslator(llm: Pick<ReturnType<typeof createLlmService>, 
       let outputLength = 0;
       for (const block of blocks) {
         let output = '';
-        const segments = block.split(protectedText);
+        const segments = splitProtectedText(block);
         for (const [index, segment] of segments.entries()) {
           if (index % 2) { output += segment; continue; }
           for (const chunk of splitText(segment)) {

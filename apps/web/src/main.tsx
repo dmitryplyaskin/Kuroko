@@ -1,5 +1,6 @@
-import { readBrowserPluginManifest, type InstalledFrontendPlugin } from '@kuroko/contracts/frontendPlugin';
+import type { InstalledFrontendPlugin } from '@kuroko/contracts/frontendPlugin';
 import { externalPluginDefinition } from './modules/externalPlugin';
+import { readFrontendPluginCatalog } from './modules/frontendPluginCatalog';
 import { isPluginPolicy, type PluginPolicy } from '@kuroko/contracts/pluginPolicy';
 import type { ServerPluginCatalog, ServerPluginStatus } from '@kuroko/contracts/serverPlugin';
 import { api } from './shared/http/api';
@@ -64,15 +65,7 @@ async function bootstrap() {
     .catch(() => new Map<string, ServerPluginStatus>());
   let installed: InstalledFrontendPlugin[] = [];
   try {
-    const catalog = await api<{ plugins: unknown[] }>('/frontend-plugins', { timeoutMs: 5000 });
-    if (!catalog || !Array.isArray(catalog.plugins)) throw new CodedError('plugin_catalog_invalid');
-    installed = catalog.plugins.map((entry: unknown) => {
-      if (!entry || typeof entry !== 'object') throw new CodedError('plugin_catalog_invalid');
-      const item = entry as Record<string, unknown>;
-      const manifest = readBrowserPluginManifest(item.manifest);
-      if (!manifest || typeof item.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(item.sha256)) throw new CodedError('plugin_catalog_invalid');
-      return { manifest, sha256: item.sha256, ...(item.managedByServer === true && { managedByServer: true as const }) };
-    });
+    installed = readFrontendPluginCatalog(await api<unknown>('/frontend-plugins', { timeoutMs: 5000 }));
   } catch (error) { console.error('Plugin catalog unavailable; starting without external plugins', error); }
   const statuses = await serverStatus;
   const definitions: PluginDefinition[] = [...pluginDefinitions, ...installed.map((plugin) => externalPluginDefinition(plugin, scope, pluginDisposers))]

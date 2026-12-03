@@ -21,6 +21,7 @@
         "express-rate-limit": "^8.7.5",
         "google-translate-api-x": "^10.7.2",
         "js-tiktoken": "^1.0.21",
+        "micromark": "4.0.3",
         "minijinja-js": "3.1.0",
       },
       "devDependencies": {
