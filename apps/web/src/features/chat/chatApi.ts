@@ -5,7 +5,7 @@ import type { ChatInputPreviewRequest, ChatInputPreviewResponse } from '@kuroko/
 import type { ApplyChatMemoryReview, ChatMemory } from '@kuroko/contracts/chatMemory';
 import type { ActiveChatInstruction } from '@kuroko/contracts/instructions';
 import type { PluginToolCallResponse, PluginToolCallRequest } from '@kuroko/contracts/serverPlugin';
-import type { LlmAssistantPart, LlmCompletion, LlmEvent, LlmMessage, LlmRequest, LlmTextDelta, LlmToolCall } from '@kuroko/contracts/llm';
+import type { LlmAssistantPart, LlmCompletion, LlmEvent, LlmMessage, LlmRequest, LlmTextDelta, LlmTool, LlmToolCall } from '@kuroko/contracts/llm';
 import { readSubagentResultName, type DelegateTaskApiRequest, type DelegateTaskEvent, type DelegateTaskResult, type ToolId } from '@kuroko/contracts/tools';
 import type { ChatWorkersStatus } from '@kuroko/contracts/workers';
 import { createSubagentBatch, runToolCall, toolDeclarations } from '@kuroko/tool-runtime';
@@ -126,9 +126,9 @@ export async function streamChatReply(
     const request: LlmRequest = {
       presetId, messages: history, stream: true, includeReasoning: true, inputTokenBreakdown: true,
       openingMessage: prompt.openingMessage,
-      ...(tools.length && { tools }), toolChoice: presetId && tools.length ? 'auto' : undefined,
+      ...(tools.length && { tools, includeToolDefinitions: true }), toolChoice: presetId && tools.length ? 'auto' : undefined,
     };
-    const completion = await recordModelRequest(start, request, () => streamCompletion(session, request, signal, ({ type, text: delta }) => {
+    const completion = await recordModelRequest(start, request, (onTools) => streamCompletion(session, request, signal, ({ type, text: delta }) => {
       if (!delta) return;
       if (type === 'reasoning_delta') {
         onDelta({ type, text: delta, textOffset, afterToolCallId });
@@ -137,7 +137,7 @@ export async function streamChatReply(
         onDelta({ type, text: startsParagraph ? separator + delta : delta });
         startsParagraph = false;
       }
-    }), signal, errorCode);
+    }, onTools), signal, errorCode);
     const completedReasoning = completion.reasoning ?? roundReasoning;
     if (completedReasoning.trim()) {
       reasoningBlocks.push({ text: completedReasoning.toWellFormed(), textOffset, ...(afterToolCallId && { afterToolCallId }) });
@@ -259,12 +259,14 @@ function readToolTurn(parts: LlmAssistantPart[]) {
 
 async function streamCompletion(
   session: ActiveSession, body: LlmRequest, signal: AbortSignal, onDelta: (delta: LlmTextDelta) => void,
+  onTools: (tools: LlmTool[]) => void,
 ): Promise<LlmCompletion> {
   const response = await sessionResponse(session, '/llm/generate', {
     method: 'POST', body, signal, accept: 'text/event-stream', timeoutMs: 130_000,
   });
   return readStream(response, (event) => {
     if ((event.type === 'text_delta' || event.type === 'reasoning_delta') && typeof event.text === 'string') onDelta(event);
+    if (event.type === 'tool_definitions' && Array.isArray(event.tools)) onTools(event.tools);
     if (event.type === 'done' && 'completion' in event && Array.isArray(event.completion?.message?.parts)) return event.completion;
   });
 }

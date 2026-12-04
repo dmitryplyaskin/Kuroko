@@ -9,7 +9,7 @@ import type { ChatMemory } from '@kuroko/contracts/chatMemory';
 import { defaultConnectionSettings, type ConnectionState, type ProviderKey } from '@kuroko/contracts/connectionSettings';
 import { instructionPresetTextLimit, type ActiveChatInstruction, type InstructionBase, type InstructionGroup,
   type InstructionBindingChange, type InstructionSettings } from '@kuroko/contracts/instructions';
-import type { JsonObject, LlmCompletion, LlmRequest } from '@kuroko/contracts/llm';
+import type { JsonObject, LlmCompletion, LlmRequest, LlmTool } from '@kuroko/contracts/llm';
 import { personaPageSize, type CreatePersona, type PersonaBindingChange, type PersonaList, type SavedPersona } from '@kuroko/contracts/personas';
 import type { Realm, RealmList, SavedRealm } from '@kuroko/contracts/realms';
 import type { WorldSearchSettingsState } from '@kuroko/contracts/worldSearchSettings';
@@ -2681,17 +2681,22 @@ test('keeps generation available when a saved subagent description cannot render
   expect(broken.descriptionIssue).toBe(true);
   expect(await (await request('/agents', { cookie })).json()).toEqual([good, broken]);
 
+  let sentTool: LlmTool | undefined;
   const upstream = mockGeneration((_url, init) => {
     const input = JSON.parse(String(init?.body));
-    const description = input.tools[0].function.description;
-    expect(description).toContain(good.id);
-    expect(description).not.toContain(broken.id);
-    return Response.json({ choices: [{ message: { content: 'Answer' }, finish_reason: 'stop' }] });
+    sentTool = input.tools[0].function;
+    expect(sentTool?.description).toContain(good.id);
+    expect(sentTool?.description).not.toContain(broken.id);
+    return gmProviderStream('Answer');
   });
   try {
-    expect((await request(generatePath, {
-      method: 'POST', cookie, body: { messages: greeting, tools: toolDeclarations(['subagent']) },
-    })).status).toBe(200);
+    const response = await request(generatePath, { method: 'POST', cookie, body: {
+      messages: greeting, tools: toolDeclarations(['subagent']), stream: true, includeToolDefinitions: true,
+    } });
+    expect(response.status).toBe(200);
+    const events = (await response.text()).split('\n').filter((line) => line.startsWith('data: ')).map((line) => JSON.parse(line.slice(6)));
+    expect(events[0]).toEqual({ type: 'tool_definitions', tools: [sentTool] });
+    expect(events.at(-1)).toMatchObject({ type: 'done', completion: { finishReason: 'stop' } });
   } finally {
     upstream.mockRestore();
   }
@@ -3375,11 +3380,13 @@ test('restores a named GM subagent’s private history across published scenes',
   const secondAnswer = 'Из подвала слышен кашель.';
   const models: string[] = [];
   const prompts: { role: string; content: string }[] = [];
+  const mainToolRounds: LlmTool[][] = [];
   const mock = mockGeneration((_url, init) => {
     const body = JSON.parse(String(init?.body));
     models.push(body.model);
     prompts.push(body.messages[0]);
     const round = models.length;
+    if (body.model === 'main-model') mainToolRounds.push(body.tools.map((tool: { function: LlmTool }) => tool.function));
     if (round === 1 || round === 4) {
       expect(body.tools.map(({ function: { name } }: { function: { name: string } }) => name)).toEqual(['subagent', 'publishScene']);
       if (round === 4) expect(body.messages[0].content).toContain(name);
@@ -3402,6 +3409,8 @@ test('restores a named GM subagent’s private history across published scenes',
     const reply = await request(`${path}/gm-reply`, { method: 'POST', cookie, body: { revision: saved.revision } });
     expect(reply.status).toBe(200);
     const scene = await reply.json() as SavedChat;
+    const modelEntries = scene.activity?.at(-1)?.entries.filter(({ kind }) => kind === 'model');
+    expect(modelEntries?.map(({ details }) => details.toolDefinitions)).toEqual(mainToolRounds);
     expect(scene.messages.at(-1)).toEqual({ id: 2, role: 'assistant', text: 'В коридоре темно.', time: expect.any(Number),
       replyContext: { personaId: null, instructionVersion: expect.any(String), model: { provider: 'openai', model: 'main-model' } } });
     expect(db.query<{ turn_json: string }, []>('SELECT turn_json FROM chat_private_turns').get()?.turn_json).toContain(answer);
@@ -3913,7 +3922,12 @@ test('publishes only the player scene and can retrieve a private roll in a later
     expect(result.headers.get('Content-Type')).toContain('application/json');
     const scene = await result.json() as SavedChat;
     expect(scene).toEqual({
-      ...ready, revision: ready.revision + 1, updatedAt: expect.any(Number), messages: [
+      ...ready, revision: ready.revision + 1, updatedAt: expect.any(Number),
+      activity: [{ promptId: 1, entries: [
+        expect.objectContaining({ kind: 'model', status: 'completed' }),
+        expect.objectContaining({ kind: 'model', status: 'completed' }),
+      ] }],
+      messages: [
         ...ready.messages, { id: 2, role: 'assistant', text: 'Ворота приоткрыты.', time: expect.any(Number),
           replyContext: { personaId: null, instructionVersion: null, model: { provider: 'openai', model: 'test-model' } } },
       ],
@@ -3927,7 +3941,7 @@ test('publishes only the player scene and can retrieve a private roll in a later
     expect((await reply(ready)).status).toBe(409);
 
     const off = await save({ revision: scene.revision, messages: scene.messages, gmMode: false });
-    expect(await (await request(path, { cookie })).json()).toEqual(off);
+    expect(await (await request(path, { cookie })).json()).toEqual({ ...off, activity: scene.activity });
     expect((await reply(off)).status).toBe(409);
     const next = await save({ revision: off.revision, gmMode: true, messages: [
       ...off.messages, { id: 3, role: 'user', text: 'Заглядываю внутрь', time: 3 },
@@ -4022,7 +4036,7 @@ test('regenerates only the latest GM reply and restores its instructions and pri
     method: 'POST', cookie, body: { name, text },
   });
   const instructionLog = (chat: SavedChat) => chat.activity?.map(({ promptId, entries }) => ({
-    promptId, entries: entries.map(({ kind, details }) => ({ kind, details })),
+    promptId, entries: entries.filter(({ kind }) => kind === 'instruction').map(({ kind, details }) => ({ kind, details })),
   }));
   const originalInstruction = 'Описывай звуки.';
   const replacementInstruction = 'Делай описания короткими.';

@@ -118,9 +118,13 @@ const tools: Record<ToolId, ToolDefinition> = {
 
 const noWorld = { result: 'No world is available for this run.', isError: true } satisfies ToolResult;
 
+export function toolDeclaration(id: ToolId): LlmTool {
+  return tools[id].declaration;
+}
+
 export function toolDeclarations(enabled: readonly ToolId[], worldLookup?: WorldLookup) {
   return toolIds.filter((id) => enabled.includes(id) && (worldLookup || !isWorldLookupToolId(id)))
-    .map((id) => tools[id].declaration);
+    .map(toolDeclaration);
 }
 
 export async function runToolCall(

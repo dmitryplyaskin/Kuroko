@@ -129,16 +129,18 @@ function readParameters(value: unknown): LlmParameters | undefined {
 export function readLlmRequest(value: unknown): LlmRequest {
   const input = record(value);
   if (!input) invalid();
-  if (Object.keys(input).some((key) => !['presetId', 'messages', 'parameters', 'tools', 'toolChoice', 'stream', 'includeReasoning', 'inputTokenBreakdown', 'openingMessage'].includes(key))) invalid();
-  const { presetId, messages, parameters, tools, toolChoice, stream, includeReasoning, inputTokenBreakdown, openingMessage } = input;
+  if (Object.keys(input).some((key) => !['presetId', 'messages', 'parameters', 'tools', 'toolChoice', 'stream', 'includeReasoning', 'includeToolDefinitions', 'inputTokenBreakdown', 'openingMessage'].includes(key))) invalid();
+  const { presetId, messages, parameters, tools, toolChoice, stream, includeReasoning, includeToolDefinitions, inputTokenBreakdown, openingMessage } = input;
   if ((presetId !== undefined && !isConnectionPresetId(presetId)) ||
     (stream !== undefined && typeof stream !== 'boolean') ||
     (includeReasoning !== undefined && typeof includeReasoning !== 'boolean') ||
+    (includeToolDefinitions !== undefined && typeof includeToolDefinitions !== 'boolean') ||
     (inputTokenBreakdown !== undefined && typeof inputTokenBreakdown !== 'boolean') ||
     (openingMessage !== undefined && openingMessage !== true)) invalid();
   const declarations = readTools(tools);
   return {
-    presetId, stream, includeReasoning, inputTokenBreakdown, openingMessage, messages: readMessages(messages), parameters: readParameters(parameters),
+    presetId, stream, includeReasoning, includeToolDefinitions, inputTokenBreakdown, openingMessage,
+    messages: readMessages(messages), parameters: readParameters(parameters),
     tools: declarations, toolChoice: readToolChoice(toolChoice, declarations),
   };
 }

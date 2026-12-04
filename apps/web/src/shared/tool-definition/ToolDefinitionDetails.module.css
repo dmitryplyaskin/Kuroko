@@ -1,0 +1,21 @@
+.definition {
+  display: grid;
+  min-inline-size: 0;
+  gap: 8px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--kr-border);
+  overflow-wrap: anywhere;
+}
+
+.definition h3 { font-size: .875rem; font-weight: 650; }
+.description { white-space: pre-wrap; }
+.hint { color: var(--kr-muted); font-size: .8125rem; }
+.definition summary { width: fit-content; padding-block: 4px; cursor: pointer; font-size: .8125rem; }
+.definition pre {
+  margin: 8px 0 0;
+  padding: 12px;
+  border-radius: var(--kr-radius-control);
+  background: var(--kr-hover);
+  font-size: .8125rem;
+  white-space: pre-wrap;
+}

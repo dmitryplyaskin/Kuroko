@@ -77,6 +77,9 @@ export function createLlmService(
         }
         const frames = readProviderFrames(upstream.body, stream, signal);
         downstream?.start();
+        if (downstream && request.includeToolDefinitions && request.tools?.length) {
+          await downstream.emit({ type: 'tool_definitions', tools: request.tools }, signal);
+        }
         for await (const delta of adapter.read(frames, output, stream)) {
           if (downstream) await downstream.emit(delta, signal);
         }

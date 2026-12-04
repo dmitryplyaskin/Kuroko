@@ -7,6 +7,7 @@ import type { JsonValue } from '@kuroko/contracts/llm';
 import { scratchpadToolId } from '@kuroko/contracts/tools';
 import { UiSlot } from '../../modules/UiSlot';
 import { useI18n } from '../../shared/i18n/i18n';
+import { ToolDefinitionDetails } from '../../shared/tool-definition/ToolDefinitionDetails';
 import { activityObject, ActivityStatus, type ActivityEntry } from './ChatActivity';
 import { chatPromptMessages } from './chatApi';
 import { chatLogTurns, logRowPreview, withLiveLogReply, type LogRow, type LogTurn } from './chatLogActivity';
@@ -25,9 +26,11 @@ const detailLabels = {
   request: 'chat.eventRequest', response: 'chat.eventResponse', arguments: 'chat.toolArguments', result: 'chat.toolResult',
   modelResult: 'chat.eventModelResult', error: 'chat.eventError', instruction: 'instructions.text',
   throughMessageId: 'chat.logSceneThroughMessage',
+  toolDefinitions: 'chat.eventToolDefinitions', toolDefinitionsOmitted: 'chat.eventToolDefinitionsOmitted',
 } as const;
 const detailTabs = {
   request: ['request'],
+  toolDefinitions: ['toolDefinitions', 'toolDefinitionsOmitted'],
   arguments: ['arguments'],
   result: ['result', 'modelResult'],
   response: ['response'],
@@ -48,6 +51,19 @@ function LogStatus({ row }: { row: LogRow }) {
 function RawDetail({ value, limit }: { value: JsonValue; limit?: number }) {
   const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
   return <pre className={logClasses['chat-log-raw']}>{limit && text.length > limit ? `${text.slice(0, limit)}…` : text}</pre>;
+}
+
+function LoggedToolDefinitions({ tools, omitted }: { tools: JsonValue | undefined; omitted: boolean }) {
+  const { t } = useI18n();
+  if (omitted) return <p>{t('chat.eventToolDefinitionsOmitted')}</p>;
+  if (!Array.isArray(tools)) return null;
+  return tools.map((item) => {
+    const tool = activityObject(item);
+    const parameters = activityObject(tool?.parameters);
+    if (typeof tool?.name !== 'string' || !parameters) return null;
+    const description = typeof tool.description === 'string' ? tool.description : undefined;
+    return <ToolDefinitionDetails key={tool.name} tool={{ name: tool.name, description, parameters }} />;
+  });
 }
 
 function LogSectionTitle({ turn }: { turn?: number }) {
@@ -152,10 +168,12 @@ function LogInspector({ row, turn, source, heading, id, onClose, onSource, onOpe
           <Tabs.Panel value="overview" className={logClasses['chat-log-detail-panel']}>{overview}</Tabs.Panel>
           {tabs.map(([tab, keys]) => (
             <Tabs.Panel key={tab} value={tab} className={logClasses['chat-log-detail-panel']}>
-              {keys.map((key) => details[key] !== undefined && <section className={logClasses['chat-log-inspector-section']} key={key}>
-                <h3>{t(detailLabels[key])}</h3>
-                <RawDetail value={details[key]} />
-              </section>)}
+              {tab === 'toolDefinitions'
+                ? <LoggedToolDefinitions tools={details.toolDefinitions} omitted={details.toolDefinitionsOmitted === true} />
+                : keys.map((key) => details[key] !== undefined && <section className={logClasses['chat-log-inspector-section']} key={key}>
+                  <h3>{t(detailLabels[key])}</h3>
+                  <RawDetail value={details[key]} />
+                </section>)}
             </Tabs.Panel>
           ))}
         </Tabs>

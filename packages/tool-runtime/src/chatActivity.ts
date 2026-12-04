@@ -1,5 +1,5 @@
 import { sceneSnapshotData, type ChatActivityEntry, type ChatInstructionDetails, type ChatSceneContext } from '@kuroko/contracts/chat';
-import type { JsonObject, LlmCompletion, LlmRequest } from '@kuroko/contracts/llm';
+import type { JsonObject, LlmCompletion, LlmRequest, LlmTool } from '@kuroko/contracts/llm';
 
 export function chatInstructionActivity(instruction: string): ChatActivityEntry {
   const details = { instruction, systemOnly: true } satisfies ChatInstructionDetails;
@@ -25,9 +25,17 @@ export function createChatActivity<T>(report: (entry: ChatActivityEntry) => T) {
   };
 }
 
+export function modelToolDetails(tools: readonly LlmTool[] | undefined): JsonObject {
+  if (!tools?.length) return {};
+  // Keep tool metadata small relative to the chat snapshot saved after each turn.
+  if (new TextEncoder().encode(JSON.stringify(tools)).byteLength > 64 * 1024) return { toolDefinitionsOmitted: true };
+  return { toolDefinitions: [...tools] };
+}
+
 export async function recordModelRequest(
-  start: ReturnType<typeof createChatActivity>, { messages, tools, ...options }: LlmRequest,
-  generate: () => Promise<LlmCompletion>, signal: AbortSignal, errorCode: (error: unknown) => string,
+  start: ReturnType<typeof createChatActivity>, { messages, tools, includeToolDefinitions, ...options }: LlmRequest,
+  generate: (onTools: (tools: LlmTool[]) => void) => Promise<LlmCompletion>, signal: AbortSignal,
+  errorCode: (error: unknown) => string,
 ) {
   const last = messages.at(-1);
   const model = start('model', {
@@ -38,12 +46,13 @@ export async function recordModelRequest(
   });
   await model.ready;
   let completion: LlmCompletion;
+  let sentTools: LlmTool[] | undefined;
   try {
-    completion = await generate();
+    completion = await generate((definitions) => { sentTools = definitions; });
   } catch (error) {
-    await model.finish(signal.aborted ? 'stopped' : 'failed', { error: errorCode(error) });
+    await model.finish(signal.aborted ? 'stopped' : 'failed', { error: errorCode(error), ...modelToolDetails(sentTools) });
     throw error;
   }
-  await model.finish('completed', { response: completion }, completion.model);
+  await model.finish('completed', { response: completion, ...modelToolDetails(includeToolDefinitions ? sentTools : tools) }, completion.model);
   return completion;
 }

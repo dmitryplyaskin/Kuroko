@@ -87,7 +87,7 @@
 .tool-manager-details dl > div { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 2px 12px; }
 .tool-manager-details dt { overflow-wrap: anywhere; }
 .tool-manager-details dd { max-inline-size: 70ch; margin: 0; color: var(--kr-muted); overflow-wrap: anywhere; }
-.tool-manager-details pre {
+.tool-manager-details > pre {
   margin: 0;
   padding: 12px;
   background: var(--kr-hover);

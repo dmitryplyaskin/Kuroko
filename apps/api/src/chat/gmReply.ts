@@ -4,7 +4,7 @@ import { anthropicForbidsForcedTool } from '@kuroko/contracts/generationSettings
 import type { JsonObject, LlmMessage, LlmTool } from '@kuroko/contracts/llm';
 import { isWorldLookupToolId, type ToolId } from '@kuroko/contracts/tools';
 import { createSubagentBatch, recentNamedSubagents, runToolCall, savedScratchpadNotes, scratchpadContext, toolDeclarations } from '@kuroko/tool-runtime';
-import { chatInstructionActivity, chatSceneActivity, createChatActivity } from '@kuroko/tool-runtime/chatActivity';
+import { chatInstructionActivity, chatSceneActivity, createChatActivity, modelToolDetails } from '@kuroko/tool-runtime/chatActivity';
 import { withChatScenes } from '@kuroko/tool-runtime/chatHistory';
 import type { ChatActivityEntry } from '@kuroko/contracts/chat';
 import { randomUUID } from 'node:crypto';
@@ -104,15 +104,17 @@ export function createGmReply(
     for (let round = 0; round <= 16; round++) {
       signal.throwIfAborted();
       const log = start('model', {});
+      const roundTools = finalize && !canForcePublish ? [publishScene] : tools;
       const completion = await llm.generate(userId, {
-        presetId, messages, tools: finalize && !canForcePublish ? [publishScene] : tools, stream: true,
+        presetId, messages, tools: roundTools, stream: true,
         inputTokenBreakdown: true, openingMessage,
         toolChoice: finalize && canForcePublish ? { name: publishScene.name } : 'auto',
       }, signal, undefined, userMessagesThrough);
       const { provider, model, inputBreakdown, usage } = completion;
-      if (usage || inputBreakdown) {
-        log.finish('completed', { response: { provider, model, ...(inputBreakdown && { inputBreakdown }), ...(usage && { usage }) } }, model);
-      }
+      log.finish('completed', {
+        response: { provider, model, ...(inputBreakdown && { inputBreakdown }), ...(usage && { usage }) },
+        ...modelToolDetails(roundTools),
+      }, model);
       signal.throwIfAborted();
       presetId = completion.presetId;
       canForcePublish = completion.provider !== 'anthropic' || !anthropicForbidsForcedTool(completion.model);

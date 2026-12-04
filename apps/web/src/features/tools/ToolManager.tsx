@@ -1,6 +1,7 @@
 import { ActionIcon, Button, Group, NativeSelect, Switch, TextInput } from '@mantine/core';
 import { providers } from '@kuroko/contracts/connectionSettings';
 import { toolIds, type ToolId } from '@kuroko/contracts/tools';
+import { toolDeclaration } from '@kuroko/tool-runtime';
 import { useUnit } from 'effector-react';
 import { ChevronDown, Power, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -16,6 +17,7 @@ import {
 import { FileTransferButtons, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import library from '../../shared/library/Library.module.css';
 import { PresetControls } from '../../shared/presets/PresetControls';
+import { ToolDefinitionDetails } from '../../shared/tool-definition/ToolDefinitionDetails';
 import classes from './ToolManager.module.css';
 
 export default function ToolManager() {
@@ -31,7 +33,7 @@ export default function ToolManager() {
   const terms = query.split(/\s+/);
   const visible = query ? toolIds.filter((id) => {
     const tool = tools[id];
-    const text = `${t(tool.label)} ${id} ${t(tool.description)}`.normalize('NFKC').toLocaleLowerCase(locale);
+    const text = `${t(tool.label)} ${id} ${t(tool.description)} ${toolDeclaration(id).description ?? ''}`.normalize('NFKC').toLocaleLowerCase(locale);
     return terms.every((term) => text.includes(term));
   }) : toolIds;
   const disabled = settings.status !== 'ready' || Boolean(transfer.pending);
@@ -150,7 +152,6 @@ function ToolRow({ id, enabled, disabled, configuration, onToggle }: {
         <ChevronDown size={16} className={classes['tool-manager-chevron']} aria-hidden="true" />
       </summary>
       <div className={classes['tool-manager-details']}>
-        {configuration}
         <div className={classes['tool-manager-details-heading']}>
           <h2>{t('tools.parameters')}</h2>
           <code>{id}</code>
@@ -164,6 +165,9 @@ function ToolRow({ id, enabled, disabled, configuration, onToggle }: {
           ))}
         </dl>
         <pre aria-label={t('tools.example')}>{JSON.stringify(example, null, 2)}</pre>
+        <ToolDefinitionDetails tool={toolDeclaration(id)} heading={t('tools.modelDefinition')}
+          hint={id === 'subagent' ? t('tools.modelDefinitionSubagent') : undefined} />
+        {configuration}
         {expanded && <UiSlot name="tools.item" context={{ toolId: id, enabled }} />}
       </div>
     </details>

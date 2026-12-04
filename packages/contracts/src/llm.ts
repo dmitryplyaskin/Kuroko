@@ -47,6 +47,8 @@ export type LlmRequest = {
   toolChoice?: LlmToolChoice;
   stream?: boolean;
   includeReasoning?: boolean;
+  /** Include tool definitions in an opt-in streaming event. */
+  includeToolDefinitions?: boolean;
   inputTokenBreakdown?: boolean;
   openingMessage?: true;
 };
@@ -80,6 +82,7 @@ export type LlmTextDelta =
   | { type: 'reasoning_delta'; text: string };
 export type LlmEvent =
   | LlmTextDelta
+  | { type: 'tool_definitions'; tools: LlmTool[] }
   | { type: 'tool_call'; call: LlmToolCall }
   | { type: 'done'; completion: LlmCompletion }
   | ({ type: 'error' } & LlmErrorBody);
