@@ -18,7 +18,12 @@
 .tool-manager-search input::-webkit-search-cancel-button { appearance: none; }
 .tool-manager-count { color: var(--kr-muted); font-size: .875rem; font-variant-numeric: tabular-nums; }
 .tool-manager-list { list-style: none; padding: 0; margin: 0; }
-.tool-manager-row, .tool-manager-empty { border-block-start: 1px solid var(--kr-border); }
+.tool-manager-group, .tool-manager-row, .tool-manager-empty { border-block-start: 1px solid var(--kr-border); }
+.tool-manager-group:last-child[data-collapsed] {
+  overflow: clip;
+  border-end-start-radius: var(--kr-radius-panel);
+  border-end-end-radius: var(--kr-radius-panel);
+}
 .tool-manager-row { position: relative; }
 .tool-manager-row > details > summary::-webkit-details-marker { display: none; }
 .tool-manager-summary {
@@ -33,7 +38,7 @@
   cursor: pointer;
 }
 
-.tool-manager-row:last-child details:not([open]) .tool-manager-summary {
+.tool-manager-group:last-child .tool-manager-row:last-child details:not([open]) .tool-manager-summary {
   border-end-start-radius: var(--kr-radius-panel);
   border-end-end-radius: var(--kr-radius-panel);
 }
@@ -77,11 +82,11 @@
 
 .tool-manager-details-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 .temporary-agent-tools { display: grid; gap: 12px; padding-block: 16px; border-block-start: 1px solid var(--kr-border); }
-.temporary-agent-tools h2 { font-size: 1rem; font-weight: 600; }
+.temporary-agent-tools h3 { font-size: 1rem; font-weight: 600; }
 .temporary-agent-tools > p { color: var(--kr-muted); }
 .temporary-agent-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .temporary-agent-actions > button { max-inline-size: 100%; white-space: normal; }
-.tool-manager-details-heading h2 { font-size: .875rem; font-weight: 650; }
+.tool-manager-details-heading h3 { font-size: .875rem; font-weight: 650; }
 .tool-manager-details-heading code { color: var(--kr-muted); font-size: .8125rem; overflow-wrap: anywhere; }
 .tool-manager-details dl { display: grid; gap: 8px; }
 .tool-manager-details dl > div { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 2px 12px; }

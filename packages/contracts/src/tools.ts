@@ -17,6 +17,7 @@ export type WorldSearchResult = { matches: (WorldEntrySource & { snippet: string
 export type WorldEntriesResult = { entries: (WorldEntrySource & { content: string })[]; missing: WorldEntryRef[] };
 export type ToolPreset = Preset & { enabled: ToolId[]; revision: number };
 export type UpdateToolPreset = { enabled: ToolId[]; revision: number };
+export type DisableToolsRequest = { disabled: ToolId[] };
 export type ToolsResponse = {
   enabled: ToolId[];
   presets?: ToolPreset[];

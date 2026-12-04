@@ -2,7 +2,16 @@ import type { JsonObject } from '@kuroko/contracts/llm';
 import { scratchpadToolId, type ToolId } from '@kuroko/contracts/tools';
 import { BookOpen, CircleCheck, Dices, History, NotebookText, Radio, Search, Workflow, type LucideIcon } from 'lucide-react';
 import type { MessageKey } from '../../shared/i18n/i18n';
+
+const groupLabels = {
+  dice: 'tools.groupDice',
+  memory: 'tools.groupMemory',
+  delegation: 'tools.groupDelegation',
+  diagnostics: 'tools.groupDiagnostics',
+} as const satisfies Record<string, MessageKey>;
+
 type ToolDefinition = {
+  group: keyof typeof groupLabels;
   icon: LucideIcon;
   label: MessageKey;
   description: MessageKey;
@@ -12,6 +21,7 @@ type ToolDefinition = {
 
 export const tools: Record<ToolId, ToolDefinition> = {
   roll_dice: {
+    group: 'dice',
     icon: Dices,
     label: 'tools.dice',
     description: 'tools.diceDescription',
@@ -23,6 +33,7 @@ export const tools: Record<ToolId, ToolDefinition> = {
     example: { rolls: { attack: '2d20kh1 + 5', hit: '$attack >= 15', damage: 'if($hit, 2d6! + 3, 0)' } },
   },
   resolveCheck: {
+    group: 'dice',
     icon: CircleCheck,
     label: 'tools.check',
     description: 'tools.checkDescription',
@@ -39,6 +50,7 @@ export const tools: Record<ToolId, ToolDefinition> = {
     example: { profile: 'attack', sides: 12, target: 9, modifier: 2, mode: 'advantage', damage: { normal: 'd6 + 3', critical: '2d6 + 3' } },
   },
   getRollDetails: {
+    group: 'dice',
     icon: History,
     label: 'tools.rollDetails',
     description: 'tools.rollDetailsDescription',
@@ -46,6 +58,7 @@ export const tools: Record<ToolId, ToolDefinition> = {
     example: { rollIds: ['roll-id'] },
   },
   test_echo: {
+    group: 'diagnostics',
     icon: Radio,
     label: 'tools.echo',
     description: 'tools.echoDescription',
@@ -53,6 +66,7 @@ export const tools: Record<ToolId, ToolDefinition> = {
     example: { text: 'ping' },
   },
   [scratchpadToolId]: {
+    group: 'memory',
     icon: NotebookText,
     label: 'tools.scratchpad',
     description: 'tools.scratchpadDescription',
@@ -60,6 +74,7 @@ export const tools: Record<ToolId, ToolDefinition> = {
     example: { text: 'The witness heard the bell before midnight. Check the timeline before revealing the clue.' },
   },
   searchWorld: {
+    group: 'memory',
     icon: Search,
     label: 'tools.worldSearch',
     description: 'tools.worldSearchDescription',
@@ -67,6 +82,7 @@ export const tools: Record<ToolId, ToolDefinition> = {
     example: { query: ['Grey Harbour', 'smugglers'] },
   },
   getWorldEntries: {
+    group: 'memory',
     icon: BookOpen,
     label: 'tools.worldEntries',
     description: 'tools.worldEntriesDescription',
@@ -74,6 +90,7 @@ export const tools: Record<ToolId, ToolDefinition> = {
     example: { refs: [{ entryId: 'grey-harbour' }, { sectionId: 'factions', entryId: 'smugglers' }] },
   },
   subagent: {
+    group: 'delegation',
     icon: Workflow,
     label: 'tools.delegate',
     description: 'tools.delegateDescription',
@@ -85,3 +102,11 @@ export const tools: Record<ToolId, ToolDefinition> = {
     example: { name: 'Chronologist', task: 'Check whether the timeline and character decisions are consistent. Context: …' },
   },
 };
+
+export function groupTools<Id extends ToolId>(ids: readonly Id[], matches: (id: Id, groupLabel: MessageKey) => boolean) {
+  return Object.entries(groupLabels).flatMap(([group, label]) => {
+    const allItems = ids.filter((id) => tools[id].group === group);
+    const items = allItems.filter((id) => matches(id, label));
+    return items.length ? [{ id: group, label, items, allItems }] : [];
+  });
+}

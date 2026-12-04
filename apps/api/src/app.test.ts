@@ -946,6 +946,29 @@ test('persists independently enabled tools for the signed-in account', async () 
   expect(await (await request(path, { cookie: other })).json()).toEqual({ enabled: [] });
 });
 
+test('disables a list of tools without changing other permissions or the saved preset', async () => {
+  const cookie = createTestSession('disable-tools-owner');
+  const other = createTestSession('disable-tools-other');
+  const path = '/settings/tools';
+  const enabled = ['resolveCheck', 'roll_dice', 'test_echo'];
+  const response = await request(`${path}/presets`, { method: 'POST', cookie, body: { name: 'Проверки', enabled, apply: true } });
+  expect(response.status).toBe(201);
+  const current = await response.json() as ToolsResponse;
+  const disable = (disabled: unknown) => request(`${path}/enabled`, { method: 'PATCH', cookie, body: { disabled } });
+
+  expect((await request(`${path}/roll_dice`, { method: 'PUT', cookie: other, body: { enabled: true } })).status).toBe(200);
+  expect((await request(`${path}/enabled`, { method: 'PATCH', body: { disabled: enabled } })).status).toBe(401);
+  expect((await disable(['roll_dice', 'unknown'])).status).toBe(400);
+  expect(await (await request(path, { cookie })).json()).toEqual(current);
+
+  const dice = ['roll_dice', 'resolveCheck', 'getRollDetails'];
+  const updated = { ...current, enabled: ['test_echo'] };
+  expect(await (await disable(dice)).json()).toEqual(updated);
+  expect(await (await disable(dice)).json()).toEqual(updated);
+  expect(await (await request(path, { cookie })).json()).toEqual(updated);
+  expect(await (await request(path, { cookie: other })).json()).toEqual({ enabled: ['roll_dice'] });
+});
+
 test('manages private tool presets and applies or clears enabled tools as a whole', async () => {
   const cookie = createTestSession('presets-owner');
   const other = createTestSession('presets-other');

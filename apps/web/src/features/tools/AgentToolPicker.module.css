@@ -14,11 +14,12 @@
   background: var(--kr-surface);
 }
 .tools-agent-results {
-  list-style: none;
   max-block-size: min(56dvh, 36rem);
   overflow-y: auto;
   scroll-padding-block: 8px;
 }
+.tools-agent-group + .tools-agent-group { border-block-start: 1px solid var(--kr-border); }
+.tools-agent-group ul { list-style: none; padding: 0; margin: 0; }
 .tools-agent-results li + li { border-block-start: 1px solid var(--kr-border); }
 .tools-agent-results :global(.mantine-Checkbox-body) { gap: 12px; padding: 12px 16px; }
 .tools-agent-results :global(.mantine-Checkbox-labelWrapper) { flex: 1; min-inline-size: 0; }

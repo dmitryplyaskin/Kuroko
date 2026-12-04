@@ -44,6 +44,16 @@ export function createToolsRouter(
     if (request.body && Object.hasOwn(request.body, 'presetId')) selectSubagent(request, response);
     else next();
   });
+  router.patch('/enabled', (request, response) => {
+    const disabled: unknown = request.body?.disabled;
+    if (!isToolSelection(disabled)) {
+      response.status(400).json(errorBody('invalid_request'));
+      return;
+    }
+    const userId: number = response.locals.user.id;
+    store.disableTools(userId, disabled);
+    response.json(read(userId));
+  });
   router.delete('/enabled', (_request, response) => {
     const userId: number = response.locals.user.id;
     store.clear(userId);

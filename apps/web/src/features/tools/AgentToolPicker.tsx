@@ -3,8 +3,9 @@ import { agentToolIds, type AgentToolId } from '@kuroko/contracts/tools';
 import { Search, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useI18n } from '../../shared/i18n/i18n';
-import { tools } from './catalog';
+import { groupTools, tools } from './catalog';
 import pickerClasses from './AgentToolPicker.module.css';
+import { ToolGroup, useToolGroupDisclosure } from './ToolGroup';
 
 export function AgentToolPicker({ selected, disabled, issue, searchRef, onChange }: {
   selected: AgentToolId[];
@@ -18,29 +19,36 @@ export function AgentToolPicker({ selected, disabled, issue, searchRef, onChange
   const [selectedOnly, setSelectedOnly] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const selectedFilter = useRef<HTMLInputElement>(null);
-  const list = useRef<HTMLUListElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const chosen = new Set(selected);
   const terms = query.trim().normalize('NFKC').toLocaleLowerCase(locale).split(/\s+/).filter(Boolean);
-  const matches = agentToolIds.flatMap((id) => {
-    if (selectedOnly && !chosen.has(id)) return [];
-    const name = t(tools[id].label);
-    const description = t(tools[id].description);
-    const text = `${name} ${id} ${description}`.normalize('NFKC').toLocaleLowerCase(locale);
-    return terms.every((term) => text.includes(term)) ? [{ id, name, description }] : [];
+  const disclosure = useToolGroupDisclosure(terms.length > 0);
+  const groups = groupTools(agentToolIds, (id, label) => {
+    if (selectedOnly && !chosen.has(id)) return false;
+    const tool = tools[id];
+    const text = `${t(label)} ${t(tool.label)} ${id} ${t(tool.description)}`.normalize('NFKC').toLocaleLowerCase(locale);
+    return terms.every((term) => text.includes(term));
   });
+  const matches = groups.flatMap(({ items }) => items);
+
+  function changeSearch(value: string) {
+    setQuery(value);
+    disclosure.resetSearch();
+    if (list.current) list.current.scrollTop = 0;
+  }
 
   function clearSearch() {
-    setQuery('');
-    if (list.current) list.current.scrollTop = 0;
+    changeSearch('');
     searchInput.current?.focus();
   }
 
-  function toggle(id: AgentToolId, checked: boolean, input: HTMLInputElement, index: number) {
+  function toggle(id: AgentToolId, checked: boolean, input: HTMLInputElement) {
     onChange(checked ? [...selected, id] : selected.filter((tool) => tool !== id));
     if (selectedOnly && !checked && document.activeElement === input) {
+      const index = groups.filter(({ id }) => disclosure.isExpanded(id)).flatMap(({ items }) => items).indexOf(id);
       requestAnimationFrame(() => {
-        const inputs = list.current?.querySelectorAll('input');
-        (inputs?.[index] ?? inputs?.[index - 1] ?? selectedFilter.current)?.focus();
+        const inputs = [...(list.current?.querySelectorAll('input') ?? [])].filter((element) => !element.closest('[hidden]'));
+        (inputs[index] ?? inputs[index - 1] ?? selectedFilter.current)?.focus();
       });
     }
   }
@@ -54,7 +62,7 @@ export function AgentToolPicker({ selected, disabled, issue, searchRef, onChange
           <X size={16} strokeWidth={1.5} aria-hidden="true" />
         </ActionIcon>}
         onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault(); }}
-        onChange={(event) => { setQuery(event.currentTarget.value); if (list.current) list.current.scrollTop = 0; }} />
+        onChange={(event) => changeSearch(event.currentTarget.value)} />
       <Checkbox ref={selectedFilter} label={t('agents.selectedOnly')} checked={selectedOnly} color="var(--kr-accent)"
         onChange={(event) => { setSelectedOnly(event.currentTarget.checked); if (list.current) list.current.scrollTop = 0; }} />
     </div>
@@ -63,12 +71,27 @@ export function AgentToolPicker({ selected, disabled, issue, searchRef, onChange
       {terms.length > 0 && <span>{t('agents.toolMatches', { count: number.format(matches.length) })}</span>}
     </output>
     {issue && <p className={pickerClasses['tools-agent-picker-error']} role="alert">{issue}</p>}
-    {matches.length ? <ul ref={list} className={pickerClasses['tools-agent-results']}>
-      {matches.map(({ id, name, description }, index) => <li key={id}>
-        <Checkbox name="tools" value={id} checked={chosen.has(id)} color="var(--kr-accent)"
-          label={<span className={pickerClasses['tools-agent-name']}>{name}<code>{id}</code></span>} description={description}
-          onChange={({ currentTarget }) => toggle(id, currentTarget.checked, currentTarget, index)} />
-      </li>)}
-    </ul> : <p className={pickerClasses['tools-agent-empty']}>{t(terms.length ? 'tools.noResults' : 'agents.noSelectedTools')}</p>}
+    {groups.length ? <div ref={list} className={pickerClasses['tools-agent-results']}>
+      {groups.map(({ id: group, label, items, allItems }) => {
+        const title = t(label);
+        const selectedCount = allItems.filter((id) => chosen.has(id)).length;
+        return <ToolGroup key={group} className={pickerClasses['tools-agent-group']} heading="p" title={title}
+          status={t('agents.toolCount', { count: number.format(selectedCount), total: number.format(allItems.length) })}
+          expanded={disclosure.isExpanded(group)} onToggle={() => disclosure.toggle(group)}
+          action={{ label: t('agents.clearToolGroup'), accessibleLabel: t('agents.clearNamedToolGroup', { name: title }),
+            disabled: disabled || !selectedCount, run: () => {
+              if (selectedOnly) selectedFilter.current?.focus();
+              onChange(selected.filter((id) => !allItems.includes(id)));
+            } }}>
+          <ul>
+            {items.map((id) => <li key={id}>
+              <Checkbox name="tools" value={id} checked={chosen.has(id)} color="var(--kr-accent)"
+                label={<span className={pickerClasses['tools-agent-name']}>{t(tools[id].label)}<code>{id}</code></span>}
+                description={t(tools[id].description)} onChange={({ currentTarget }) => toggle(id, currentTarget.checked, currentTarget)} />
+            </li>)}
+          </ul>
+        </ToolGroup>;
+      })}
+    </div> : <p className={pickerClasses['tools-agent-empty']}>{t(terms.length ? 'tools.noResults' : 'agents.noSelectedTools')}</p>}
   </fieldset>;
 }

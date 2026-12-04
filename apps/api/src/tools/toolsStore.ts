@@ -89,6 +89,9 @@ export function createToolsStore(db: Database) {
     if (!source) return 'missing-preset';
     return insertPreset.run(randomUUID(), userId, name, source.tools_json).changes ? 'saved' : 'duplicate';
   });
+  const disableTools = db.transaction((userId: number, ids: readonly ToolId[]) => {
+    for (const id of ids) disable.run(userId, id);
+  });
 
   return {
     list: enabledTools,
@@ -107,6 +110,7 @@ export function createToolsStore(db: Database) {
     set(userId: number, id: ToolId, enabled: boolean) {
       (enabled ? enable : disable).run(userId, id);
     },
+    disableTools: disableTools.immediate,
     clear: (userId: number) => clear.run(userId),
     createPreset: createPreset.immediate,
     savePreset: savePreset.immediate,

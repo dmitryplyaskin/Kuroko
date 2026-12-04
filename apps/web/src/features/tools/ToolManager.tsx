@@ -8,7 +8,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { UiSlot } from '../../modules/UiSlot';
 import { useI18n } from '../../shared/i18n/i18n';
 import { AgentToolPicker } from './AgentToolPicker';
-import { tools } from './catalog';
+import { groupTools, tools } from './catalog';
 import {
   $temporaryAgentToolsSelection, $toolSettings, temporaryAgentToolsChanged, temporaryAgentToolsResetRequested,
   temporaryAgentToolsSaveRequested, toolManagerOpened, toolPresetControls, toolSettingChanged, toolSettingsChangeFx, toolSettingsRetried,
@@ -18,6 +18,7 @@ import { FileTransferButtons, ImportFeedback } from '../../shared/file-transfer/
 import library from '../../shared/library/Library.module.css';
 import { PresetControls } from '../../shared/presets/PresetControls';
 import { ToolDefinitionDetails } from '../../shared/tool-definition/ToolDefinitionDetails';
+import { ToolGroup, useToolGroupDisclosure } from './ToolGroup';
 import classes from './ToolManager.module.css';
 
 export default function ToolManager() {
@@ -30,19 +31,26 @@ export default function ToolManager() {
   const [search, setSearch] = useState('');
   const searchInput = useRef<HTMLInputElement>(null);
   const query = search.trim().normalize('NFKC').toLocaleLowerCase(locale);
+  const disclosure = useToolGroupDisclosure(Boolean(query));
   const terms = query.split(/\s+/);
-  const visible = query ? toolIds.filter((id) => {
+  const groups = groupTools(toolIds, (id, label) => {
+    if (!query) return true;
     const tool = tools[id];
-    const text = `${t(tool.label)} ${id} ${t(tool.description)} ${toolDeclaration(id).description ?? ''}`.normalize('NFKC').toLocaleLowerCase(locale);
+    const text = `${t(label)} ${t(tool.label)} ${id} ${t(tool.description)} ${toolDeclaration(id).description ?? ''}`.normalize('NFKC').toLocaleLowerCase(locale);
     return terms.every((term) => text.includes(term));
-  }) : toolIds;
+  });
   const disabled = settings.status !== 'ready' || Boolean(transfer.pending);
   const subagentOptions = settings.subagent?.presets.map(({ id, name, model, provider }) => ({
     value: id, label: `${name} · ${provider === 'custom' ? t('connection.custom') : providers[provider].label} · ${model}`,
   })) ?? [];
 
+  function changeSearch(value: string) {
+    setSearch(value);
+    disclosure.resetSearch();
+  }
+
   function clearSearch() {
-    setSearch('');
+    changeSearch('');
     searchInput.current?.focus();
   }
 
@@ -74,7 +82,7 @@ export default function ToolManager() {
       <div className={classes['tool-manager-panel']}>
         <div className={classes['tool-manager-toolbar']}>
           <TextInput ref={searchInput} type="search" className={classes['tool-manager-search']} value={search} aria-label={t('tools.search')}
-            placeholder={t('tools.search')} onChange={(event) => setSearch(event.currentTarget.value)}
+            placeholder={t('tools.search')} onChange={(event) => changeSearch(event.currentTarget.value)}
             leftSection={<Search size={16} aria-hidden="true" />}
             rightSection={search && <ActionIcon variant="subtle" color="gray" aria-label={t('tools.clearSearch')} onClick={clearSearch}>
               <X size={16} aria-hidden="true" />
@@ -87,21 +95,31 @@ export default function ToolManager() {
               onClick={() => void change({ kind: 'clear' }).catch(() => {})}>{t('tools.disableAll')}</Button>
           </div>
         </div>
-        {visible.length ? <ul className={classes['tool-manager-list']} aria-label={t('tools.label')}>
-          {visible.map((id) => <ToolRow key={id} id={id} enabled={settings.enabled.includes(id)} disabled={disabled}
-            configuration={id === 'subagent' && <>
-              <NativeSelect
-                label={t('tools.delegatePreset')}
-                description={t(subagentOptions.length ? 'tools.delegatePresetHint' : 'tools.delegatePresetEmpty')}
-                disabled={disabled || !subagentOptions.length}
-                value={settings.subagent?.presetId ?? ''}
-                data={[{ value: '', label: t('tools.delegatePresetNone') }, ...subagentOptions]}
-                onChange={({ currentTarget: { value } }) => void change({ kind: 'subagent', presetId: value || null }).catch(() => {})}
-              />
-              <TemporaryAgentTools disabled={disabled} />
-            </>}
-            onToggle={(enabled) => toggle({ id, enabled })} />)}
-        </ul> : <div className={classes['tool-manager-empty']}>
+        {groups.length ? groups.map(({ id: group, label, items, allItems }) => {
+          const title = t(label);
+          const enabledCount = allItems.filter((id) => settings.enabled.includes(id)).length;
+          return <ToolGroup key={group} className={classes['tool-manager-group']} title={title}
+            status={t('tools.enabledCount', { enabled: number.format(enabledCount), total: number.format(allItems.length) })}
+            expanded={disclosure.isExpanded(group)} onToggle={() => disclosure.toggle(group)}
+            action={{ label: t('tools.disableGroup'), accessibleLabel: t('tools.disableNamedGroup', { name: title }),
+              disabled: disabled || !enabledCount, run: () => void change({ kind: 'disable', ids: allItems }).catch(() => {}) }}>
+            <ul className={classes['tool-manager-list']}>
+              {items.map((id) => <ToolRow key={id} id={id} enabled={settings.enabled.includes(id)} disabled={disabled}
+                configuration={id === 'subagent' && <>
+                  <NativeSelect
+                    label={t('tools.delegatePreset')}
+                    description={t(subagentOptions.length ? 'tools.delegatePresetHint' : 'tools.delegatePresetEmpty')}
+                    disabled={disabled || !subagentOptions.length}
+                    value={settings.subagent?.presetId ?? ''}
+                    data={[{ value: '', label: t('tools.delegatePresetNone') }, ...subagentOptions]}
+                    onChange={({ currentTarget: { value } }) => void change({ kind: 'subagent', presetId: value || null }).catch(() => {})}
+                  />
+                  <TemporaryAgentTools disabled={disabled} />
+                </>}
+                onToggle={(enabled) => toggle({ id, enabled })} />)}
+            </ul>
+          </ToolGroup>;
+        }) : <div className={classes['tool-manager-empty']}>
           <output>{t('tools.noResults')}</output>
           <Button variant="subtle" onClick={clearSearch}>{t('tools.clearSearch')}</Button>
         </div>}
@@ -117,7 +135,7 @@ function TemporaryAgentTools({ disabled }: { disabled: boolean }) {
   ]);
 
   return <section className={classes['temporary-agent-tools']} aria-labelledby="temporary-agent-tools-title">
-    <h2 id="temporary-agent-tools-title">{t('tools.temporaryAgentTools')}</h2>
+    <h3 id="temporary-agent-tools-title">{t('tools.temporaryAgentTools')}</h3>
     <p>{t(configured ? 'tools.temporaryToolsCustom' : 'tools.temporaryToolsInherited')}</p>
     <AgentToolPicker selected={selection} disabled={disabled} onChange={change} />
     <div className={classes['temporary-agent-actions']}>
@@ -153,7 +171,7 @@ function ToolRow({ id, enabled, disabled, configuration, onToggle }: {
       </summary>
       <div className={classes['tool-manager-details']}>
         <div className={classes['tool-manager-details-heading']}>
-          <h2>{t('tools.parameters')}</h2>
+          <h3>{t('tools.parameters')}</h3>
           <code>{id}</code>
         </div>
         <dl>

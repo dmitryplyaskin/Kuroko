@@ -1,5 +1,5 @@
 import { attach, combine, createEffect, createEvent, createStore, sample } from 'effector';
-import { isAgentToolId, isToolSelection, type AgentToolId, type ToolId, type ToolPreset, type ToolsResponse } from '@kuroko/contracts/tools';
+import { isAgentToolId, isToolSelection, type AgentToolId, type DisableToolsRequest, type ToolId, type ToolPreset, type ToolsResponse } from '@kuroko/contracts/tools';
 import { readPresetName, type PresetAction } from '@kuroko/contracts/presets';
 import { inActiveSession, $activeSession, protectedRequestFailed, sessionEnded, sessionStarted, type ActiveSession } from '../../platform/session/model';
 import { sessionRequest } from '../../platform/session/request';
@@ -11,6 +11,7 @@ import { downloadTransferFile, fileRecord, importItems, readTransferFile, transf
 
 type Toggle = { id: ToolId; enabled: boolean };
 type Change = { kind: 'toggle'; tool: Toggle } | { kind: 'clear' } | { kind: 'subagent'; presetId: string | null }
+  | { kind: 'disable'; ids: ToolId[] }
   | { kind: 'temporaryAgentTools'; tools: AgentToolId[] | null } | PresetAction;
 type Preferences = {
   status: 'idle' | 'loading' | 'ready' | 'loadError' | 'saving';
@@ -77,6 +78,10 @@ const saveToolSettingFx = createEffect(({ session, change, enabled, revision }: 
         { method: 'PUT', body: { enabled: change.tool.enabled } });
     case 'clear':
       return sessionRequest<ToolsResponse>(session, `${path}/enabled`, { method: 'DELETE' });
+    case 'disable':
+      return sessionRequest<ToolsResponse>(session, `${path}/enabled`, {
+        method: 'PATCH', body: { disabled: change.ids } satisfies DisableToolsRequest,
+      });
     case 'subagent':
       return sessionRequest<ToolsResponse>(session, `${path}/subagent-connection`, { method: 'PUT', body: { presetId: change.presetId } });
     case 'temporaryAgentTools':
@@ -107,7 +112,8 @@ export const $toolSettings = createStore<Preferences>(initial)
   }))
   .on(loadFailed, (current, { error }) => ({ ...current, status: 'loadError', error: errorCode(error) }))
   .on(saveFailed, (current, { change, error }) => ({
-    ...current, status: 'ready', error: change.kind === 'toggle' || change.kind === 'clear' || change.kind === 'subagent' || change.kind === 'temporaryAgentTools'
+    ...current, status: 'ready', error: change.kind === 'toggle' || change.kind === 'clear' || change.kind === 'disable' ||
+      change.kind === 'subagent' || change.kind === 'temporaryAgentTools'
       ? errorCode(error) : undefined,
   }))
   .reset(sessionEnded);
