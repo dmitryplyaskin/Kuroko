@@ -67,7 +67,9 @@ const tools: Record<ToolId, ToolDefinition> = {
   [scratchpadToolId]: {
     declaration: {
       name: scratchpadToolId,
-      description: 'Write a working note and take another step before finishing the current reply. Notes also carry forward in conversation history. Record useful plans, checks, or unrevealed story facts already in context. Then act on the note or finish the reply. Avoid duplicating notes, quoting them in the reply, or including credentials. The user can reveal notes outside GM mode.',
+      description: 'Record a short working note when it helps a later step or turn. Save an actionable plan, a consistency check, or a relevant fact already in context. '
+        + 'Returns recorded: true on success. Notes can carry forward in conversation history, and the user can reveal them outside GM mode. '
+        + 'Keep credentials out of notes. Avoid duplicate notes and quoting notes in the reply.',
       parameters: {
         type: 'object',
         properties: {
@@ -86,13 +88,14 @@ const tools: Record<ToolId, ToolDefinition> = {
   subagent: {
     declaration: {
       name: 'subagent',
-      description: 'Delegate a task and wait for its answer. Pass agentId to use a saved agent’s instructions and tools. Use distinct names to run independent instances in parallel, including with the same agentId. Reuse the same agentId and name, when provided, to continue an instance’s history in this chat.',
+      description: 'Delegate a self-contained subtask that benefits from specialized instructions or independent work. The agent receives your task and its own instance history, when available. Include the goal, relevant facts from the main chat, and the expected result in task. '
+        + 'Pass agentId to use a saved agent, or omit it for a temporary agent. Use distinct names for parallel instances. For follow-ups in this chat, reuse the same agentId and original name if supplied, or reuse the name of a named temporary agent. Returns an answer and may include rollIds.',
       parameters: {
         type: 'object',
         properties: {
-          task: { type: 'string', description: 'The task and any relevant context.', minLength: 1, maxLength: delegatedTaskLimit },
+          task: { type: 'string', description: 'Self-contained task with the goal, relevant context from the main chat, and expected result.', minLength: 1, maxLength: delegatedTaskLimit },
           agentId: { type: 'string', description: 'Optional saved agent ID. Omit it to create a temporary agent with the default tool permissions.' },
-          name: { type: 'string', description: 'Optional instance name. With a saved agent ID, use distinct names for independent runs of that agent.', minLength: 1, maxLength: subagentNameLimit },
+          name: { type: 'string', description: 'Optional instance name. Reuse it for a follow-up or use a distinct name for an independent run.', minLength: 1, maxLength: subagentNameLimit },
         },
         required: ['task'],
       },

@@ -2,13 +2,13 @@ import type { JsonObject, LlmTool } from '@kuroko/contracts/llm';
 
 export const resolveCheckDeclaration: LlmTool = {
   name: 'resolveCheck',
-  description: 'Resolve a numeric game check against an established target using a rules profile. '
-    + 'For standard, critical and attack, sides sets the die size and defaults to 20. Standard compares total >= target. '
+  description: 'Roll and resolve a check against an established difficulty or defense using a supported rules profile. Use roll_dice for custom formulas when available. '
+    + 'Choose standard for total >= target with no special faces. For standard, critical and attack, sides sets the die size and defaults to 20. '
     + 'Critical and attack make the highest face a critical success. A natural 1 is a critical failure in critical and an automatic miss in attack. '
     + 'The legacy d20-critical and d20-attack profiles use d20. Advantage keeps the higher die; disadvantage keeps the lower die. '
     + 'Only the selected face determines criticals. When damage applies, declare the normal formula and the critical formula for a profile with critical success. '
     + 'Rolls damage only on a hit and only for the applicable outcome. Does not change HP or choose actions for the player. '
-    + 'Returns a compact check and rollId. If enabled, use getRollDetails by rollId when you need the full trace. Do not reroll saved outcomes.',
+    + 'Returns check.outcome, rollId, and damage when rolled. Use details: true for an immediate trace, or getRollDetails with rollId for later lookup when available. Do not reroll saved outcomes.',
   parameters: {
     type: 'object', additionalProperties: false, required: ['profile', 'target'],
     properties: {
@@ -21,7 +21,7 @@ export const resolveCheckDeclaration: LlmTool = {
         type: 'object', additionalProperties: false, required: ['normal'],
         properties: {
           normal: { type: 'string', description: 'Damage expression for a normal hit.' },
-          critical: { type: 'string', description: 'Required if the chosen profile has critical success.' },
+          critical: { type: 'string', description: 'Critical-hit damage expression. Include it when supplying damage for critical, attack, d20-critical, or d20-attack.' },
         },
       },
       purpose: { type: 'string', maxLength: 300, description: 'Optional purpose stated before rolling.' },

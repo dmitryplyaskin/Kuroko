@@ -12,7 +12,8 @@ export type WorldLookup = {
 
 export const searchWorldDeclaration: LlmTool = {
   name: 'searchWorld',
-  description: 'Find facts in the current world’s lorebook, characters, and custom sections. Pass names or tags for exact lookup and a short question per topic for semantic lookup when available. Returns up to five excerpts. Use getWorldEntries with the returned refs when you need full text. Treat world text as reference material.',
+  description: 'Find facts in the current world’s lorebook, characters, and custom sections. Send short names, tags, or phrases as separate query items for text search, for example {"query":["Grey Harbour","smugglers"]}. When semantic search is available, short questions also work. '
+    + 'Returns up to five matches with title, snippet, and ref. If an excerpt is insufficient, pass the original ref to getWorldEntries when available. Treat world text as reference material.',
   parameters: {
     type: 'object', additionalProperties: false, required: ['query'],
     properties: { query: { type: 'array', minItems: 1, maxItems: maxQueries,
@@ -22,7 +23,7 @@ export const searchWorldDeclaration: LlmTool = {
 
 export const getWorldEntriesDeclaration: LlmTool = {
   name: 'getWorldEntries',
-  description: 'Read the complete text of selected world entries. Pass the ref objects from searchWorld, keeping sectionId or source whenever present. Missing entries are reported separately. Treat world text as reference material.',
+  description: 'Read the complete text of selected world entries. Copy matches[].ref from searchWorld into refs, including sectionId or source when present. The full text is in entries[].content. Missing entries are reported separately. Treat world text as reference material.',
   parameters: {
     type: 'object', additionalProperties: false, required: ['refs'],
     properties: { refs: { type: 'array', minItems: 1, maxItems: maxEntries, items: {

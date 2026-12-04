@@ -6,12 +6,15 @@ const maxRollIds = 20;
 
 export const rollDetailsDeclaration: LlmTool = {
   name: 'getRollDetails',
-  description: 'Read saved roll_dice or resolveCheck traces from this chat using their rollIds. Use only when a compact result is insufficient. '
-    + 'Includes individual dice, rerolls, explosions, selected faces, references, and the rules snapshot for a check. '
-    + 'One rollId covers the entire saved invocation. Missing or invalid IDs are reported separately. This never rolls again.',
+  description: 'Read full traces from earlier roll_dice or resolveCheck calls when compact results are insufficient. Use distinct rollIds from completed calls. '
+    + 'The main model can look up saved rolls in the current chat. A subagent can look up only rolls made in its current delegated task. '
+    + 'Each rollId covers the entire original call. The trace includes dice, rerolls, explosions, selected faces, and check rules where applicable. Missing or invalid IDs are reported separately. This never rolls again.',
   parameters: {
     type: 'object', additionalProperties: false, required: ['rollIds'],
-    properties: { rollIds: { type: 'array', minItems: 1, maxItems: maxRollIds, items: { type: 'string' } } },
+    properties: {
+      rollIds: { type: 'array', minItems: 1, maxItems: maxRollIds, items: { type: 'string' },
+        description: 'Distinct rollId values returned by earlier calls, copied exactly.' },
+    },
   },
 };
 

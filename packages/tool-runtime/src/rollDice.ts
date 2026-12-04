@@ -2,17 +2,13 @@ import type { JsonObject, LlmTool } from '@kuroko/contracts/llm';
 
 export const rollDiceDeclaration: LlmTool = {
   name: 'roll_dice',
-  description: 'Roll numeric dice for game mechanics. Pass rolls as a nested object or array with expression strings as leaves. '
-    + 'Supports dN, NdN, arithmetic, parentheses, floor/ceil/round, max/min, and khK/klK to keep the highest/lowest dice chains. '
-    + 'Use ! to explode on the maximum face, ro<3 to reroll a face once, or r<3 to reroll repeatedly. Reroll before exploding and put keep last. '
-    + 'Comparisons return booleans. count(5d10, >=8) counts qualifying kept chains, while countFaces($pool, >=8 and !=10) counts accepted faces. '
-    + 'face($pool) returns one kept face and errors on ambiguity. Save a pure dice leaf to reuse it as a pool. '
-    + 'Use $attack or ref(["checks",0]) to reference saved results without rerolling. Forward references are allowed. '
-    + 'Boolean not/and/or and if(test,then,else) evaluate lazily. All requested leaves are evaluated, so put conditional dice inside if. '
+  description: 'Evaluate custom dice formulas for damage, pools, or conditional rolls. For a supported check against an established target, prefer resolveCheck when available. '
+    + 'Pass a nested object or array of expression strings as rolls. Use $attack or ref(["checks",0]) to reuse results within that input, including forward references. '
     + 'Example: {"rolls":{"attack":"2d20kh1 + 5","hit":"$attack >= 15","damage":"if($hit, 2d6! + 3, 0)"}}. '
-    + 'Returns rollId, values, and any errors. A failed leaf is null; independent leaves still resolve. '
-    + 'If you need the full trace after rolling, use getRollDetails with the returned rollId when available. '
-    + 'Use details only when the full trace is needed immediately. Do not repeat a roll to seek a preferred result or choose actions for the player.',
+    + 'Use dN/NdN, arithmetic, comparisons, floor/ceil/round, and max/min. Apply modifiers in order: ro<3 rerolls once or r<3 repeatedly, ! explodes on the maximum face, khK/klK keeps K highest/lowest chains. '
+    + 'count(5d10, >=8) counts matching kept chains. countFaces($pool, >=8 and !=10) counts matching accepted faces. face($pool) requires one kept face. Use a pure dice expression for $pool. '
+    + 'The and/or operators short-circuit. All leaves run, so use if(test,then,else) to roll only in the chosen branch. '
+    + 'Returns rollId, values, and any errors. Failed leaves are null. Use details: true for an immediate trace or pass rollId to getRollDetails later when available. Do not reroll for a preferred result or choose actions for the player.',
   parameters: {
     type: 'object',
     properties: {
