@@ -1,4 +1,4 @@
-import type { AgentInputDefinition } from '@kuroko/contracts/agentInputs';
+import type { AgentInputDefinition } from '@kuroko/contracts/agents';
 import type { ChatVariableOverride } from '@kuroko/contracts/chat';
 import type { JsonObject, JsonValue } from '@kuroko/contracts/llm';
 import { isPersonaId, type PersonaForPrompt } from '@kuroko/contracts/personas';

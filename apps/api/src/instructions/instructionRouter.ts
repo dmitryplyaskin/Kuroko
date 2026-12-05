@@ -1,4 +1,4 @@
-import { readAgentInputDefinitions, readAgentInputValues } from '@kuroko/contracts/agentInputs';
+import { readAgentInputDefinitions, readAgentInputValues } from '@kuroko/contracts/agents';
 import type { SavedChat } from '@kuroko/contracts/chat';
 import { errorBody } from '@kuroko/contracts/errors';
 import { instructionPresetTextLimit, isWorldBinding, readInstructionContent, readInstructionText, type ActiveChatInstruction, type CreateInstructionPreset, type InstructionBindingContext,

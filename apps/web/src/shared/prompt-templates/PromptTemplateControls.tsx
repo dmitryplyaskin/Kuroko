@@ -1,4 +1,4 @@
-import { readAgentInputValues, type AgentInputDefinition } from '@kuroko/contracts/agentInputs';
+import { readAgentInputValues, type AgentInputDefinition } from '@kuroko/contracts/agents';
 import { instructionPresetTextLimit, readInstructionText, type InstructionPreviewWorld } from '@kuroko/contracts/instructions';
 import { Alert, Button, Checkbox, Modal, NativeSelect, Textarea, TextInput } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';

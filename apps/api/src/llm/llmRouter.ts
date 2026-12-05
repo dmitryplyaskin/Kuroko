@@ -1,7 +1,6 @@
 import { once } from 'node:events';
 import { Router, type RequestHandler, type Response } from 'express';
-import { readAgentInputValues } from '@kuroko/contracts/agentInputs';
-import { isAgentId } from '@kuroko/contracts/agents';
+import { isAgentId, readAgentInputValues } from '@kuroko/contracts/agents';
 import { errorBody } from '@kuroko/contracts/errors';
 import type { LlmEvent } from '@kuroko/contracts/llm';
 import {

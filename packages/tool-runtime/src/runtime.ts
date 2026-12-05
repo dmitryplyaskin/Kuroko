@@ -1,5 +1,4 @@
-import { readAgentInputValues } from '@kuroko/contracts/agentInputs';
-import { isAgentId } from '@kuroko/contracts/agents';
+import { isAgentId, readAgentInputValues } from '@kuroko/contracts/agents';
 import type { ChatToolCall } from '@kuroko/contracts/chat';
 import type { JsonObject, JsonValue, LlmMessage, LlmTool, LlmToolCall } from '@kuroko/contracts/llm';
 import { delegatedTaskLimit, isToolId, isWorldLookupToolId, readDelegatedTask, readScratchpadText, readSubagentName, readWorldEntryRefs, scratchpadTextLimit, scratchpadToolId, subagentNameLimit, toolIds, worldEntryRefLimit, type ToolId } from '@kuroko/contracts/tools';

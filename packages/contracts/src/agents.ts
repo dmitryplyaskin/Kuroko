@@ -2,6 +2,9 @@ import { readAgentInputDefinitions, type AgentInputDefinition } from './agentInp
 import { instructionTextLimit, isWorldBinding, readInstructionText } from './instructions';
 import { isAgentToolSelection, readSubagentName, type AgentToolId } from './tools';
 
+export { agentInputDescriptionLimit, agentInputKinds, agentInputLimit, readAgentInputDefinitions, readAgentInputValues,
+  type AgentInputDefinition, type AgentInputKind } from './agentInputs';
+
 export type AgentDraft = { name: string; description: string; instructions: string; tools: AgentToolId[]; worldId?: string | null; inputs?: AgentInputDefinition[] };
 export type UpdateAgent = AgentDraft & { revision: number };
 export type DeleteAgent = Pick<UpdateAgent, 'revision'>;

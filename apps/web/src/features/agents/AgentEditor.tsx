@@ -1,6 +1,6 @@
 import { Alert, Button, Checkbox, Fieldset, Modal, NativeSelect, SimpleGrid, Stack, Tabs, Text, TextInput } from '@mantine/core';
-import { agentInputDescriptionLimit, agentInputKinds, agentInputLimit, type AgentInputDefinition } from '@kuroko/contracts/agentInputs';
-import { agentDescriptionLimit, agentInstructionsLimit, type AgentField } from '@kuroko/contracts/agents';
+import { agentDescriptionLimit, agentInputDescriptionLimit, agentInputKinds, agentInputLimit, agentInstructionsLimit,
+  type AgentField, type AgentInputDefinition } from '@kuroko/contracts/agents';
 import { subagentNameLimit } from '@kuroko/contracts/tools';
 import { useUnit } from 'effector-react';
 import { ArrowLeft } from 'lucide-react';
