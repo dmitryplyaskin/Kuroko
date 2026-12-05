@@ -6,6 +6,7 @@ import { chatInstructionActivity, createChatActivity, recordModelRequest } from 
 import { randomUUID } from 'node:crypto';
 import { renderAgentDescription } from '../agents/agentDescription';
 import type { createAgentsStore } from '../agents/agentsStore';
+import { AgentInputError, renderWorldEntry, type createAgentInstructionRenderer } from '../agents/resolveAgentInputs';
 import type { createConnectionStore } from '../connection/connectionStore';
 import type { createChatTemplate } from '../instructions/chatPrompt';
 import { PromptTemplateError, type createPromptRenderer } from '../instructions/promptTemplate';
@@ -16,6 +17,7 @@ import { localPromptBudget } from '../llm/tokenCounter';
 import type { createWorldLookup } from '../realms/worldLookup';
 import type { createToolsStore } from './toolsStore';
 import type { ServerToolRegistry } from '../plugins/runtime';
+import type { createPersonaStore } from '../personas/personaStore';
 
 const maxToolRounds = 16;
 
@@ -23,13 +25,16 @@ export function createSubagentToolDescriptions(
   agents: Pick<ReturnType<typeof createAgentsStore>, 'catalog'>,
   tools: Pick<ReturnType<typeof createToolsStore>, 'temporaryAgentTools'>,
   renderPrompt: ReturnType<typeof createPromptRenderer>,
+  selectPersona: ReturnType<typeof createPersonaStore>['selection'],
 ) {
   return (userId: number, declarations: LlmTool[], hasChatWorld = false) => {
     if (!declarations.some(({ name }) => name === 'subagent')) return declarations;
     const catalog = agents.catalog(userId).flatMap((agent) => {
       const description = renderAgentDescription(renderPrompt, userId, agent);
-      return description === undefined ? [] : [{ id: agent.id, name: agent.name, description }];
+      return description === undefined ? [] : [{ id: agent.id, name: agent.name, description, ...(agent.inputs && { inputs: agent.inputs }) }];
     });
+    const hasInputs = catalog.some(({ inputs }) => inputs?.length);
+    const persona = catalog.some(({ inputs }) => inputs?.some(({ kind }) => kind === 'persona')) ? selectPersona(userId) : undefined;
     const temporaryTools = tools.temporaryAgentTools(userId);
     return declarations.map((tool) => tool.name === 'subagent' ? {
       ...tool,
@@ -37,6 +42,8 @@ export function createSubagentToolDescriptions(
         tool.description,
         temporaryTools.length ? `Tools for temporary agents: ${temporaryTools.join(', ')}.` : 'Temporary agents have no tools.',
         !hasChatWorld && temporaryTools.some(isWorldLookupToolId) && 'Temporary agents can use world lookup tools when the chat has a linked world.',
+        hasInputs && 'For declared inputs, use persona and character IDs as strings, arrays of character IDs for characters, and refs from the chat or searchWorld for worldEntry and worldEntries. For text and json pass the literal value. Send required inputs on every call.',
+        persona?.id && `Current player persona: ${JSON.stringify({ id: persona.id, name: persona.name })}`,
         catalog.length && `Choose a saved agent by its description and pass its id as agentId: ${JSON.stringify(catalog)}`,
       ].filter(Boolean).join('\n'),
     } : tool);
@@ -47,13 +54,13 @@ export function createDelegateTask(
   llm: Pick<ReturnType<typeof createLlmService>, 'generate'>,
   tools: Pick<ReturnType<typeof createToolsStore>, 'list' | 'subagentPresetId' | 'temporaryAgentTools'>,
   agents: Pick<ReturnType<typeof createAgentsStore>, 'find'>,
-  renderPrompt: ReturnType<typeof createPromptRenderer>,
+  renderAgentInstruction: ReturnType<typeof createAgentInstructionRenderer>,
   findWorld: ReturnType<typeof createWorldLookup>,
   chatTemplate: ReturnType<typeof createChatTemplate>,
   findPreset: ReturnType<typeof createConnectionStore>['find'],
   pluginTools?: ServerToolRegistry,
 ) {
-  return async (userId: number, { task, name: instanceName, agentId, history = [], worldRefs }: DelegateTaskRequest, signal: AbortSignal,
+  return async (userId: number, { task, name: instanceName, agentId, history = [], worldRefs, inputs }: DelegateTaskRequest, signal: AbortSignal,
     onActivity?: (entry: ChatActivityEntry, signal: AbortSignal) => Promise<void>, chat?: SavedChat): Promise<DelegateTaskResult> => {
     signal.throwIfAborted();
     const enabled = tools.list(userId);
@@ -62,6 +69,7 @@ export function createDelegateTask(
     const agent = agentId ? agents.find(userId, agentId) : undefined;
     if (agentId && !agent) return { result: 'Saved agent not found. Use an agentId from the available agents.', isError: true };
     if (agent && !agent.enabled) return { result: 'Saved agent is disabled. Choose an available agent.', isError: true };
+    if (!agent && inputs && Object.keys(inputs).length) return { result: 'Named inputs require a saved agent with declared inputs.', isError: true };
     const name = instanceName ?? agent?.name;
 
     const presetId = tools.subagentPresetId(userId);
@@ -86,8 +94,7 @@ export function createDelegateTask(
       const rendered = [];
       for (const entry of entries) {
         try {
-          const character = entry.ref.source === 'character' ? entry.title : undefined;
-          rendered.push({ ...entry, content: scene.render(entry.content, { character }) });
+          rendered.push(renderWorldEntry(entry, scene.render));
         } catch (error) {
           if (!(error instanceof PromptTemplateError)) throw error;
           return { result: `The world entry ${JSON.stringify(entry.ref)} could not be rendered.`, isError: true };
@@ -99,10 +106,14 @@ export function createDelegateTask(
     if (agent) {
       try {
         const sameScene = scene && (!agent.worldId || agent.worldId === scene.worldId);
-        const render = renderPrompt(userId, { agent: { name: name ?? agent.name } }, agent.worldId ?? scene?.worldId,
-          sameScene ? scene.startId : undefined, undefined, { overrides: sameScene ? chat?.variableOverrides : undefined });
-        customInstructions = render(agent.instructions).trim();
+        customInstructions = renderAgentInstruction(userId, {
+          name: name ?? agent.name, instruction: agent.instructions, worldId: agent.worldId ?? scene?.worldId,
+          startId: sameScene ? scene.startId : undefined, overrides: sameScene ? chat?.variableOverrides : undefined,
+          definitions: agent.inputs, values: inputs,
+          world: allowedTools.includes('getWorldEntries') && (!chat?.realmId || worldId === chat.realmId) ? worldLookup : undefined,
+        });
       } catch (error) {
+        if (error instanceof AgentInputError) return { result: error.message, isError: true };
         if (!(error instanceof PromptTemplateError)) throw error;
         return { result: 'The saved agent instructions could not be rendered.', isError: true };
       }
@@ -119,12 +130,14 @@ export function createDelegateTask(
     ].filter(Boolean).join('\n');
     const messages: LlmMessage[] = [{ role: 'system', content: instructions }, ...prior, { role: 'user', content: taskWithContext }];
     const declarations = [...toolDeclarations(allowedTools, worldLookup), ...(pluginTools?.declarations(userId) ?? [])];
-    if (worldRefs) {
+    if (worldRefs || agent?.inputs?.length) {
       const preset = findPreset(userId, presetId);
       if (!preset) return { result: 'Subagent generation failed (missing_preset).', isError: true };
       const { cost, available } = localPromptBudget(preset, declarations);
-      if (Buffer.byteLength(taskWithContext) > providerBodyByteLimit || messages.reduce((total, message) => total + cost(message), 0) > available) {
-        return { result: 'The task and attached world entries exceed the subagent context budget. Send fewer refs or use an agent with a larger context window.', isError: true };
+      if (Buffer.byteLength(taskWithContext) + Buffer.byteLength(instructions) > providerBodyByteLimit ||
+          messages.reduce((total, message) => total + cost(message), 0) > available) {
+        return { result: agent?.inputs?.length ? 'The task and agent inputs exceed the subagent context budget. Use fewer inputs or an agent with a larger context window.'
+          : 'The task and attached world entries exceed the subagent context budget. Send fewer refs or use an agent with a larger context window.', isError: true };
       }
     }
     const trace: ChatToolCall[] = [];

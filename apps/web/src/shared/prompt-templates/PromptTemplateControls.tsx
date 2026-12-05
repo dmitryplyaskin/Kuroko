@@ -1,5 +1,6 @@
+import { readAgentInputValues, type AgentInputDefinition } from '@kuroko/contracts/agentInputs';
 import { instructionPresetTextLimit, readInstructionText, type InstructionPreviewWorld } from '@kuroko/contracts/instructions';
-import { Alert, Button, Checkbox, Modal, NativeSelect, TextInput } from '@mantine/core';
+import { Alert, Button, Checkbox, Modal, NativeSelect, Textarea, TextInput } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { realmPageSize, realmSearchMaxLength } from '@kuroko/contracts/realms';
 import { useEffect, useId, useMemo, useState } from 'react';
@@ -12,10 +13,11 @@ import classes from './PromptTemplateControls.module.css';
 
 export type ChosenWorld = { id: string; title: string };
 
-export function PromptTemplateControls({ text, disabled, agentName, worldId, worldTitle, fixedWorld = false, onUpdate }: {
+export function PromptTemplateControls({ text, disabled, agentName, agentInputs, worldId, worldTitle, fixedWorld = false, onUpdate }: {
   text: string;
   disabled: boolean;
   agentName?: string;
+  agentInputs?: AgentInputDefinition[];
   worldId?: string | null;
   worldTitle?: string;
   fixedWorld?: boolean;
@@ -43,9 +45,9 @@ export function PromptTemplateControls({ text, disabled, agentName, worldId, wor
     {insertionError === text && <Alert color="red" role="alert">{t('templates.insertionLimit')}</Alert>}
     <Modal opened={dialog !== null} onClose={() => setDialog(null)} title={t(title)} size="lg"
       closeButtonProps={{ 'aria-label': t('common.close') }}>
-      {dialog === 'preview' && <Preview text={text} agentName={agentName} worldId={worldId} />}
+      {dialog === 'preview' && <Preview text={text} agentName={agentName} agentInputs={agentInputs} worldId={worldId} />}
       {dialog === 'world' && <WorldPicker selected={worldId} onSelect={(world) => {
-        const code = world && !worldId && !/\bworld\s*\(/.test(text) ? worldContextTemplate : undefined;
+        const code = world && !worldId && !agentInputs?.length && !/\bworld\s*\(/.test(text) ? worldContextTemplate : undefined;
         if (!onUpdate({ world, code })) return false;
         setInsertionError(null);
         setDialog(null);
@@ -55,7 +57,7 @@ export function PromptTemplateControls({ text, disabled, agentName, worldId, wor
   </>;
 }
 
-function Preview({ text, agentName, worldId }: { text: string; agentName?: string; worldId?: string | null }) {
+function Preview({ text, agentName, agentInputs, worldId }: { text: string; agentName?: string; agentInputs?: AgentInputDefinition[]; worldId?: string | null }) {
   const { t } = useI18n();
   const dialog = useId();
   const [state, load, close, retry] = useUnit([templatePreviewWorld.$state, templatePreviewWorld.requested,
@@ -64,30 +66,38 @@ function Preview({ text, agentName, worldId }: { text: string; agentName?: strin
   useEffect(() => { if (worldId) load({ dialog, input: worldId }); }, [dialog, load, worldId]);
   useEffect(() => () => { close(dialog); }, [dialog, close]);
 
-  if (!worldId) return <PreviewOutput text={text} agentName={agentName} />;
+  if (!worldId) return <PreviewOutput text={text} agentName={agentName} agentInputs={agentInputs} />;
   if (!current || current.status === 'loading') return <output>{t('realms.loading')}</output>;
   if (current.status === 'error') return <div className={classes['prompt-template-help']}>
     <Alert color="red" role="alert">{t(`error.${current.code}`)}</Alert>
     <Button variant="default" onClick={() => retry(dialog)}>{t('common.retryLoad')}</Button>
   </div>;
-  return <PreviewOutput text={text} agentName={agentName} worldId={worldId} world={current.data} />;
+  return <PreviewOutput text={text} agentName={agentName} agentInputs={agentInputs} worldId={worldId} world={current.data} />;
 }
 
-function PreviewOutput({ text, agentName, worldId, world }: {
-  text: string; agentName?: string; worldId?: string; world?: InstructionPreviewWorld;
+function PreviewOutput({ text, agentName, agentInputs, worldId, world }: {
+  text: string; agentName?: string; agentInputs?: AgentInputDefinition[]; worldId?: string; world?: InstructionPreviewWorld;
 }) {
   const { t } = useI18n();
   const dialog = useId();
   const [state, load, close, retry] = useUnit([templatePreview.$state, templatePreview.requested, templatePreview.closed, templatePreview.retried]);
   const [gmMode, setGmMode] = useState(false);
   const [startId, setStartId] = useState(world?.starts[0]?.id ?? '');
+  const [valuesText, setValuesText] = useState('{}');
+  const [debouncedValues] = useDebouncedValue(valuesText, 300);
   const chatTitle = t('templates.exampleScene');
   const shownAgentName = agentName === undefined ? undefined : agentName || t('templates.exampleAgent');
-  const input = useMemo(() => ({ text, chatTitle, gmMode, agentName: shownAgentName, worldId, startId: startId || undefined }),
-    [text, chatTitle, gmMode, shownAgentName, worldId, startId]);
+  const input = useMemo(() => {
+    const request = { text, chatTitle, gmMode, agentName: shownAgentName, worldId, startId: startId || undefined };
+    if (!agentInputs?.length) return request;
+    try {
+      const values = readAgentInputValues(JSON.parse(debouncedValues));
+      if (values) return { ...request, agentInputs: { definitions: agentInputs, values } };
+    } catch { /* Wait for valid input before making a preview request. */ }
+  }, [text, chatTitle, gmMode, shownAgentName, worldId, startId, agentInputs, debouncedValues]);
   const current = state?.request.dialog === dialog && state.request.input === input ? state : null;
 
-  useEffect(() => { load({ dialog, input }); }, [dialog, load, input]);
+  useEffect(() => { if (input) load({ dialog, input }); else close(dialog); }, [dialog, load, close, input]);
   useEffect(() => () => { close(dialog); }, [dialog, close]);
 
   return <div className={classes['prompt-template-help']}>
@@ -101,13 +111,18 @@ function PreviewOutput({ text, agentName, worldId, world }: {
     </>}
     {shownAgentName === undefined && <Checkbox label={t('templates.previewGm')} checked={gmMode}
       onChange={(event) => setGmMode(event.currentTarget.checked)} />}
-    {!current || current.status === 'loading' ? <output>{t('templates.loading')}</output> : current.status === 'error'
+    {agentInputs?.length ? <Textarea label={t('templates.agentPreviewInputs')} description={t('templates.agentPreviewInputsHelp')}
+      value={valuesText} onChange={(event) => setValuesText(event.currentTarget.value)} error={!input && t('templates.agentPreviewInputsInvalid')}
+      autosize minRows={2} maxRows={8} spellCheck={false} dir="ltr" /> : null}
+    {!input ? null : !current || current.status === 'loading' ? <output>{t('templates.loading')}</output> : current.status === 'error'
       ? <>
         <Alert color="red" role="alert" title={current.code === 'prompt_template_invalid' ? t('templates.previewErrorTitle') : undefined}>
           {current.code === 'prompt_template_invalid' && current.field
-            ? t('templates.lineError', { line: current.field }) : t(`error.${current.code}`)}
+            ? t('templates.lineError', { line: current.field }) : current.code === 'agent_input_invalid' && current.field
+              ? t('templates.agentPreviewInputError', { field: current.field }) : t(`error.${current.code}`)}
         </Alert>
-        {current.code !== 'prompt_template_invalid' && <Button variant="default" onClick={() => retry(dialog)}>{t('common.retryLoad')}</Button>}
+        {current.code !== 'prompt_template_invalid' && current.code !== 'agent_input_invalid' &&
+          <Button variant="default" onClick={() => retry(dialog)}>{t('common.retryLoad')}</Button>}
       </>
       : current.data.text ? <>
         <TextTokenCount text={current.data.text} target={agentName !== undefined ? 'subagent' : undefined} />

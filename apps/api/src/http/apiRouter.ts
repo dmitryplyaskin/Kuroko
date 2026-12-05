@@ -48,6 +48,7 @@ import { createWorldSearchSettingsStore } from '../realms/semantic/settingsStore
 import { createWorldLookup } from '../realms/worldLookup';
 import { createAppUpdateCheck } from '../releases/appUpdates';
 import { createDelegateTask, createSubagentToolDescriptions } from '../tools/delegateTask';
+import { createAgentInstructionRenderer } from '../agents/resolveAgentInputs';
 import { createToolsRouter } from '../tools/toolsRouter';
 import { createToolsStore } from '../tools/toolsStore';
 import { errorBody } from '@kuroko/contracts/errors';
@@ -86,11 +87,12 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
     renderChatTemplate: (userId, chat, template, variables) => chatTemplate(userId, chat, variables).render(template),
   }, requireUser, builtinServerPlugins(presets, llm), serverPlugins);
   const worldLookup = createWorldLookup(realms.find, semantic);
-  const describeTools = createSubagentToolDescriptions(agents, tools, renderPrompt);
+  const describeTools = createSubagentToolDescriptions(agents, tools, renderPrompt, personas.selection);
   const chatTools = (userId: number) => describeTools(userId, [...toolDeclarations(tools.list(userId)), ...plugins.declarations(userId)]);
   const preparePrompt = createChatPrompt(chatTemplate, personas.selection, workers.read, workers.automaticContext,
     campaignContext.prepare, presets.find, chatTools);
-  const delegateTask = createDelegateTask(llm, tools, agents, renderPrompt, worldLookup, chatTemplate, presets.find, plugins);
+  const renderAgentInstruction = createAgentInstructionRenderer(renderPrompt, personas.find);
+  const delegateTask = createDelegateTask(llm, tools, agents, renderAgentInstruction, worldLookup, chatTemplate, presets.find, plugins);
   const gmReply = createGmReply(chats, llm, tools.list, delegateTask, describeTools, preparePrompt, worldLookup, agents.catalog, plugins);
 
   function countChatTokens(userId: number, chat: SavedChat, draft: string, signal: AbortSignal) {
@@ -151,7 +153,8 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   router.use('/personas', requireUser, json({ limit: personaRequestByteLimit }), createPersonaRouter(personas, personaBindings, renderPrompt));
   router.use('/frontend-plugins', json({ limit: '3mb' }), createFrontendPluginRouter(db, pluginPolicy, requireUser, plugins));
   router.use('/settings/instructions', requireUser, json({ limit: instructionPresetRequestByteLimit }),
-    createInstructionRouter(instructions, chats.find, realms.find, renderPrompt, preparePrompt, createInstructionBindings(db, instructions, realms)));
+    createInstructionRouter(instructions, chats.find, realms.find, renderPrompt, preparePrompt,
+      createInstructionBindings(db, instructions, realms), renderAgentInstruction, worldLookup));
   router.use(json({ limit: '128kb' }));
   router.get('/health', (_request, response) => {
     response.json({ status: 'ok' });

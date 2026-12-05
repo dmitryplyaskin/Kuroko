@@ -3763,6 +3763,75 @@ test('lets a saved subagent inherit an owned ordinary chat world and search it',
   }
 });
 
+test('resolves declared agent inputs in its instruction for each delegation', async () => {
+  const cookie = createTestSession('named-agent-inputs');
+  const presetId = await saveGenerationPreset(cookie, 'openai', 'named-agent-inputs-key', 'gpt-4o', 4096);
+  await request('/settings/tools/subagent-connection', { method: 'PUT', cookie, body: { presetId } });
+  await request('/settings/tools/subagent', { method: 'PUT', cookie, body: { enabled: true } });
+  const persona = { id: '1'.repeat(32), name: 'Путник', description: 'Путник прибыл утром.', variables: [] };
+  const storedPersona = await request('/personas', { method: 'POST', cookie, body: persona });
+  expect(storedPersona.status).toBe(201);
+  const createdRealm = await request('/realms', { method: 'POST', cookie, body: {
+    specVersion: '0.1.0', id: 'named-input-world', title: 'Гавань', base: 'Город',
+    characters: [{ id: 'ira', title: 'Ира', content: '{{ char }} говорит тихо.' }, { id: 'leon', title: 'Леон', content: 'Леон шутит.' }],
+    lorebook: [{ id: 'timeline', title: 'Хронология', content: 'Шторм начался утром.' }],
+  } });
+  expect(createdRealm.status).toBe(201);
+  const world = await createdRealm.json() as SavedRealm;
+  const chat = await (await request('/chats', { method: 'POST', cookie, body: { realmId: world.id } })).json() as SavedChat;
+  const agentDraft: AgentDraft = {
+    name: 'Отыгрыш', description: 'Отыгрывает указанных персонажей.', tools: ['getWorldEntries'],
+    instructions: 'Играй {{ inputs.roles[0].title }}. {{ inputs.roles[0].content }}\n{{ inputs.player.description }}\n'
+      + '{{ inputs.lore[0].content }}\nФокус: {{ inputs.options.focus }}.',
+    inputs: [
+      { name: 'roles', kind: 'characters', description: 'Персонажи для отыгрыша', required: true },
+      { name: 'player', kind: 'persona', description: 'Персона игрока', required: true },
+      { name: 'lore', kind: 'worldEntries', description: 'Записи сцены', required: true },
+      { name: 'options', kind: 'json', description: 'Фокус ответа', required: true },
+    ],
+  };
+  const createdAgent = await request('/agents', { method: 'POST', cookie, body: agentDraft });
+  expect(createdAgent.status).toBe(201);
+  const agent = await createdAgent.json() as SavedAgent;
+  expect(agent.inputs).toEqual(agentDraft.inputs);
+  expect(await (await request(`/agents/${agent.id}`, { cookie })).json()).toMatchObject({ inputs: agentDraft.inputs });
+  const values = { roles: ['ira'], player: persona.id, lore: [{ entryId: 'timeline' }], options: { focus: '{{ agent.name }}' } };
+  const preview = await request('/settings/instructions/preview', { method: 'POST', cookie, body: {
+    agentName: agent.name, worldId: world.id, text: agentDraft.instructions, agentInputs: { definitions: agentDraft.inputs, values },
+  } });
+  expect(preview.status).toBe(200);
+  const expected = 'Играй Ира. Ира говорит тихо.\nПутник прибыл утром.\nШторм начался утром.\nФокус: {{ agent.name }}.';
+  expect(await preview.json()).toEqual({ text: expected });
+
+  const upstream: { messages: { role: string; content: string }[]; tools: { function: { description: string } }[] }[] = [];
+  const mock = mockGeneration((_url, init) => {
+    upstream.push(JSON.parse(String(init?.body)));
+    return Response.json({ choices: [{ message: { content: 'Ответ.' }, finish_reason: 'stop' }] });
+  });
+  const delegate = async (inputs: JsonObject) => (await (await request('/llm/delegate', { method: 'POST', cookie, body: {
+    agentId: agent.id, name: 'У причала', chatId: chat.id, task: 'Ответь игроку.', inputs,
+  } })).json()) as DelegateTaskResult;
+  try {
+    expect((await request(generatePath, { method: 'POST', cookie, body: { messages: greeting, tools: toolDeclarations(['subagent']) } })).status).toBe(200);
+    expect(upstream[0]?.tools[0]?.function.description).toContain(JSON.stringify(agentDraft.inputs));
+    const first = await runToolCall({ type: 'toolCall', id: 'assign-role', name: 'subagent', arguments: {
+      agentId: agent.id, name: 'У причала', task: 'Ответь игроку.', inputs: values,
+    } }, ['subagent'], { signal: new AbortController().signal, id: 'assign-role', history: [],
+      delegateTask: ({ inputs }) => delegate(inputs!) });
+    expect(first.entry.result).toMatchObject({ answer: 'Ответ.' });
+    expect(first.entry.arguments.inputs).toEqual(values);
+    expect(upstream[1]?.messages[0]?.content).toContain(expected);
+    expect(upstream[1]?.messages.at(-1)).toEqual({ role: 'user', content: 'Ответь игроку.' });
+    expect(await delegate({ ...values, roles: ['leon'] })).toMatchObject({ result: { answer: 'Ответ.' } });
+    expect(upstream[2]?.messages[0]?.content).toContain('Играй Леон. Леон шутит.');
+    expect(await delegate({ ...values, roles: ['missing'] })).toMatchObject({ isError: true, result: expect.stringContaining('missing references') });
+    expect(await delegate({})).toMatchObject({ isError: true, result: 'Agent input "roles" is required.' });
+    expect(upstream).toHaveLength(3);
+  } finally {
+    mock.mockRestore();
+  }
+});
+
 test('attaches world refs to the first ordinary chat subagent request and accepts them in follow-ups', async () => {
   const cookie = createTestSession('ordinary-world-refs');
   const presetId = await saveGenerationPreset(cookie, 'openai', 'ordinary-world-refs-key', 'gpt-4o', 4096);

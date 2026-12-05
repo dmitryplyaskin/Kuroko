@@ -1,7 +1,7 @@
 import type { Preset } from './presets';
 import type { ConnectionPreset } from './connectionSettings';
 import type { ChatActivityEntry, ChatToolCall } from './chat';
-import type { LlmErrorBody } from './llm';
+import type { JsonObject, LlmErrorBody } from './llm';
 
 export const worldLookupToolIds = ['searchWorld', 'getWorldEntries'] as const;
 export const scratchpadToolId = 'scratchpad';
@@ -36,7 +36,7 @@ export const delegatedAnswerLimit = 32_000;
 export const subagentHistoryLimit = 12;
 export const subagentHistoryTextLimit = 64_000;
 
-export type DelegateTaskInput = { task: string; name?: string; agentId?: string; worldRefs?: WorldEntryRef[] };
+export type DelegateTaskInput = { task: string; name?: string; agentId?: string; worldRefs?: WorldEntryRef[]; inputs?: JsonObject };
 export type SubagentTurn = { task: string; answer: string; notes?: string[] };
 export type DelegateTaskRequest = DelegateTaskInput & { history?: SubagentTurn[] };
 export type DelegateTaskApiRequest = DelegateTaskRequest & { chatId?: string };

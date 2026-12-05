@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./agentInputs": "./src/agentInputs.ts",
     "./agents": "./src/agents.ts",
     "./appUpdates": "./src/appUpdates.ts",
     "./auth": "./src/auth.ts",

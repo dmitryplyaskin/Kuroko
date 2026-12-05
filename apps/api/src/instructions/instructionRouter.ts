@@ -1,3 +1,4 @@
+import { readAgentInputDefinitions, readAgentInputValues } from '@kuroko/contracts/agentInputs';
 import type { SavedChat } from '@kuroko/contracts/chat';
 import { errorBody } from '@kuroko/contracts/errors';
 import { instructionPresetTextLimit, isWorldBinding, readInstructionContent, readInstructionText, type ActiveChatInstruction, type CreateInstructionPreset, type InstructionBindingContext,
@@ -5,8 +6,10 @@ import { instructionPresetTextLimit, isWorldBinding, readInstructionContent, rea
 import { isPresetRevision, readPresetName } from '@kuroko/contracts/presets';
 import { orderedRealmRecords, type SavedRealm } from '@kuroko/contracts/realms';
 import { Router, type RequestHandler } from 'express';
+import { AgentInputError, type createAgentInstructionRenderer } from '../agents/resolveAgentInputs';
 import { createPresetRouter, respondToPresetWrite } from '../http/presetRouter';
 import { LlmError } from '../llm/llmErrors';
+import type { createWorldLookup } from '../realms/worldLookup';
 import type { createInstructionStore } from './instructionStore';
 import type { createInstructionBindings } from './instructionBindings';
 import type { createChatPrompt } from './chatPrompt';
@@ -29,6 +32,8 @@ export function createInstructionRouter(
   render: ReturnType<typeof createPromptRenderer>,
   preparePrompt: ReturnType<typeof createChatPrompt>,
   bindings: ReturnType<typeof createInstructionBindings>,
+  renderAgent: ReturnType<typeof createAgentInstructionRenderer>,
+  worldLookup: ReturnType<typeof createWorldLookup>,
 ) {
   const router = Router();
   router.get('/', (_request, response) => { response.json(store.read(response.locals.user.id)); });
@@ -82,7 +87,7 @@ export function createInstructionRouter(
   });
   router.post('/preview', (request, response) => {
     const text = readInstructionText(request.body?.text, instructionPresetTextLimit);
-    const { chatTitle, gmMode, agentName, worldId, startId } = request.body ?? {};
+    const { chatTitle, gmMode, agentName, worldId, startId, agentInputs } = request.body ?? {};
     if (!text || !isWorldBinding(worldId) || (agentName !== undefined && (typeof agentName !== 'string' || agentName.length > 128 || !agentName.isWellFormed())) ||
         (chatTitle !== undefined && (typeof chatTitle !== 'string' || chatTitle.length > 128 || !chatTitle.isWellFormed())) ||
         (gmMode !== undefined && typeof gmMode !== 'boolean')) {
@@ -100,14 +105,23 @@ export function createInstructionRouter(
       response.status(404).json(errorBody('realm_start_not_found', 'startId'));
       return;
     }
-    const context = agentName !== undefined ? { agent: { name: agentName } }
-      : { chat: { title: chatTitle ?? 'Example scene', gm_mode: gmMode ?? false } };
+    const definitions = readAgentInputDefinitions(agentInputs?.definitions);
+    const values = readAgentInputValues(agentInputs?.values);
+    if (agentInputs !== undefined && (agentName === undefined || !definitions || !values)) {
+      response.status(400).json(errorBody('agent_input_invalid'));
+      return;
+    }
     try {
-      const outputLimit = agentName === undefined ? instructionPresetTextLimit : undefined;
-      response.json({ text: render(userId, context, worldId, startId)(text, { outputLimit }).trim() } satisfies InstructionPreview);
+      const result = agentName === undefined
+        ? render(userId, { chat: { title: chatTitle ?? 'Example scene', gm_mode: gmMode ?? false } }, worldId, startId)(text,
+          { outputLimit: instructionPresetTextLimit }).trim()
+        : renderAgent(userId, { name: agentName, instruction: text, worldId, startId, definitions, values,
+          world: definitions?.length ? worldLookup(userId, worldId) : undefined });
+      response.json({ text: result } satisfies InstructionPreview);
     } catch (error) {
-      if (!(error instanceof PromptTemplateError)) throw error;
-      response.status(422).json(error.body);
+      if (error instanceof AgentInputError) response.status(422).json(errorBody('agent_input_invalid', error.field));
+      else if (error instanceof PromptTemplateError) response.status(422).json(error.body);
+      else throw error;
     }
   });
   router.delete('/active', (_request, response) => {

@@ -1,3 +1,4 @@
+import { readAgentInputValues } from '@kuroko/contracts/agentInputs';
 import { isAgentId } from '@kuroko/contracts/agents';
 import type { ChatToolCall } from '@kuroko/contracts/chat';
 import type { JsonObject, JsonValue, LlmMessage, LlmTool, LlmToolCall } from '@kuroko/contracts/llm';
@@ -97,11 +98,12 @@ const tools: Record<ToolId, ToolDefinition> = {
           agentId: { type: 'string', description: 'Optional saved agent ID. Omit it to create a temporary agent with the default tool permissions.' },
           name: { type: 'string', description: 'Optional instance name. Reuse it for a follow-up or use a distinct name for an independent run.', minLength: 1, maxLength: subagentNameLimit },
           worldRefs: { ...worldEntryRefsSchema, description: 'Optional world entry refs for this task. Copy the original refs from the chat context or searchWorld. The agent must use the chat world and have getWorldEntries enabled.' },
+          inputs: { type: 'object', additionalProperties: true, description: 'Named input values for the selected saved agent. Follow the input names, types and required flags in its catalog entry.' },
         },
         required: ['task'],
       },
     },
-    async run({ task, name, agentId, worldRefs }, { delegateTask, signal, id }): Promise<ToolResult> {
+    async run({ task, name, agentId, worldRefs, inputs }, { delegateTask, signal, id }): Promise<ToolResult> {
       const input = readDelegatedTask(task);
       if (!input) return { result: `Set task to a non-empty string of at most ${delegatedTaskLimit} characters.`, isError: true };
       const agent = readSubagentName(name);
@@ -113,8 +115,11 @@ const tools: Record<ToolId, ToolDefinition> = {
       if (worldRefs !== undefined && !refs) {
         return { result: `Set worldRefs to an array of 1 to ${worldEntryRefLimit} original world entry refs, including sectionId or source when present.`, isError: true };
       }
+      const values = readAgentInputValues(inputs);
+      if (inputs !== undefined && !values) return { result: 'Set inputs to an object of named input values.', isError: true };
       if (!delegateTask) return { result: 'Subagent delegation is unavailable.', isError: true };
-      const { result, isError, toolCalls } = await delegateTask({ task: input, name: agent, agentId, ...(refs && { worldRefs: refs }) }, signal, id);
+      const { result, isError, toolCalls } = await delegateTask({ task: input, name: agent, agentId, ...(refs && { worldRefs: refs }),
+        ...(values && { inputs: values }) }, signal, id);
       if (!toolCalls?.length) return { result, isError };
       return {
         result: typeof result === 'string' ? { error: result, toolCalls } : { ...result, toolCalls },

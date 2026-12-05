@@ -1,5 +1,6 @@
 import { once } from 'node:events';
 import { Router, type RequestHandler, type Response } from 'express';
+import { readAgentInputValues } from '@kuroko/contracts/agentInputs';
 import { isAgentId } from '@kuroko/contracts/agents';
 import { errorBody } from '@kuroko/contracts/errors';
 import type { LlmEvent } from '@kuroko/contracts/llm';
@@ -88,7 +89,9 @@ function readDelegation(value: unknown): DelegateTaskApiRequest | undefined {
   if (chatId !== undefined && (typeof chatId !== 'string' || !chatId.trim() || chatId.length > 128 || !chatId.isWellFormed())) return;
   const worldRefs = readWorldEntryRefs(input.worldRefs);
   if (input.worldRefs !== undefined && !worldRefs) return;
-  const delegation = { task, name, agentId, chatId, worldRefs };
+  const inputs = readAgentInputValues(input.inputs);
+  if (input.inputs !== undefined && !inputs) return;
+  const delegation = { task, name, agentId, chatId, worldRefs, inputs };
   if (input.history === undefined) return delegation;
   if ((!name && !agentId) || !Array.isArray(input.history) || input.history.length > subagentHistoryLimit) return;
 

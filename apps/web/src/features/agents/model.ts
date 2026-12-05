@@ -57,7 +57,7 @@ export const agentTransfer = createFileTransfer({
   },
   async exportFile(session, { id }) {
     const agents = id ? [await requestAgent(session, id)] : await requestAgents(session);
-    const entries = agents.map(({ name, description, instructions, tools, worldId }) => ({ name, description, instructions, tools, worldId }));
+    const entries = agents.map(({ name, description, instructions, tools, worldId, inputs }) => ({ name, description, instructions, tools, worldId, inputs }));
     session.signal.throwIfAborted();
     downloadTransferFile('agents', entries, id ? entries[0]?.name : undefined);
   },
@@ -127,12 +127,13 @@ type AgentEditorState = {
 };
 
 const emptyDraft: AgentDraft = { name: '', description: '', instructions: '', tools: [] };
-export const agentComparisonFields = ['name', 'description', 'instructions', 'worldId', 'tools'] as const;
+export const agentComparisonFields = ['name', 'description', 'instructions', 'worldId', 'inputs', 'tools'] as const;
 type ComparisonField = typeof agentComparisonFields[number];
 
 export function agentFieldChanged(before: AgentDraft, after: AgentDraft, field: ComparisonField) {
   if (field === 'tools') return before.tools.length !== after.tools.length || before.tools.some((id) => !after.tools.includes(id));
   if (field === 'worldId') return (before.worldId ?? null) !== (after.worldId ?? null);
+  if (field === 'inputs') return JSON.stringify(before.inputs ?? []) !== JSON.stringify(after.inputs ?? []);
   return before[field] !== after[field];
 }
 
@@ -143,7 +144,7 @@ function agentDirty({ agent, draft }: AgentEditorState) {
 function validationIssue(error: unknown): AgentIssue {
   const code = errorCode(error);
   const field = error instanceof ApiError ? error.field : undefined;
-  if (code === 'agent_invalid' && (field === 'name' || field === 'description' || field === 'instructions' || field === 'tools')) {
+  if (code === 'agent_invalid' && (field === 'name' || field === 'description' || field === 'instructions' || field === 'tools' || field === 'inputs')) {
     return { field, key: `agents.invalid.${field}` };
   }
   if (code === 'prompt_template_invalid') {
@@ -202,6 +203,7 @@ export const $agentEditor = createStore<AgentEditorState | null>(null)
         name: agentFieldChanged(agent, draft, 'name') ? draft.name : latest.name,
         description: agentFieldChanged(agent, draft, 'description') ? draft.description : latest.description,
         instructions: agentFieldChanged(agent, draft, 'instructions') ? draft.instructions : latest.instructions,
+        inputs: agentFieldChanged(agent, draft, 'inputs') ? draft.inputs : latest.inputs,
         tools: agentFieldChanged(agent, draft, 'tools') ? draft.tools : latest.tools,
         worldId: worldChanged ? draft.worldId : latest.worldId,
         worldTitle: worldChanged ? draft.worldTitle : latest.worldTitle,

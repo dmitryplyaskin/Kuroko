@@ -1,6 +1,7 @@
+import type { AgentInputDefinition } from './agentInputs';
 import type { ChatPromptContext, ChatSceneContext } from './chat';
 import { readPresetName, type Preset } from './presets';
-import type { LlmMessage, LlmTool } from './llm';
+import type { JsonObject, LlmMessage, LlmTool } from './llm';
 import type { RealmStart } from './realms';
 
 export type ActiveChatInstruction = { text: string | null; messages?: LlmMessage[]; openingMessage?: true; replyContext?: ChatPromptContext;
@@ -25,7 +26,8 @@ export type ChatInstructionSelection = {
   choices: Preset[];
 };
 export type InstructionPreviewRequest = Pick<InstructionDraft, 'text' | 'worldId'> &
-  { chatTitle?: string; gmMode?: boolean; agentName?: string; startId?: string };
+  { chatTitle?: string; gmMode?: boolean; agentName?: string; startId?: string;
+    agentInputs?: { definitions: AgentInputDefinition[]; values: JsonObject } };
 export type InstructionPreview = { text: string };
 export type InstructionPreviewWorld = { title: string; starts: Pick<RealmStart, 'id' | 'title'>[] };
 

@@ -1,4 +1,5 @@
-import { Button, Modal, SimpleGrid, Stack, Tabs, Text, TextInput } from '@mantine/core';
+import { Alert, Button, Checkbox, Fieldset, Modal, NativeSelect, SimpleGrid, Stack, Tabs, Text, TextInput } from '@mantine/core';
+import { agentInputDescriptionLimit, agentInputKinds, agentInputLimit, type AgentInputDefinition } from '@kuroko/contracts/agentInputs';
 import { agentDescriptionLimit, agentInstructionsLimit, type AgentField } from '@kuroko/contracts/agents';
 import { subagentNameLimit } from '@kuroko/contracts/tools';
 import { useUnit } from 'effector-react';
@@ -39,7 +40,7 @@ export function AgentEditor() {
     if (!issue?.field) return;
     const field = issue.field;
     const frame = requestAnimationFrame(() => {
-      setTab(field === 'tools' ? 'tools' : 'definition');
+      setTab(field === 'tools' || field === 'inputs' ? field : 'definition');
       fields.current[field]?.focus();
     });
     return () => cancelAnimationFrame(frame);
@@ -51,7 +52,7 @@ export function AgentEditor() {
   const slotContext = { entity: 'agent', id: agent?.id ?? null, title: draft.name, dirty, busy } as const;
   const removing = status === 'deleting';
   const issueText = issue && t(issue.key, issue.line ? { line: issue.line } : undefined);
-  const editorTab = issue?.field ? issue.field === 'tools' ? 'tools' : 'definition' : tab;
+  const editorTab = issue?.field ? issue.field === 'tools' || issue.field === 'inputs' ? issue.field : 'definition' : tab;
 
   function openComparison() {
     setConfirmDelete(false);
@@ -96,6 +97,7 @@ export function AgentEditor() {
       }}>
         <Tabs.List aria-label={t('agents.editorSections')}>
           <Tabs.Tab value="definition">{t('agents.definition')}</Tabs.Tab>
+          <Tabs.Tab value="inputs">{t('agents.inputs')}</Tabs.Tab>
           <Tabs.Tab value="tools">{t('agents.tools')}</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="definition" className={classes['agent-definition']}>
@@ -112,7 +114,7 @@ export function AgentEditor() {
                 : agent?.descriptionIssue && draft.description === agent.description && t('agents.descriptionTemplateInvalid')} onChange={(event) => change({ description: event.currentTarget.value })} />
             <div>
               <PromptTemplateControls text={draft.instructions} disabled={busy} worldId={draft.worldId} worldTitle={draft.worldTitle}
-                agentName={draft.name} onUpdate={({ world, code }) => {
+                agentName={draft.name} agentInputs={draft.inputs} onUpdate={({ world, code }) => {
                   const next = code ? insertPromptCode(instructionInput.current, draft.instructions, code, agentInstructionsLimit) : draft.instructions;
                   if (next === undefined) return false;
                   change({ instructions: next, ...(world !== undefined && { worldId: world?.id ?? null, worldTitle: world?.title }) });
@@ -127,6 +129,10 @@ export function AgentEditor() {
                 error={issue?.field === 'instructions' && issueText} onChange={(event) => change({ instructions: event.currentTarget.value })} />
             </div>
           </div>
+        </Tabs.Panel>
+        <Tabs.Panel value="inputs" className={classes['agent-definition']}>
+          <AgentInputsEditor inputs={draft.inputs ?? []} disabled={busy} error={issue?.field === 'inputs' ? issueText : undefined}
+            inputRef={(input) => { fields.current.inputs = input; }} onChange={(inputs) => change({ inputs })} />
         </Tabs.Panel>
         <Tabs.Panel value="tools" className={classes['agent-tools-panel']}>
           <AgentToolPicker selected={draft.tools} disabled={busy} issue={issue?.field === 'tools' ? issueText : undefined}
@@ -178,7 +184,7 @@ export function AgentEditor() {
 
 const comparisonLabels: Record<typeof agentComparisonFields[number], MessageKey> = {
   name: 'agents.name', description: 'agents.capabilities', instructions: 'agents.instructions',
-  worldId: 'templates.chooseWorld', tools: 'agents.allowedTools',
+  worldId: 'templates.chooseWorld', inputs: 'agents.inputs', tools: 'agents.allowedTools',
 };
 
 function AgentComparison({ draft, latest }: { draft: AgentEditorDraft; latest: AgentEditorDraft }) {
@@ -187,6 +193,8 @@ function AgentComparison({ draft, latest }: { draft: AgentEditorDraft; latest: A
   function value(agent: AgentEditorDraft, field: typeof agentComparisonFields[number]) {
     if (field === 'tools') return agent.tools.join(', ');
     if (field === 'worldId') return agent.worldTitle ?? agent.worldId;
+    if (field === 'inputs') return agent.inputs?.map(({ name, kind, description, required }) =>
+      `${name} (${t(`agents.inputKind.${kind}`)}${required ? `, ${t('agents.inputRequired')}` : ''})\n${description}`).join('\n\n');
     return agent[field];
   }
 
@@ -204,5 +212,41 @@ function AgentComparison({ draft, latest }: { draft: AgentEditorDraft; latest: A
         </div>
       </SimpleGrid>
     </section>)}
+  </Stack>;
+}
+
+function AgentInputsEditor({ inputs, disabled, error, inputRef, onChange }: {
+  inputs: AgentInputDefinition[]; disabled: boolean; error?: string;
+  inputRef: (input: HTMLInputElement | null) => void; onChange: (inputs: AgentInputDefinition[]) => void;
+}) {
+  const { t, number } = useI18n();
+  const kinds = agentInputKinds.map((value) => ({ value, label: t(`agents.inputKind.${value}`) }));
+  const change = (index: number, patch: Partial<AgentInputDefinition>) => onChange(inputs.map((input, row) => row === index ? { ...input, ...patch } : input));
+  return <Stack gap="sm">
+    <Text size="sm">{t('agents.inputsHelp')}</Text>
+    {error && <Alert color="red" role="alert">{error}</Alert>}
+    {inputs.map((input, index) => <Fieldset key={index} legend={input.name || `${t('agents.input')} ${number.format(index + 1)}`} disabled={disabled}>
+      <Stack gap="sm">
+        <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+          <TextInput label={t('agents.inputName')} placeholder="character" value={input.name} maxLength={64}
+            ref={index === 0 ? inputRef : undefined} onChange={(event) => change(index, { name: event.currentTarget.value })} />
+          <NativeSelect label={t('agents.inputKind')} data={kinds} value={input.kind} onChange={(event) => {
+            const kind = agentInputKinds.find((value) => value === event.currentTarget.value);
+            if (kind) change(index, { kind });
+          }} />
+        </SimpleGrid>
+        <TextInput label={t('agents.inputDescription')} value={input.description} maxLength={agentInputDescriptionLimit} dir="auto"
+          onChange={(event) => change(index, { description: event.currentTarget.value })} />
+        <Checkbox label={t('agents.inputRequired')} checked={input.required}
+          onChange={(event) => change(index, { required: event.currentTarget.checked })} />
+        <Button type="button" variant="subtle" color="red" onClick={() => onChange(inputs.filter((_, row) => row !== index))}>
+          {t('agents.removeInput')}
+        </Button>
+      </Stack>
+    </Fieldset>)}
+    <Button type="button" variant="default" disabled={disabled || inputs.length >= agentInputLimit}
+      onClick={() => onChange([...inputs, { name: '', kind: 'text', description: '', required: true }])}>
+      {t('agents.addInput')}
+    </Button>
   </Stack>;
 }
