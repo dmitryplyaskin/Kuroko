@@ -1,12 +1,12 @@
 import { isAgentId } from '@kuroko/contracts/agents';
 import type { ChatToolCall } from '@kuroko/contracts/chat';
 import type { JsonObject, JsonValue, LlmMessage, LlmTool, LlmToolCall } from '@kuroko/contracts/llm';
-import { delegatedTaskLimit, isToolId, isWorldLookupToolId, readDelegatedTask, readScratchpadText, readSubagentName, scratchpadTextLimit, scratchpadToolId, subagentNameLimit, toolIds, type ToolId } from '@kuroko/contracts/tools';
+import { delegatedTaskLimit, isToolId, isWorldLookupToolId, readDelegatedTask, readScratchpadText, readSubagentName, readWorldEntryRefs, scratchpadTextLimit, scratchpadToolId, subagentNameLimit, toolIds, worldEntryRefLimit, type ToolId } from '@kuroko/contracts/tools';
 import { getRollDetails, rollDetailsDeclaration } from './getRollDetails';
 import { resolveCheck, resolveCheckDeclaration } from './resolveCheck';
 import { rollDice, rollDiceDeclaration } from './rollDice';
 import type { RunSubagent } from './subagents';
-import { getWorldEntries, getWorldEntriesDeclaration, searchWorld, searchWorldDeclaration, type WorldLookup } from './worldLookup';
+import { getWorldEntries, getWorldEntriesDeclaration, searchWorld, searchWorldDeclaration, worldEntryRefsSchema, type WorldLookup } from './worldLookup';
 
 export { createSubagentBatch, recentNamedSubagents } from './subagents';
 export { savedScratchpadNotes, scratchpadContext } from './scratchpad';
@@ -88,7 +88,7 @@ const tools: Record<ToolId, ToolDefinition> = {
   subagent: {
     declaration: {
       name: 'subagent',
-      description: 'Delegate a self-contained subtask that benefits from specialized instructions or independent work. The agent receives your task and its own instance history, when available. Include the goal, relevant facts from the main chat, and the expected result in task. '
+      description: 'Delegate a self-contained subtask that benefits from specialized instructions or independent work. The agent receives your task and its own instance history, when available. Include the goal, relevant dialogue facts, and the expected result in task. Pass worldRefs for selected world material so you can omit its text from task. '
         + 'Pass agentId to use a saved agent, or omit it for a temporary agent. Use distinct names for parallel instances. For follow-ups in this chat, reuse the same agentId and original name if supplied, or reuse the name of a named temporary agent. Returns an answer and may include rollIds.',
       parameters: {
         type: 'object',
@@ -96,11 +96,12 @@ const tools: Record<ToolId, ToolDefinition> = {
           task: { type: 'string', description: 'Self-contained task with the goal, relevant context from the main chat, and expected result.', minLength: 1, maxLength: delegatedTaskLimit },
           agentId: { type: 'string', description: 'Optional saved agent ID. Omit it to create a temporary agent with the default tool permissions.' },
           name: { type: 'string', description: 'Optional instance name. Reuse it for a follow-up or use a distinct name for an independent run.', minLength: 1, maxLength: subagentNameLimit },
+          worldRefs: { ...worldEntryRefsSchema, description: 'Optional world entry refs for this task. Copy the original refs from the chat context or searchWorld. The agent must use the chat world and have getWorldEntries enabled.' },
         },
         required: ['task'],
       },
     },
-    async run({ task, name, agentId }, { delegateTask, signal, id }): Promise<ToolResult> {
+    async run({ task, name, agentId, worldRefs }, { delegateTask, signal, id }): Promise<ToolResult> {
       const input = readDelegatedTask(task);
       if (!input) return { result: `Set task to a non-empty string of at most ${delegatedTaskLimit} characters.`, isError: true };
       const agent = readSubagentName(name);
@@ -108,8 +109,12 @@ const tools: Record<ToolId, ToolDefinition> = {
       if (agentId !== undefined && !isAgentId(agentId)) {
         return { result: 'Set agentId to an available saved agent ID.', isError: true };
       }
+      const refs = readWorldEntryRefs(worldRefs);
+      if (worldRefs !== undefined && !refs) {
+        return { result: `Set worldRefs to an array of 1 to ${worldEntryRefLimit} original world entry refs, including sectionId or source when present.`, isError: true };
+      }
       if (!delegateTask) return { result: 'Subagent delegation is unavailable.', isError: true };
-      const { result, isError, toolCalls } = await delegateTask({ task: input, name: agent, agentId }, signal, id);
+      const { result, isError, toolCalls } = await delegateTask({ task: input, name: agent, agentId, ...(refs && { worldRefs: refs }) }, signal, id);
       if (!toolCalls?.length) return { result, isError };
       return {
         result: typeof result === 'string' ? { error: result, toolCalls } : { ...result, toolCalls },

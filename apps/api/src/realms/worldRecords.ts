@@ -3,9 +3,7 @@ import type { WorldEntryRef } from '@kuroko/contracts/tools';
 
 export type WorldRecord = { ref: WorldEntryRef; entry: RealmEntry; sectionTitle?: string; summary?: string };
 
-export function worldRecordKey({ source, sectionId, entryId }: WorldEntryRef) {
-  return JSON.stringify([source ?? null, sectionId ?? null, entryId]);
-}
+export { worldEntryRefKey as worldRecordKey } from '@kuroko/contracts/tools';
 
 export function* worldRecords(realm: Realm): Iterable<WorldRecord> {
   for (const entry of realm.lorebook ?? []) yield { ref: { entryId: entry.id }, entry };

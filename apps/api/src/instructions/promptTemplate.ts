@@ -5,6 +5,7 @@ import type { JsonValue } from '@kuroko/contracts/llm';
 import { isPersonaId, type PersonaForPrompt } from '@kuroko/contracts/personas';
 import { resolvePlayerPersona, resolveRealmContext, type RealmContext } from '@kuroko/contracts/realmContext';
 import { orderedRealmRecords, type RealmCharacter, type RealmStart, type SavedRealm } from '@kuroko/contracts/realms';
+import type { WorldEntrySource } from '@kuroko/contracts/tools';
 import type { Variable } from '@kuroko/contracts/variables';
 import wasmPath from 'minijinja-js/minijinja_js_bg.wasm' with { type: 'file' };
 import { Environment, initSync, TemplateError } from 'minijinja-js/init';
@@ -82,6 +83,7 @@ export function createPromptRenderer(
     const pending = new Set<() => unknown>();
     const worldVariables = new WeakMap<WorldFields, ReturnType<typeof variableContext>>();
     const worldCharacters = new WeakMap<WorldFields, string>();
+    const worldEntries = new WeakMap<WorldFields, RealmContext['entries']>();
     const currentWorld = memo(() => getWorld(worldId, currentStartId, undefined, true));
     const activePersona = memo(() => options.persona ?? findActivePersona(userId));
     const withoutWorld = variableContext(undefined, activePersona, options.overrides, (text) => readText(text));
@@ -243,15 +245,27 @@ export function createPromptRenderer(
       worlds.set(key, world);
       worldVariables.set(world, effective);
       worldCharacters.set(world, defaultCharacter);
+      worldEntries.set(world, selected.entries);
       return world;
     }
 
-    function readText(text: string, { outputLimit }: { outputLimit?: number } = {}): string {
+    function readText(text: string, { outputLimit, character }: { outputLimit?: number; character?: string } = {}): string {
       if (!hasTemplateSyntax(text)) return text;
       const world = currentWorld();
-      return evaluate(text, currentVariables().fields(), currentWorld, undefined, world ? worldCharacters.get(world) : undefined, outputLimit);
+      return evaluate(text, currentVariables().fields(), currentWorld, undefined, character ?? (world ? worldCharacters.get(world) : undefined), outputLimit);
     }
 
-    return Object.assign(readText, { variables: () => currentVariables().list() });
+    function worldEntrySources(): WorldEntrySource[] {
+      const world = currentWorld();
+      const entries = world && worldEntries.get(world);
+      return (entries || []).map((entry) => ({
+        title: entry.title,
+        ref: { entryId: entry.id, ...(entry.source === 'character' && { source: 'character' }),
+          ...(entry.source === 'section' && { sectionId: entry.sectionId }) },
+        ...(entry.source === 'section' && { sectionTitle: entry.sectionTitle }),
+      }));
+    }
+
+    return Object.assign(readText, { variables: () => currentVariables().list(), worldEntrySources });
   };
 }

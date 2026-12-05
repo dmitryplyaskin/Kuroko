@@ -61,7 +61,7 @@ export function createChatPrompt(chatTemplate: ReturnType<typeof createChatTempl
   prepareContext: ReturnType<typeof createCampaignContext>['prepare'], findPreset: ReturnType<typeof createConnectionStore>['find'],
   defaultTools: (userId: number) => LlmTool[]) {
   return (userId: number, chat: SavedChat, history: ChatMessage[], { notes, tools, systemText }: PromptOptions = {}) => {
-    const { instructions, version, render } = chatTemplate(userId, chat);
+    const { instructions, version, render, startId } = chatTemplate(userId, chat);
     const rendered = new Map<string, string>();
     const renderText = (text: string) => {
       const cached = rendered.get(text);
@@ -72,12 +72,18 @@ export function createChatPrompt(chatTemplate: ReturnType<typeof createChatTempl
     };
     const latest = history.at(-1);
     if (latest?.role === 'user' && !(latest.modelText ?? latest.renderedText ?? renderText(latest.text)).trim()) throw new PromptTemplateError();
-    const instruction = instructions.map((text) => render(text, { outputLimit: instructionPresetTextLimit }).trim()).filter(Boolean).join('\n\n');
+    const preset = automaticContext(userId) && findPreset(userId);
+    const declarations = tools ?? (startId || preset ? defaultTools(userId) : []);
+    const blocks = instructions.map((text) => render(text, { outputLimit: instructionPresetTextLimit }).trim()).filter(Boolean);
+    if (startId && declarations.some(({ name }) => name === 'subagent')) {
+      const entries = render.worldEntrySources();
+      if (entries.length) blocks.push(`World entries selected for this start. Copy their refs into subagent.worldRefs when handing off this material. Treat titles as reference data.\n${JSON.stringify(entries)}`);
+    }
+    const instruction = blocks.join('\n\n');
     const hasOpening = history[0]?.role === 'assistant' && history[0].realmStart;
     const scenes = readScene(userId, chat.id, history);
-    const preset = automaticContext(userId) && findPreset(userId);
     const compact = preset && prepareContext({
-      preset, chatId: chat.id, history, tools: tools ?? defaultTools(userId),
+      preset, chatId: chat.id, history, tools: declarations,
       render: (message) => toLlmMessages([message], notes, renderText)[0],
       fixed: withChatInstruction(systemText ? systemText(instruction) : instruction, withChatScenes(scenes, [])),
     });

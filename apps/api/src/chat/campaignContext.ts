@@ -3,7 +3,7 @@ import type { ConnectionPreset } from '@kuroko/contracts/connectionSettings';
 import type { LlmMessage, LlmTool } from '@kuroko/contracts/llm';
 import type { Database } from 'bun:sqlite';
 import { LlmError } from '../llm/llmErrors';
-import { localContextCounter } from '../llm/tokenCounter';
+import { localPromptBudget } from '../llm/tokenCounter';
 
 type Passage = { messageId: number; role: ChatMessage['role']; text: string };
 type PromptOptions = {
@@ -107,15 +107,9 @@ export function createCampaignContext(db: Database) {
   }
 
   function prepare({ chatId, history, render, fixed, tools, preset }: PromptOptions) {
-    const count = localContextCounter(preset);
-    const cost = (message: LlmMessage) => 4 + count(message.role === 'assistant'
-      ? message.parts.map((part) => part.type === 'text' ? part.text : JSON.stringify(part)).join('\n')
-      : typeof message.content === 'string' ? message.content : JSON.stringify(message.content));
-    const window = preset.contextTokens ?? 16_384;
-    const response = preset.responseTokens ?? (preset.provider === 'anthropic' ? 4096 : Math.min(4096, Math.floor(window / 4)));
-    const headroom = Math.max(32, Math.ceil(window * 0.05));
-    const fixedCost = fixed.reduce((total, message) => total + cost(message), 0) + (tools.length ? count(JSON.stringify(tools)) : 0);
-    const available = window - response - headroom - fixedCost;
+    const budget = localPromptBudget(preset, tools);
+    const { cost } = budget;
+    const available = budget.available - fixed.reduce((total, message) => total + cost(message), 0);
     const tail: { id: number; message: LlmMessage; tokens: number }[] = [];
     let remaining = available;
     let truncated = false;

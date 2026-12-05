@@ -35,13 +35,13 @@ export function modelToolDetails(tools: readonly LlmTool[] | undefined): JsonObj
 export async function recordModelRequest(
   start: ReturnType<typeof createChatActivity>, { messages, tools, includeToolDefinitions, ...options }: LlmRequest,
   generate: (onTools: (tools: LlmTool[]) => void) => Promise<LlmCompletion>, signal: AbortSignal,
-  errorCode: (error: unknown) => string,
+  errorCode: (error: unknown) => string, loggedInput?: string,
 ) {
   const last = messages.at(-1);
   const model = start('model', {
     request: {
       ...options, messageCount: messages.length, tools: tools?.map(({ name }) => name) ?? [],
-      ...(last?.role === 'user' && { input: last.content }),
+      ...(last?.role === 'user' && { input: loggedInput ?? last.content }),
     },
   });
   await model.ready;

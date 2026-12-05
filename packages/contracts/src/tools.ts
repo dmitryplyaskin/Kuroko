@@ -15,6 +15,7 @@ export type WorldEntryRef = { entryId: string; sectionId?: string; source?: 'cha
 export type WorldEntrySource = { ref: WorldEntryRef; title: string; sectionTitle?: string };
 export type WorldSearchResult = { matches: (WorldEntrySource & { snippet: string })[]; mode?: 'hybrid' | 'lexical' };
 export type WorldEntriesResult = { entries: (WorldEntrySource & { content: string })[]; missing: WorldEntryRef[] };
+export const worldEntryRefLimit = 5;
 export type ToolPreset = Preset & { enabled: ToolId[]; revision: number };
 export type UpdateToolPreset = { enabled: ToolId[]; revision: number };
 export type DisableToolsRequest = { disabled: ToolId[] };
@@ -35,7 +36,7 @@ export const delegatedAnswerLimit = 32_000;
 export const subagentHistoryLimit = 12;
 export const subagentHistoryTextLimit = 64_000;
 
-export type DelegateTaskInput = { task: string; name?: string; agentId?: string };
+export type DelegateTaskInput = { task: string; name?: string; agentId?: string; worldRefs?: WorldEntryRef[] };
 export type SubagentTurn = { task: string; answer: string; notes?: string[] };
 export type DelegateTaskRequest = DelegateTaskInput & { history?: SubagentTurn[] };
 export type DelegateTaskApiRequest = DelegateTaskRequest & { chatId?: string };
@@ -46,6 +47,28 @@ export type DelegateTaskEvent =
   | { type: 'activity'; entry: ChatActivityEntry }
   | { type: 'done'; result: DelegateTaskResult }
   | ({ type: 'error' } & LlmErrorBody);
+
+export function worldEntryRefKey({ source, sectionId, entryId }: WorldEntryRef) {
+  return JSON.stringify([source ?? null, sectionId ?? null, entryId]);
+}
+
+function isWorldEntryId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.isWellFormed();
+}
+
+export function readWorldEntryRefs(value: unknown): WorldEntryRef[] | undefined {
+  if (!Array.isArray(value) || !value.length || value.length > worldEntryRefLimit) return;
+  const selected = new Map<string, WorldEntryRef>();
+  for (const item of value as unknown[]) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return;
+    const { entryId, sectionId, source } = item as Record<string, unknown>;
+    if (!isWorldEntryId(entryId) || (sectionId !== undefined && !isWorldEntryId(sectionId)) ||
+      (source !== undefined && (source !== 'character' || sectionId !== undefined))) return;
+    const ref: WorldEntryRef = { entryId, ...(sectionId !== undefined && { sectionId }), ...(source && { source }) };
+    selected.set(worldEntryRefKey(ref), ref);
+  }
+  return [...selected.values()];
+}
 
 export function readScratchpadText(value: unknown) {
   if (typeof value !== 'string' || value.length > scratchpadTextLimit * 2 || !value.isWellFormed() ||

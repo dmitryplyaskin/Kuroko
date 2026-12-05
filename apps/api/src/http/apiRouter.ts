@@ -90,7 +90,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   const chatTools = (userId: number) => describeTools(userId, [...toolDeclarations(tools.list(userId)), ...plugins.declarations(userId)]);
   const preparePrompt = createChatPrompt(chatTemplate, personas.selection, workers.read, workers.automaticContext,
     campaignContext.prepare, presets.find, chatTools);
-  const delegateTask = createDelegateTask(llm, tools, agents, renderPrompt, worldLookup, chatTemplate, plugins);
+  const delegateTask = createDelegateTask(llm, tools, agents, renderPrompt, worldLookup, chatTemplate, presets.find, plugins);
   const gmReply = createGmReply(chats, llm, tools.list, delegateTask, describeTools, preparePrompt, worldLookup, agents.catalog, plugins);
 
   function countChatTokens(userId: number, chat: SavedChat, draft: string, signal: AbortSignal) {

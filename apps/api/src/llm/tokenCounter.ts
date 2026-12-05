@@ -36,6 +36,18 @@ export function localContextCounter({ provider, model }: Pick<ConnectionPreset, 
   return known ?? textEncoder('o200k_base');
 }
 
+export function localPromptBudget(preset: ConnectionPreset, tools: readonly LlmTool[]) {
+  const count = localContextCounter(preset);
+  const window = preset.contextTokens ?? 16_384;
+  const response = preset.responseTokens ?? (preset.provider === 'anthropic' ? 4096 : Math.min(4096, Math.floor(window / 4)));
+  const headroom = Math.max(32, Math.ceil(window * 0.05));
+  const toolCost = tools.length ? count(JSON.stringify(tools)) : 0;
+  const cost = (message: LlmMessage) => 4 + count(message.role === 'assistant'
+    ? message.parts.map((part) => part.type === 'text' ? part.text : JSON.stringify(part)).join('\n')
+    : typeof message.content === 'string' ? message.content : JSON.stringify(message.content));
+  return { cost, available: window - response - headroom - toolCost };
+}
+
 export function createTokenCounter(
   presets: ReturnType<typeof createConnectionStore>, keys: ProviderKeyStore, connections: ProviderConnections, cacheDir?: string,
 ) {

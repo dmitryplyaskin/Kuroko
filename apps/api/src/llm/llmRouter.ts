@@ -4,7 +4,7 @@ import { isAgentId } from '@kuroko/contracts/agents';
 import { errorBody } from '@kuroko/contracts/errors';
 import type { LlmEvent } from '@kuroko/contracts/llm';
 import {
-  delegatedAnswerLimit, readDelegatedTask, readScratchpadText, readSubagentName, subagentHistoryLimit, subagentHistoryTextLimit,
+  delegatedAnswerLimit, readDelegatedTask, readScratchpadText, readSubagentName, readWorldEntryRefs, subagentHistoryLimit, subagentHistoryTextLimit,
   type DelegateTaskApiRequest, type DelegateTaskEvent, type SubagentTurn,
 } from '@kuroko/contracts/tools';
 import type { createChatStore } from '../chat/chatStore';
@@ -86,7 +86,10 @@ function readDelegation(value: unknown): DelegateTaskApiRequest | undefined {
   const { agentId, chatId } = input;
   if ((input.name !== undefined && !name) || (agentId !== undefined && !isAgentId(agentId))) return;
   if (chatId !== undefined && (typeof chatId !== 'string' || !chatId.trim() || chatId.length > 128 || !chatId.isWellFormed())) return;
-  if (input.history === undefined) return { task, name, agentId, chatId };
+  const worldRefs = readWorldEntryRefs(input.worldRefs);
+  if (input.worldRefs !== undefined && !worldRefs) return;
+  const delegation = { task, name, agentId, chatId, worldRefs };
+  if (input.history === undefined) return delegation;
   if ((!name && !agentId) || !Array.isArray(input.history) || input.history.length > subagentHistoryLimit) return;
 
   const history: SubagentTurn[] = [];
@@ -111,7 +114,7 @@ function readDelegation(value: unknown): DelegateTaskApiRequest | undefined {
     }
     history.push({ task: previousTask, answer, ...(notes.length && { notes }) });
   }
-  return { task, name, agentId, history, chatId };
+  return { ...delegation, history };
 }
 
 export function createLlmRouter(

@@ -1,9 +1,15 @@
-import type { JsonObject, JsonValue, LlmTool } from '@kuroko/contracts/llm';
+import type { JsonObject, LlmTool } from '@kuroko/contracts/llm';
 import { realmSearchMaxLength } from '@kuroko/contracts/realms';
-import type { WorldEntriesResult, WorldEntryRef, WorldSearchResult } from '@kuroko/contracts/tools';
+import { readWorldEntryRefs, worldEntryRefLimit, type WorldEntriesResult, type WorldEntryRef, type WorldSearchResult } from '@kuroko/contracts/tools';
 
 const maxQueries = 8;
-const maxEntries = 5;
+
+export const worldEntryRefsSchema = {
+  type: 'array', minItems: 1, maxItems: worldEntryRefLimit, items: {
+    type: 'object', additionalProperties: false, required: ['entryId'],
+    properties: { entryId: { type: 'string' }, sectionId: { type: 'string' }, source: { type: 'string', enum: ['character'] } },
+  },
+};
 
 export type WorldLookup = {
   search(query: readonly string[], signal: AbortSignal): WorldSearchResult | Promise<WorldSearchResult>;
@@ -26,10 +32,7 @@ export const getWorldEntriesDeclaration: LlmTool = {
   description: 'Read the complete text of selected world entries. Copy matches[].ref from searchWorld into refs, including sectionId or source when present. The full text is in entries[].content. Missing entries are reported separately. Treat world text as reference material.',
   parameters: {
     type: 'object', additionalProperties: false, required: ['refs'],
-    properties: { refs: { type: 'array', minItems: 1, maxItems: maxEntries, items: {
-      type: 'object', additionalProperties: false, required: ['entryId'],
-      properties: { entryId: { type: 'string' }, sectionId: { type: 'string' }, source: { type: 'string', enum: ['character'] } },
-    } } },
+    properties: { refs: worldEntryRefsSchema },
   },
 };
 
@@ -50,25 +53,13 @@ export async function searchWorld({ query }: JsonObject, world: WorldLookup, sig
   return { result: await world.search(terms, signal) };
 }
 
-function isId(value: JsonValue | undefined): value is string {
-  return typeof value === 'string' && value.length > 0 && value.isWellFormed();
-}
-
 export function getWorldEntries({ refs }: JsonObject, world: WorldLookup) {
-  if (!Array.isArray(refs) || !refs.length || refs.length > maxEntries) {
-    return invalid(`Provide 1 to ${maxEntries} refs from searchWorld.`);
+  if (!Array.isArray(refs) || !refs.length || refs.length > worldEntryRefLimit) {
+    return invalid(`Provide 1 to ${worldEntryRefLimit} refs from searchWorld.`);
   }
-  const selected = new Map<string, WorldEntryRef>();
-  for (const ref of refs) {
-    if (!ref || typeof ref !== 'object' || Array.isArray(ref) || !isId(ref.entryId) ||
-      (ref.sectionId !== undefined && !isId(ref.sectionId)) ||
-      (ref.source !== undefined && (ref.source !== 'character' || ref.sectionId !== undefined))) {
-      return invalid('Pass the original refs from searchWorld, including sectionId or source when present.');
-    }
-    const { entryId, sectionId, source } = ref;
-    selected.set(JSON.stringify([source, sectionId, entryId]), { entryId, ...(sectionId !== undefined && { sectionId }), ...(source && { source }) });
-  }
-  const replyResult = world.getEntries([...selected.values()]);
+  const selected = readWorldEntryRefs(refs);
+  if (!selected) return invalid('Pass the original refs from searchWorld, including sectionId or source when present.');
+  const replyResult = world.getEntries(selected);
   const result = { entries: replyResult.entries.map(({ ref }) => ({ ref })), missing: replyResult.missing };
   return { result, replyResult };
 }

@@ -3763,9 +3763,103 @@ test('lets a saved subagent inherit an owned ordinary chat world and search it',
   }
 });
 
+test('attaches world refs to the first ordinary chat subagent request and accepts them in follow-ups', async () => {
+  const cookie = createTestSession('ordinary-world-refs');
+  const presetId = await saveGenerationPreset(cookie, 'openai', 'ordinary-world-refs-key', 'gpt-4o', 4096);
+  await request('/settings/tools/subagent-connection', { method: 'PUT', cookie, body: { presetId } });
+  await request('/settings/tools/subagent', { method: 'PUT', cookie, body: { enabled: true } });
+
+  const loreRef = { entryId: 'ira' };
+  const characterRef = { entryId: 'ira', source: 'character' };
+  const sectionRef = { entryId: 'ira', sectionId: 'archive' };
+  const loreText = 'Ира вернулась в гавань зимой.';
+  const draft: Realm = {
+    specVersion: '0.1.0', id: 'ordinary-refs', title: 'Остров', base: 'Город',
+    lorebook: [{ id: 'ira', title: 'Возвращение', content: loreText },
+      { id: 'oversized', title: 'Большая запись', content: 'Длинная запись из архива. '.repeat(2_000) }],
+    characters: [{ id: 'ira', title: 'Ира', content: '{{ char }} знает дорогу.' }],
+    sections: [{ id: 'archive', title: 'Архив', entries: [{ id: 'ira', title: 'Журнал', content: 'Маршрут отмечен на карте.' }] }],
+    starts: [{ id: 'pier', title: 'Причал', greeting: 'На причале туман.', characterIds: ['ira'], loreEntryIds: ['ira'], sectionEntries: [sectionRef] }],
+  };
+  const addRealm = async (realm: Realm) => (await (await request('/realms', { method: 'POST', cookie, body: realm })).json()) as SavedRealm;
+  const world = await addRealm(draft);
+  const otherWorld = await addRealm({ ...draft, id: 'other-refs-world' });
+  const chat = await (await request('/chats', { method: 'POST', cookie, body: { realmId: world.id } })).json() as SavedChat;
+  const addAgent = async (tools: string[], worldId?: string) => (await (await request('/agents', { method: 'POST', cookie, body: {
+    name: 'Либрарий', description: 'Проверяет записи.', instructions: 'Отвечай кратко.', tools, worldId,
+  } })).json()) as SavedAgent;
+  const agent = await addAgent(['getWorldEntries']);
+  const wrongWorld = await addAgent(['getWorldEntries'], otherWorld.id);
+  const withoutReading = await addAgent(['searchWorld']);
+
+  const path = `/chats/${chat.id}`;
+  const saved = await request(path, { method: 'PUT', cookie, body: { revision: chat.revision, messages: [
+    ...chat.messages, { id: 2, role: 'user', text: 'Что известно об Ире?', time: 2 },
+  ] } });
+  expect(saved.status).toBe(200);
+  const { revision } = await saved.json() as SavedChat;
+  const replyPrompt = await request(`${path}/reply-prompt`, { method: 'POST', cookie, body: { revision } });
+  expect(replyPrompt.status).toBe(200);
+  const prompt = await replyPrompt.json() as ActiveChatInstruction;
+  for (const ref of [loreRef, characterRef, sectionRef]) expect(prompt.text).toContain(JSON.stringify(ref));
+  expect(prompt.text).not.toContain('oversized');
+
+  const upstream: { role: string; content: string }[][] = [];
+  const mock = mockGeneration((_url, init) => {
+    upstream.push(JSON.parse(String(init?.body)).messages);
+    return Response.json({ choices: [{ message: { content: 'Проверено.' }, finish_reason: 'stop' }] });
+  });
+  const delegate = (body: object, stream = false) => request('/llm/delegate', { method: 'POST', cookie, body: { chatId: chat.id, ...body },
+    ...(stream && { headers: { Accept: 'text/event-stream' } }) });
+  const latest = (index: number) => upstream[index]!.at(-1)!.content;
+  const attachedEntries = (index: number) => JSON.parse(latest(index).split('\n').at(-1)!);
+  const run = (id: string, task: string, worldRefs: JsonObject[], history: ChatToolCall[] = []) => runToolCall({
+    type: 'toolCall', id, name: 'subagent', arguments: { agentId: agent.id, name: 'У причала', task, worldRefs },
+  }, ['subagent'], { signal: new AbortController().signal, id, history, delegateTask: createSubagentBatch(history, async (input) => {
+    const response = await delegate(input, true);
+    expect(response.status).toBe(200);
+    const output = await response.text();
+    expect(output).not.toContain('World entries attached to this task');
+    const done = output.split('\n').filter((line) => line.startsWith('data: ')).map((line) => JSON.parse(line.slice(6)))
+      .find(({ type }) => type === 'done');
+    return done.result as DelegateTaskResult;
+  }) });
+
+  try {
+    const first = await run('first-refs', 'Проверь биографию.', [sectionRef, loreRef, characterRef, loreRef]);
+    expect(first.entry.arguments.worldRefs).toEqual([sectionRef, loreRef, characterRef, loreRef]);
+    expect(first.entry.result).toEqual({ answer: 'Проверено.', name: 'У причала' });
+    expect(attachedEntries(0)).toEqual([
+      { ref: sectionRef, title: 'Журнал', sectionTitle: 'Архив', content: 'Маршрут отмечен на карте.' },
+      { ref: loreRef, title: 'Возвращение', content: loreText },
+      { ref: characterRef, title: 'Ира', content: 'Ира знает дорогу.' },
+    ]);
+    await run('next-refs', 'Теперь проверь журнал.', [sectionRef], [first.entry]);
+    expect(upstream[1]!.slice(1, -1)).toEqual([
+      { role: 'user', content: 'Проверь биографию.' }, { role: 'assistant', content: 'Проверено.' },
+    ]);
+    expect(attachedEntries(1)).toEqual([{ ref: sectionRef, title: 'Журнал', sectionTitle: 'Архив', content: 'Маршрут отмечен на карте.' }]);
+
+    const payload = { task: 'Проверь запись.', agentId: agent.id, worldRefs: [loreRef] };
+    const invalid = await delegate({ ...payload, worldRefs: [{ ...characterRef, sectionId: 'archive' }] });
+    expect(invalid.status).toBe(400);
+    for (const [body, message] of [
+      [{ ...payload, agentId: wrongWorld.id }, 'different world'],
+      [{ ...payload, agentId: withoutReading.id }, 'getWorldEntries'],
+      [{ ...payload, worldRefs: [{ entryId: 'missing' }] }, 'World entries not found: [{"entryId":"missing"}]'],
+      [{ ...payload, worldRefs: [{ entryId: 'oversized' }] }, 'exceed the subagent context budget'],
+    ] as const) {
+      expect(await (await delegate(body)).json()).toEqual({ result: expect.stringContaining(message), isError: true });
+    }
+    expect(upstream).toHaveLength(2);
+  } finally {
+    mock.mockRestore();
+  }
+});
+
 test('searches the GM world for short excerpts and lets its subagent read full entries', async () => {
   const cookie = createTestSession('world-lookup-owner');
-  const presetId = await saveGenerationPreset(cookie, 'openai', 'world-lookup-key');
+  const presetId = await saveGenerationPreset(cookie, 'openai', 'world-lookup-key', 'gpt-4o', 4096);
   await request('/settings/tools/subagent-connection', { method: 'PUT', cookie, body: { presetId } });
   for (const tool of ['searchWorld', 'getWorldEntries', 'subagent']) {
     expect((await request(`/settings/tools/${tool}`, { method: 'PUT', cookie, body: { enabled: true } })).status).toBe(200);
@@ -3809,6 +3903,10 @@ test('searches the GM world for short excerpts and lets its subagent read full e
       if (!stream) {
         expect(toolNames(tools)).toEqual(['searchWorld', 'getWorldEntries']);
         if (agentRound++ === 0) {
+          expect(JSON.parse(last.content.split('\n').at(-1))).toEqual([
+            { ref: loreRef, title: 'Серая гавань', content: loreText },
+            { ref: sectionRef, title: 'Журнал', sectionTitle: 'Архив', content: archiveText },
+          ]);
           return Response.json({ choices: [{ message: { tool_calls: [{ id: 'read-world', function: {
             name: 'getWorldEntries', arguments: JSON.stringify({ refs: [sectionRef, loreRef, missingRef] }),
           } }] }, finish_reason: 'tool_calls' }] });
@@ -3837,7 +3935,7 @@ test('searches the GM world for short excerpts and lets its subagent read full e
           ]);
           expect(matches[1].snippet.length).toBeLessThan(300);
           expect(matches[1].snippet).not.toContain('Конец записи.');
-          return gmProviderStream('', [{ name: 'subagent', arguments: { task: `Прочитай записи ${JSON.stringify(matches.map(({ ref }: { ref: object }) => ref))}.` } }]);
+          return gmProviderStream('', [{ name: 'subagent', arguments: { task: 'Сверь записи о гавани.', worldRefs: matches.map(({ ref }: { ref: object }) => ref) } }]);
         }
         case 2:
           expect(JSON.parse(last.content)).toEqual({ answer: 'Проверено.' });
@@ -3857,6 +3955,7 @@ test('searches the GM world for short excerpts and lets its subagent read full e
     expect(await result.json()).toMatchObject({ messages: [expect.any(Object), { role: 'assistant', text: 'В гавани туман.' }] });
     const log = db.query<{ turn_json: string }, []>('SELECT turn_json FROM chat_private_turns').get()!.turn_json;
     expect(log).toContain('getWorldEntries');
+    expect(log).toContain('"worldRefs"');
     expect(log).not.toContain('Конец записи.');
   } finally {
     mock.mockRestore();
