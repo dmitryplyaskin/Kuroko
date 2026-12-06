@@ -1,9 +1,12 @@
 import type { ChatMessage } from '@kuroko/contracts/chat';
-import { chatMemoryOperations, type ChatMemoryEvidence, type ChatMemoryFact, type ChatMemoryProposal } from '@kuroko/contracts/chatMemory';
+import { chatMemoryOperations, type ChatMemoryEvidence, type ChatMemoryFact } from '@kuroko/contracts/chatMemory';
+import type { ConnectionPreset } from '@kuroko/contracts/connectionSettings';
+import type { LlmMessage } from '@kuroko/contracts/llm';
 import { createHash, randomUUID } from 'node:crypto';
 import { record } from '../llm/json';
 import { LlmError } from '../llm/llmErrors';
 import type { createLlmService } from '../llm/llmService';
+import { localPromptBudget } from '../llm/tokenCounter';
 
 export const memoryFactLimit = 128;
 export const memoryProposalLimit = 24;
@@ -17,6 +20,16 @@ type Message = Pick<ChatMessage, 'id' | 'role' | 'text'>;
 export type MemoryTranscript = { messages: Message[]; versions: Map<number, string>; key: string; throughId: number; size: number };
 export type MemoryCandidate = { text: string; evidence: ChatMemoryEvidence[] };
 type Generate = ReturnType<typeof createLlmService>['generate'];
+type FitsMemoryRequest = (system: string, content: object) => boolean;
+
+export function memoryRequestBudget(preset: ConnectionPreset): FitsMemoryRequest {
+  const { cost, available } = localPromptBudget(preset, []);
+  return (system, content) => requestMessages(system, content).reduce((total, message) => total + cost(message), 0) <= available;
+}
+
+function requestMessages(system: string, content: object): LlmMessage[] {
+  return [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(content) }];
+}
 
 export function memoryTranscript(history: readonly ChatMessage[], throughId?: number): MemoryTranscript | undefined {
   const last = throughId === undefined
@@ -38,15 +51,34 @@ export function memoryTranscript(history: readonly ChatMessage[], throughId?: nu
     size: messages.reduce((total, { text }) => total + text.length, 0) };
 }
 
-export function memoryChunks({ messages, versions }: MemoryTranscript, cuts: readonly number[]) {
+export function memoryChunks({ messages, versions }: MemoryTranscript, cuts: readonly number[],
+  fits: FitsMemoryRequest, cachedKeys?: ReadonlyMap<string, unknown>) {
   const chunks: { key: string; dialogue: Message[] }[] = [];
   let group: Message[] = [];
   let size = 0;
   let cutIndex = 0;
+  function add(dialogue: Message[]) {
+    const key = createHash('sha256').update(JSON.stringify(dialogue.map(({ id, text }) => [versions.get(id), text]))).digest('hex');
+    if (cachedKeys?.has(key) || fits(extract, { dialogue })) {
+      chunks.push({ key, dialogue });
+      return;
+    }
+    if (dialogue.length > 1) {
+      const middle = Math.floor(dialogue.length / 2);
+      add(dialogue.slice(0, middle));
+      add(dialogue.slice(middle));
+      return;
+    }
+    const message = dialogue[0]!;
+    let middle = Math.floor(message.text.length / 2);
+    if (/[\uD800-\uDBFF]/.test(message.text.charAt(middle - 1))) middle--;
+    if (!middle) throw new LlmError('payload_too_large');
+    add([{ ...message, text: message.text.slice(0, middle) }]);
+    add([{ ...message, text: message.text.slice(middle) }]);
+  }
   function flush() {
     if (!group.length) return;
-    const key = createHash('sha256').update(JSON.stringify(group.map(({ id, text }) => [versions.get(id), text]))).digest('hex');
-    chunks.push({ key, dialogue: group });
+    add(group);
     group = [];
     size = 0;
   }
@@ -95,9 +127,7 @@ function evidenceFrom(value: unknown, lookup: (id: number, quote: string) => Cha
 
 async function generateList(generate: Generate, userId: number, presetId: string, system: string, content: object,
   key: string, limit: number, signal: AbortSignal): Promise<unknown[]> {
-  const response = await generate(userId, { presetId, messages: [
-    { role: 'system', content: system }, { role: 'user', content: JSON.stringify(content) },
-  ] }, signal);
+  const response = await generate(userId, { presetId, messages: requestMessages(system, content) }, signal);
   if (response.finishReason !== 'stop') throw new LlmError('provider_protocol');
   const text = response.message.parts.flatMap((part) => part.type === 'text' ? [part.text] : []).join('').trim();
   try {
@@ -122,19 +152,46 @@ export async function extractMemory(generate: Generate, userId: number, presetId
   });
 }
 
-export async function proposeMemory(generate: Generate, userId: number, presetId: string, facts: ChatMemoryFact[],
-  candidates: MemoryCandidate[], signal: AbortSignal): Promise<ChatMemoryProposal[]> {
-  if (!candidates.length) return [];
-  const proposals = await generateList(generate, userId, presetId, reconcile, {
-    saved: facts.filter(({ state }) => state !== 'archived').map(({ id, state, text, evidence }) => ({ id, state,
+function reconcileBody(facts: readonly ChatMemoryFact[], candidates: readonly MemoryCandidate[]) {
+  return {
+    saved: facts.map(({ id, state, text, evidence }) => ({ id, state,
       ...(state === 'stale' ? { previousMessageIds: [...new Set(evidence.map(({ messageId }) => messageId))] } : { text }),
     })),
     candidates: candidates.map(({ text, evidence }) => ({ text, evidence: evidence.map(({ messageId, quote }) => ({ messageId, quote })) })),
-  }, 'proposals', memoryProposalLimit, signal);
-  const editable = new Set(facts.filter(({ state }) => state !== 'archived').map(({ id }) => id));
+  };
+}
+
+export async function proposeMemory(generate: Generate, userId: number, presetId: string, facts: ChatMemoryFact[],
+  candidates: MemoryCandidate[], fits: FitsMemoryRequest, signal: AbortSignal) {
+  if (!candidates.length) return { proposals: [], consumed: 0 };
+  const saved = facts.filter(({ state }) => state !== 'archived');
+  const fitsBatch = (currentFacts: ChatMemoryFact[], currentCandidates: MemoryCandidate[]) =>
+    fits(reconcile, reconcileBody(currentFacts, currentCandidates));
+
+  const batch: MemoryCandidate[] = [];
+  // Keep the saved memory in view whenever it fits with the first candidate.
+  const first = candidates.slice(0, 1);
+  if (!fitsBatch([], first)) throw new LlmError('payload_too_large');
+  const visible = fitsBatch(saved, first) ? saved : [];
+  if (!visible.length && saved.length) {
+    const terms = new Set(candidates.slice(0, 8).flatMap(({ text }) => text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []));
+    const relevance = ({ text }: ChatMemoryFact) => (text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [])
+      .filter((term) => terms.has(term)).length;
+    const ranked = saved.map((fact) => ({ fact, score: relevance(fact) })).sort((a, b) => b.score - a.score);
+    for (const { fact } of ranked) {
+      if (fitsBatch([...visible, fact], first)) visible.push(fact);
+    }
+  }
+  for (const candidate of candidates) {
+    if (!fitsBatch(visible, [...batch, candidate])) break;
+    batch.push(candidate);
+  }
+
+  const values = await generateList(generate, userId, presetId, reconcile, reconcileBody(visible, batch), 'proposals', memoryProposalLimit, signal);
+  const editable = new Set(visible.map(({ id }) => id));
   const proposedTargets = new Set<string>();
-  const quotes = candidates.flatMap(({ evidence }) => evidence);
-  return proposals.map((item) => {
+  const quotes = batch.flatMap(({ evidence }) => evidence);
+  const proposals = values.map((item) => {
     const candidate = record(item);
     const op = chatMemoryOperations.find((op) => op === candidate?.op);
     const text = textField(candidate?.text);
@@ -147,4 +204,5 @@ export async function proposeMemory(generate: Generate, userId: number, presetId
     for (const id of targets) proposedTargets.add(id);
     return { id: randomUUID(), op, text, targets, evidence };
   });
+  return { proposals, consumed: batch.length };
 }

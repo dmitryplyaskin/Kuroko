@@ -610,7 +610,7 @@ test('uses world instructions for existing chats and restores a portable preset 
   expect(await readPrompt(recipient, await start(recipient, copy.id))).toMatchObject({
     text: 'Updated guide for Harbor.\n\nStart: Arrival.',
   });
-  expect((await request(`${path}/presets/${pinned.id}`, { method: 'DELETE', cookie })).status).toBe(200);
+  expect((await request(`${path}/presets/${pinned.id}`, { method: 'DELETE', cookie, body: { revision: pinned.revision + 1 } })).status).toBe(200);
   expect(await readPrompt(cookie, chat)).toMatchObject({ text: 'Preset for Harbor.\n\nStart: Arrival.' });
 });
 
@@ -664,7 +664,7 @@ test('pins instructions by default, world and chat without changing other conver
   expect(await prompt(copy)).toBe('Chat style\n\nWorld rules.');
   expect((await change('chat', null, privateChat.id)).status).toBe(200);
   expect(await prompt(chat)).toBe('World style\n\nWorld rules.');
-  expect((await request(`${root}/presets/${privateChat.id}`, { method: 'DELETE', cookie })).status).toBe(200);
+  expect((await request(`${root}/presets/${privateChat.id}`, { method: 'DELETE', cookie, body: { revision: privateChat.revision } })).status).toBe(200);
   expect(await prompt(copy)).toBe('World style\n\nWorld rules.');
   expect((await change('world', null, world.id)).status).toBe(200);
   expect(await prompt(chat)).toBe('World rules.');
@@ -992,12 +992,13 @@ test('manages private tool presets and applies or clears enabled tools as a whol
   const apply = (owner = cookie) => request(`${presetPath}/apply`, { method: 'PUT', cookie: owner });
   const rename = (name: string, owner = cookie) => request(`${presetPath}/rename`, { method: 'PUT', cookie: owner, body: { name } });
   const copy = (name: string, owner = cookie) => request(`${presetPath}/copy`, { method: 'POST', cookie: owner, body: { name } });
-  const update = (enabled: string[], owner = cookie) => request(presetPath, { method: 'PUT', cookie: owner, body: { enabled, revision: 0 } });
+  const update = (enabled: string[], revision: number, owner = cookie) =>
+    request(presetPath, { method: 'PUT', cookie: owner, body: { enabled, revision } });
   expect((await apply(other)).status).toBe(404);
   expect((await rename('Подмена', other)).status).toBe(404);
   expect((await copy('Копия', other)).status).toBe(404);
-  expect((await update([], other)).status).toBe(404);
-  expect((await request(presetPath, { method: 'DELETE', cookie: other })).status).toBe(404);
+  expect((await update([], 0, other)).status).toBe(404);
+  expect((await request(presetPath, { method: 'DELETE', cookie: other, body: { revision: 0 } })).status).toBe(404);
   await request(`${path}/test_echo`, { method: 'PUT', cookie, body: { enabled: true } });
   const active = { ...state, activePresetId: preset.id };
   expect(await (await apply()).json()).toEqual({ ...active, enabled: ['resolveCheck', 'roll_dice'] });
@@ -1014,14 +1015,15 @@ test('manages private tool presets and applies or clears enabled tools as a whol
   expect((await rename('Копия')).status).toBe(409);
   expect((await copy('Копия')).status).toBe(409);
   expect(await (await rename('Новые проверки')).json()).toMatchObject({
-    activePresetId: preset.id, enabled: [], presets: expect.arrayContaining([{ ...preset, name: 'Новые проверки' }, duplicate]),
+    activePresetId: preset.id, enabled: [], presets: expect.arrayContaining([{ ...preset, name: 'Новые проверки', revision: 1 }, duplicate]),
   });
-  expect(await (await update(['test_echo'])).json()).toMatchObject({
+  expect(await (await update(['test_echo'], 1)).json()).toMatchObject({
     activePresetId: preset.id, enabled: ['test_echo'],
-    presets: expect.arrayContaining([{ ...preset, name: 'Новые проверки', revision: 1, enabled: ['test_echo'] }, duplicate]),
+    presets: expect.arrayContaining([{ ...preset, name: 'Новые проверки', revision: 2, enabled: ['test_echo'] }, duplicate]),
   });
-  expect((await update(['roll_dice'])).status).toBe(409);
-  expect(await (await request(presetPath, { method: 'DELETE', cookie })).json()).toEqual({ enabled: ['test_echo'], presets: [duplicate] });
+  expect((await update(['roll_dice'], 1)).status).toBe(409);
+  expect((await request(presetPath, { method: 'DELETE', cookie, body: { revision: 1 } })).status).toBe(409);
+  expect(await (await request(presetPath, { method: 'DELETE', cookie, body: { revision: 2 } })).json()).toEqual({ enabled: ['test_echo'], presets: [duplicate] });
   expect((await apply()).status).toBe(404);
   const createdActive = await request(`${path}/presets`, { method: 'POST', cookie, body: { name: 'Активный', enabled: [], apply: true } });
   expect(createdActive.status).toBe(201);
@@ -1063,7 +1065,7 @@ test('manages private chat instruction presets and reads the current selection a
   expect(copyState.activePresetId).toBe(activePresetId);
   expect(copy.text).toBe(instruction);
   const renamed = await request(`${presetPath}/rename`, { method: 'PUT', cookie, body: { name: 'Сцена' } });
-  expect(await renamed.json()).toMatchObject({ activePresetId, presets: expect.arrayContaining([{ ...preset, name: 'Сцена' }]) });
+  expect(await renamed.json()).toMatchObject({ activePresetId, presets: expect.arrayContaining([{ ...preset, name: 'Сцена', revision: preset.revision + 1 }]) });
 
   const second = issueTestSession('instructions-owner');
   const copyPath = `${path}/presets/${copy.id}`;
@@ -1080,8 +1082,9 @@ test('manages private chat instruction presets and reads the current selection a
   });
   expect(await active(second)).toEqual({ text: null });
   expect((await request(`${copyPath}/apply`, { method: 'PUT', cookie })).status).toBe(200);
-  expect(await (await request(copyPath, { method: 'DELETE', cookie })).json()).toEqual({
-    activePresetId: null, presets: [{ ...preset, name: 'Сцена' }],
+  expect((await request(copyPath, { method: 'DELETE', cookie, body: { revision: copy.revision } })).status).toBe(409);
+  expect(await (await request(copyPath, { method: 'DELETE', cookie, body: { revision: copy.revision + 1 } })).json()).toEqual({
+    activePresetId: null, presets: [{ ...preset, name: 'Сцена', revision: preset.revision + 1 }],
   });
 
   expect((await request(`${presetPath}/apply`, { method: 'PUT', cookie })).status).toBe(200);
@@ -1480,15 +1483,15 @@ test('manages and applies connection presets and unlinks a deleted key from all 
   expect((await copyFirst('Копия')).status).toBe(409);
   expect(await (await applyFirst()).json()).toMatchObject({ activePresetId: firstId });
   expect(await (await request(connectionPath, { cookie })).json()).toMatchObject({ activePresetId: firstId });
-  const update = { provider: body.provider, keyId: key.id, settings: { ...settings, model: 'new-model' }, revision: 0 };
+  const update = { provider: body.provider, keyId: key.id, settings: { ...settings, model: 'new-model' }, revision: 1 };
   const secondSession = issueTestSession('owner');
   expect((await request(`${path}/${firstId}`, { method: 'PUT', cookie: otherCookie, body: update })).status).toBe(404);
-  expect((await request(`${path}/${firstId}`, { method: 'DELETE', cookie: otherCookie })).status).toBe(404);
+  expect((await request(`${path}/${firstId}`, { method: 'DELETE', cookie: otherCookie, body: { revision: 1 } })).status).toBe(404);
   const updated = await request(`${path}/${firstId}`, {
     method: 'PUT', cookie, body: { ...update, name: body.name },
   });
   expect(await updated.json()).toMatchObject({ activePresetId: firstId, presets: expect.arrayContaining([
-    expect.objectContaining({ id: firstId, name: 'Переименованная сцена', model: update.settings.model, revision: 1 }),
+    expect.objectContaining({ id: firstId, name: 'Переименованная сцена', model: update.settings.model, revision: 2 }),
     expect.objectContaining({ id: secondId, name: second.name, responseTokens: 500 }),
   ]) });
 
@@ -1500,10 +1503,12 @@ test('manages and applies connection presets and unlinks a deleted key from all 
 
   const unlinked = await request(`${connectionPath}/keys/openai/${key.id}`, { method: 'DELETE', cookie });
   expect(await unlinked.json()).toMatchObject({ activePresetId: firstId, keys: [], presets: expect.arrayContaining([
-    expect.objectContaining({ id: firstId, keyId: null, revision: 2 }), expect.objectContaining({ id: secondId, keyId: null, revision: 1 }),
+    expect.objectContaining({ id: firstId, keyId: null, revision: 3 }), expect.objectContaining({ id: secondId, keyId: null, revision: 1 }),
   ]) });
   expect(db.query('SELECT id FROM secrets').all()).toEqual([]);
-  expect(await (await request(`${path}/${firstId}`, { method: 'DELETE', cookie })).json()).toMatchObject({
+  expect((await request(`${path}/${firstId}`, { method: 'DELETE', cookie })).status).toBe(400);
+  expect((await request(`${path}/${firstId}`, { method: 'DELETE', cookie, body: { revision: 2 } })).status).toBe(409);
+  expect(await (await request(`${path}/${firstId}`, { method: 'DELETE', cookie, body: { revision: 3 } })).json()).toMatchObject({
     activePresetId: null, presets: expect.arrayContaining([expect.objectContaining({ id: secondId })]),
   });
 });
@@ -1740,7 +1745,7 @@ test('reviews the memory campaign incrementally and keeps facts tied to the sele
   await restartWithSceneWorker();
   const cookie = createTestSession('memory-owner');
   const outsider = createTestSession('memory-outsider');
-  await saveGenerationPreset(cookie, 'openai', 'memory-test-key');
+  await saveGenerationPreset(cookie, 'openai', 'memory-test-key', 'gpt-4o', 32_768);
   const campaign = await loadCampaign();
   const created = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
   const path = `/chats/${created.id}`;
@@ -1878,7 +1883,7 @@ test('configures automatic memory reviews and preserves proposals until the play
   await restartWithSceneWorker();
   const cookie = createTestSession('configured-memory-owner');
   const outsider = createTestSession('configured-memory-outsider');
-  const presetId = await saveGenerationPreset(cookie, 'openai', 'review-test-key', 'memory-model');
+  const presetId = await saveGenerationPreset(cookie, 'openai', 'review-test-key', 'memory-model', 16_384);
   const activePreset = await saveGenerationPreset(cookie, 'openrouter', 'chat-test-key');
   const configure = () => request(workersPath, { method: 'POST', cookie, body: {
     type: 'memory', name: 'Канон', enabled: true, presetId, triggers: { beforeReply: true, afterReply: true, historyEdited: false },
@@ -1965,6 +1970,55 @@ test('configures automatic memory reviews and preserves proposals until the play
     mock.mockRestore();
   }
 }, 20_000);
+
+test('resumes reconciliation from the next memory batch after restarting the worker', async () => {
+  await restartWithSceneWorker();
+  const cookie = createTestSession('batched-memory-owner');
+  await saveGenerationPreset(cookie, 'openai', 'batched-memory-key', 'gpt-4o', 1024);
+  const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const path = `/chats/${chat.id}`;
+  const quote = 'Хранитель ключей встречает путника у дальних ворот в полнолуние и обещает отдать печать по сигналу дозорного.';
+  const facts = Array.from({ length: 8 }, (_, index) => ({
+    text: `Событие ${index}. ${quote.repeat(3)}`, evidence: [{ messageId: 2, quote }],
+  }));
+  const seen: string[] = [];
+  let extractionCount = 0;
+  let reconciliationCount = 0;
+  const mock = mockGeneration((_url, init) => {
+    const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+    const input = JSON.parse(body.messages[1]!.content) as { dialogue?: object[]; candidates?: typeof facts };
+    if (input.dialogue) {
+      extractionCount++;
+      return sceneCompletion({ facts });
+    }
+    reconciliationCount++;
+    const candidates = input.candidates!;
+    seen.push(...candidates.map(({ text }) => text));
+    return sceneCompletion({ proposals: candidates.map((fact) => ({ ...fact, op: 'add', targets: [] })) });
+  });
+  try {
+    expect((await request(path, { method: 'PUT', cookie, body: { revision: chat.revision, messages: [
+      { id: 1, role: 'user', text: 'Что произошло?', time: 1 }, { id: 2, role: 'assistant', text: quote, time: 2 },
+    ] } })).status).toBe(200);
+    expect((await request(`${path}/memory/review`, { method: 'POST', cookie })).status).toBe(202);
+    const cursor = db.query<{ cursor: number }, []>('SELECT proposal_cursor AS cursor FROM chat_memory_reviews');
+    for (let attempt = 0; attempt < 300 && !cursor.get()?.cursor; attempt++) await Bun.sleep(20);
+    expect(cursor.get()?.cursor).toBeGreaterThan(0);
+    await restartWithSceneWorker();
+
+    let result: ChatMemory | undefined;
+    for (let attempt = 0; attempt < 200; attempt++) {
+      result = await (await request(`${path}/memory`, { cookie })).json() as ChatMemory;
+      if (result.review?.phase === 'ready') break;
+      await Bun.sleep(30);
+    }
+    expect(result?.review?.phase).toBe('ready');
+    expect(extractionCount).toBe(1);
+    expect(reconciliationCount).toBeGreaterThan(1);
+    expect(seen).toEqual(facts.map(({ text }) => text));
+    expect(result?.review?.proposals.map(({ text }) => text)).toEqual(seen);
+  } finally { mock.mockRestore(); }
+}, 15_000);
 
 test('automatically compacts both chat modes and retrieves the selected old reply from the saved history', async () => {
   const cookie = createTestSession('campaign-context-owner');
@@ -2056,6 +2110,61 @@ test('automatically compacts both chat modes and retrieves the selected old repl
   } finally {
     mock.mockRestore();
   }
+});
+
+test.each([['short', 0], ['long', 800]] as const)('preserves the world scenario and private GM notes with a %s opening', async (_length, repeats) => {
+  const cookie = createTestSession('compact-world-owner');
+  await saveGenerationPreset(cookie, 'openai', 'compact-world-key', 'gpt-4o', 4096);
+  const marker = 'Башня Сапфир стоит на берегу древнего моря.';
+  const scenario = marker + ' К волнам спускаются по старым ступеням.'.repeat(repeats);
+  const secret = 'Тайная печать открывает врата ночью.';
+  const realm = await (await request('/realms', { method: 'POST', cookie, body: {
+    specVersion: '0.1.0', id: 'compact-world', title: 'Гавань', base: 'Старый город.',
+    starts: [{ id: 'arrival', title: 'Прибытие', scenario }],
+  } })).json() as SavedRealm;
+  const chat = await (await request('/chats', { method: 'POST', cookie, body: { realmId: realm.id } })).json() as SavedChat;
+  const path = `/chats/${chat.id}`;
+  const save = async (before: SavedChat, messages: ChatMessage[], gmMode?: boolean) => {
+    const response = await request(path, { method: 'PUT', cookie, body: { revision: before.revision, messages, gmMode } });
+    expect(response.status).toBe(200);
+    return await response.json() as SavedChat;
+  };
+  const player: ChatMessage = { id: 2, role: 'user', text: 'Я вхожу во двор.', time: 2 };
+  const ready = await save(chat, [...chat.messages, player], true);
+  const sent: { role: string; content: string }[][] = [];
+  const upstream = mockGeneration((_url, init) => {
+    sent.push(JSON.parse(String(init?.body)).messages);
+    return gmProviderStream('', [{ name: 'publishScene', arguments: { text: 'Видимая сцена.', notes: secret } }]);
+  });
+  try {
+    const first = await request(`${path}/gm-reply`, { method: 'POST', cookie, body: { revision: ready.revision } });
+    expect(first.status).toBe(200);
+    expect(sent[0]!.filter(({ content }) => content.includes(scenario))).toHaveLength(1);
+    expect(sent[0]!.some(({ role, content }) => role === 'assistant' && content === scenario)).toBe(true);
+    const withNotes = await first.json() as SavedChat;
+    const padding = Array.from({ length: 24 }, (_, i): ChatMessage => ({
+      id: i + 4, role: i % 2 ? 'user' : 'assistant', time: i + 4,
+      text: 'Морской ветер гонит волны вдоль каменной набережной. '.repeat(22),
+    }));
+    const next = await save(withNotes, [...withNotes.messages, ...padding]);
+    expect((await request(workersPath, { method: 'POST', cookie, body: {
+      type: 'memory', name: 'Память', enabled: true, automaticContext: true,
+    } })).status).toBe(201);
+    const second = await request(`${path}/gm-reply`, { method: 'POST', cookie, body: { revision: next.revision } });
+    expect(second.status).toBe(200);
+    expect(sent[1]!.filter(({ content }) => content.includes(marker))).toEqual([{ role: 'system', content: expect.stringContaining(marker) }]);
+    if (repeats) expect(JSON.stringify(sent[1])).not.toContain(scenario);
+    expect(sent[1]!.some(({ role, content }) => role === 'system' && content.includes(secret))).toBe(true);
+    const published = await second.json() as SavedChat;
+    expect(JSON.stringify(published)).not.toContain(secret);
+
+    const ordinary = await save(published, [...published.messages, { id: 29, role: 'user', text: 'Что дальше?', time: 29 }], false);
+    const prompt = await request(`${path}/reply-prompt`, { method: 'POST', cookie, body: { revision: ordinary.revision } });
+    expect(prompt.status).toBe(200);
+    const publicPrompt = await prompt.text();
+    expect(publicPrompt).toContain(marker);
+    expect(publicPrompt).not.toContain(secret);
+  } finally { upstream.mockRestore(); }
 });
 
 test('includes a public scene snapshot in the next GM request and persists the exact state in its log', async () => {
@@ -3230,7 +3339,7 @@ test('delegates a task using the active connection preset when it is selected fo
       answer: 'Вторая дата на день раньше.', name: 'Хронолог',
     } });
     expect(calls).toBe(3);
-    expect((await request(`${connectionPath}/presets/${presetId}`, { method: 'DELETE', cookie })).status).toBe(200);
+    expect((await request(`${connectionPath}/presets/${presetId}`, { method: 'DELETE', cookie, body: { revision: 0 } })).status).toBe(200);
     expect(await (await request('/settings/tools', { cookie })).json()).toMatchObject({ subagent: { presetId: null } });
   } finally {
     mock.mockRestore();
@@ -3636,10 +3745,11 @@ test('manages embedding presets per account and uses only owned OpenRouter keys'
     expect(offline.presets).toContainEqual({ id: offlineId, name: 'Local', enabled: false, provider: 'ollama', model: 'offline-model',
       keyId: null, minScore: null, dimensions: null, revision: 0 });
     expect(await (await request(`${presets}/${id}/apply`, { method: 'PUT', cookie })).json()).toMatchObject({ activePresetId: id });
-    expect(await (await request(`${presets}/${id}`, { method: 'DELETE', cookie })).json())
+    expect((await request(`${presets}/${id}`, { method: 'DELETE', cookie, body: { revision: 0 } })).status).toBe(409);
+    expect(await (await request(`${presets}/${id}`, { method: 'DELETE', cookie, body: { revision: 1 } })).json())
       .toMatchObject({ activePresetId: null, presets: [{ id: replica.id }, { id: offlineId }] });
     expect((await request(`/settings/connection/keys/openrouter/${key.id}`, { method: 'DELETE', cookie })).status).toBe(200);
-    expect(await (await request(path, { cookie })).json()).toMatchObject({ presets: [{ id: replica.id, keyId: null, revision: 1 }, { id: offlineId }] });
+    expect(await (await request(path, { cookie })).json()).toMatchObject({ presets: [{ id: replica.id, keyId: null, revision: 2 }, { id: offlineId }] });
     expect(probed).toBe(2);
   } finally {
     mock.mockRestore();
@@ -3780,7 +3890,7 @@ test('resolves declared agent inputs in its instruction for each delegation', as
   const world = await createdRealm.json() as SavedRealm;
   const chat = await (await request('/chats', { method: 'POST', cookie, body: { realmId: world.id } })).json() as SavedChat;
   const agentDraft: AgentDraft = {
-    name: 'Отыгрыш', description: 'Отыгрывает указанных персонажей.', tools: ['getWorldEntries'],
+    name: 'Отыгрыш', description: 'Отыгрывает указанных персонажей.', tools: ['getWorldEntries'], worldId: world.id,
     instructions: 'Играй {{ inputs.roles[0].title }}. {{ inputs.roles[0].content }}\n{{ inputs.player.description }}\n'
       + '{{ inputs.lore[0].content }}\nФокус: {{ inputs.options.focus }}.',
     inputs: [
@@ -3808,8 +3918,13 @@ test('resolves declared agent inputs in its instruction for each delegation', as
     upstream.push(JSON.parse(String(init?.body)));
     return Response.json({ choices: [{ message: { content: 'Ответ.' }, finish_reason: 'stop' }] });
   });
-  const delegate = async (inputs: JsonObject) => (await (await request('/llm/delegate', { method: 'POST', cookie, body: {
-    agentId: agent.id, name: 'У причала', chatId: chat.id, task: 'Ответь игроку.', inputs,
+  const otherWorld = await (await request('/realms', { method: 'POST', cookie, body: {
+    specVersion: '0.1.0', id: 'other-input-world', title: 'Рынок', base: 'Другой город',
+    characters: [{ id: 'ira', title: 'Другая Ира', content: 'Чужая карточка.' }],
+  } })).json() as SavedRealm;
+  const otherChat = await (await request('/chats', { method: 'POST', cookie, body: { realmId: otherWorld.id } })).json() as SavedChat;
+  const delegate = async (inputs: JsonObject, chatId = chat.id, worldRefs?: JsonObject[]) => (await (await request('/llm/delegate', { method: 'POST', cookie, body: {
+    agentId: agent.id, name: 'У причала', chatId, task: 'Ответь игроку.', inputs, worldRefs,
   } })).json()) as DelegateTaskResult;
   try {
     expect((await request(generatePath, { method: 'POST', cookie, body: { messages: greeting, tools: toolDeclarations(['subagent']) } })).status).toBe(200);
@@ -3824,9 +3939,14 @@ test('resolves declared agent inputs in its instruction for each delegation', as
     expect(upstream[1]?.messages.at(-1)).toEqual({ role: 'user', content: 'Ответь игроку.' });
     expect(await delegate({ ...values, roles: ['leon'] })).toMatchObject({ result: { answer: 'Ответ.' } });
     expect(upstream[2]?.messages[0]?.content).toContain('Играй Леон. Леон шутит.');
+    expect(await delegate(values, otherChat.id)).toMatchObject({ result: { answer: 'Ответ.' } });
+    expect(upstream[3]?.messages[0]?.content).toContain(expected);
+    expect(await delegate(values, otherChat.id, [{ entryId: 'ira', source: 'character' }])).toMatchObject({
+      isError: true, result: expect.stringContaining('different world'),
+    });
     expect(await delegate({ ...values, roles: ['missing'] })).toMatchObject({ isError: true, result: expect.stringContaining('missing references') });
     expect(await delegate({})).toMatchObject({ isError: true, result: 'Agent input "roles" is required.' });
-    expect(upstream).toHaveLength(3);
+    expect(upstream).toHaveLength(4);
   } finally {
     mock.mockRestore();
   }

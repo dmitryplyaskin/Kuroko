@@ -5,6 +5,7 @@ import type { RealmInstructionPreset } from '@kuroko/contracts/realms';
 import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import type { PresetWriteResult } from '../http/presetRouter';
+import { preparePresetRemoval } from '../storage/removePreset';
 
 type DraftRow = { text: string; worldId: string | null };
 type RevisionRow = DraftRow & { revision: number; sectionsJson: string | null };
@@ -51,8 +52,8 @@ export function createInstructionStore(db: Database) {
   const update = db.query(`
     UPDATE instruction_presets SET text = ?, world_id = ?, sections_json = ?, revision = revision + 1 WHERE user_id = ? AND id = ?
   `);
-  const rename = db.query('UPDATE OR IGNORE instruction_presets SET name = ? WHERE user_id = ? AND id = ?');
-  const remove = db.query('DELETE FROM instruction_presets WHERE user_id = ? AND id = ?');
+  const rename = db.query('UPDATE OR IGNORE instruction_presets SET name = ?1, revision = revision + (name <> ?1) WHERE user_id = ?2 AND id = ?3');
+  const remove = preparePresetRemoval(db, 'instruction_presets');
   const deactivate = db.query('UPDATE instruction_presets SET active = 0 WHERE user_id = ? AND active = 1');
   const activate = db.query('UPDATE instruction_presets SET active = 1 WHERE user_id = ? AND id = ?');
 
@@ -136,6 +137,6 @@ export function createInstructionStore(db: Database) {
     renamePreset: renamePreset.immediate,
     copyPreset: copyPreset.immediate,
     savePreset: savePreset.immediate,
-    removePreset: (userId: number, id: string) => remove.run(userId, id).changes > 0,
+    removePreset: remove,
   };
 }

@@ -11,7 +11,7 @@ const argon2id = { algorithm: 'argon2id', memoryCost: 65_536, timeCost: 2 } as c
 const signedOut = errorBody('auth_required');
 let fallbackPasswordHash: string | undefined;
 
-export function createAuthRouter(accounts: ReturnType<typeof createAccountStore>, secureCookie: boolean, onAccountDeleted: () => void = () => {}) {
+export function createAuthRouter(accounts: ReturnType<typeof createAccountStore>, secureCookie: boolean, onAccountDeleted: (userId: number) => void = () => {}) {
   const router = Router();
   const cookieName = secureCookie ? '__Host-kuroko_session' : 'kuroko_session';
   const cookieOptions: CookieOptions = { httpOnly: true, sameSite: 'strict', secure: secureCookie, path: '/' };
@@ -149,7 +149,7 @@ export function createAuthRouter(accounts: ReturnType<typeof createAccountStore>
       response.status(401).json(signedOut);
       return;
     }
-    onAccountDeleted();
+    onAccountDeleted(user.id);
     response.clearCookie(cookieName, cookieOptions).status(204).end();
   });
 

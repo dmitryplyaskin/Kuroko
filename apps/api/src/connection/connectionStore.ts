@@ -6,6 +6,7 @@ import {
 } from '@kuroko/contracts/connectionSettings';
 import type { ProviderKeyStore } from './providerKeyStore';
 import type { PresetWriteResult } from '../http/presetRouter';
+import { preparePresetRemoval } from '../storage/removePreset';
 
 type Row = { id: string; name: string; provider: string; settings_json: string; key_id: string | null; active: number; revision: number };
 
@@ -32,8 +33,8 @@ export function createConnectionStore(db: Database, keys: ProviderKeyStore) {
     UPDATE connection_presets SET provider = ?, settings_json = ?, key_id = ?, active = 1, revision = revision + 1
     WHERE user_id = ? AND id = ?
   `);
-  const remove = db.query('DELETE FROM connection_presets WHERE user_id = ? AND id = ?');
-  const rename = db.query('UPDATE OR IGNORE connection_presets SET name = ? WHERE user_id = ? AND id = ?');
+  const remove = preparePresetRemoval(db, 'connection_presets');
+  const rename = db.query('UPDATE OR IGNORE connection_presets SET name = ?1, revision = revision + (name <> ?1) WHERE user_id = ?2 AND id = ?3');
   const insertCopy = db.query(`
     INSERT INTO connection_presets (id, user_id, name, provider, settings_json, key_id, active)
     VALUES (?, ?, ?, ?, ?, ?, 0) ON CONFLICT (user_id, name) DO NOTHING
@@ -98,7 +99,7 @@ export function createConnectionStore(db: Database, keys: ProviderKeyStore) {
     applyPreset: applyPreset.immediate,
     renamePreset: renamePreset.immediate,
     copyPreset: copyPreset.immediate,
-    removePreset: (userId: number, id: string) => remove.run(userId, id).changes !== 0,
+    removePreset: remove,
   };
 }
 

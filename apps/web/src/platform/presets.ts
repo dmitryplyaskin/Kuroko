@@ -1,4 +1,4 @@
-import { readPresetName, type Preset, type PresetAction, type PresetManagementAction } from '@kuroko/contracts/presets';
+import { readPresetName, type DeletePresetRequest, type PresetAction, type PresetManagementAction, type RevisionedPreset } from '@kuroko/contracts/presets';
 import { createEffect, createEvent, createStore, sample, type Event } from 'effector';
 import { ApiError, errorCode, type ErrorCode } from '../shared/http/api';
 import { $activeSession, inActiveSession, sessionEnded, type ActiveSession } from './session/model';
@@ -10,7 +10,7 @@ export function requestPresetAction<State>(session: ActiveSession, path: string,
     case 'apply':
       return sessionRequest<State>(session, `${presetPath}/apply`, { method: 'PUT' });
     case 'delete':
-      return sessionRequest<State>(session, presetPath, { method: 'DELETE' });
+      return sessionRequest<State>(session, presetPath, { method: 'DELETE', body: { revision: action.revision } satisfies DeletePresetRequest });
     case 'rename':
     case 'copy':
       return sessionRequest<State>(session, `${presetPath}/${action.kind}`, {
@@ -19,7 +19,7 @@ export function requestPresetAction<State>(session: ActiveSession, path: string,
   }
 }
 
-type PresetDialog = { kind: 'create' } | { kind: 'rename' | 'copy' | 'delete'; preset: Preset };
+type PresetDialog = { kind: 'create' } | { kind: 'rename' | 'copy' | 'delete'; preset: RevisionedPreset };
 type Submission = { status: 'idle' } | { status: 'pending'; request: PresetRequest }
   | { status: 'done'; action: PresetAction['kind'] } | { status: 'error'; code: ErrorCode };
 type PresetRequest = { session: ActiveSession; action: PresetAction };
@@ -65,7 +65,7 @@ export function createPresetControlsModel(run: (action: PresetAction) => Promise
   const dialogAction = sample({ clock: submitted, source: $state, fn: ({ dialog, name }): PresetAction | undefined => {
     if (!dialog) return;
     if (dialog.kind === 'create') return { kind: 'create', name };
-    if (dialog.kind === 'delete') return { kind: 'delete', id: dialog.preset.id };
+    if (dialog.kind === 'delete') return { kind: 'delete', id: dialog.preset.id, revision: dialog.preset.revision };
     return { kind: dialog.kind, id: dialog.preset.id, name };
   } }).filterMap((action) => action);
 

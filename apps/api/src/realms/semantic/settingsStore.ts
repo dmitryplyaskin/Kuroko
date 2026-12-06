@@ -3,6 +3,7 @@ import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import type { ProviderKeyStore } from '../../connection/providerKeyStore';
 import type { PresetWriteResult } from '../../http/presetRouter';
+import { preparePresetRemoval } from '../../storage/removePreset';
 
 type Row = Omit<WorldSearchPreset, 'enabled'> & { enabled: 0 | 1 };
 type PresetWrite = WorldSearchSettings & ({ name: string } | { id: string; revision: number });
@@ -29,8 +30,8 @@ export function createWorldSearchSettingsStore(db: Database, keys: Pick<Provider
     UPDATE world_search_presets SET enabled = ?, provider = ?, model = ?, key_id = ?, min_score = ?, dimensions = ?,
       active = 1, revision = revision + 1 WHERE user_id = ? AND id = ?
   `);
-  const rename = db.query('UPDATE OR IGNORE world_search_presets SET name = ? WHERE user_id = ? AND id = ?');
-  const remove = db.query('DELETE FROM world_search_presets WHERE user_id = ? AND id = ?');
+  const rename = db.query('UPDATE OR IGNORE world_search_presets SET name = ?1, revision = revision + (name <> ?1) WHERE user_id = ?2 AND id = ?3');
+  const remove = preparePresetRemoval(db, 'world_search_presets');
   const nameTaken = (userId: number, name: string) => Boolean(findByName.get(userId, name));
 
   const save = db.transaction((userId: number, input: PresetWrite, dimensions: number | null): PresetWriteResult | 'missing-key' => {
@@ -79,6 +80,6 @@ export function createWorldSearchSettingsStore(db: Database, keys: Pick<Provider
     applyPreset: applyPreset.immediate,
     renamePreset: renamePreset.immediate,
     copyPreset: copyPreset.immediate,
-    removePreset: (userId: number, id: string) => remove.run(userId, id).changes !== 0,
+    removePreset: remove,
   };
 }

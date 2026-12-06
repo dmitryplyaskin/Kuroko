@@ -306,6 +306,38 @@ test('migrates existing translation secrets and rejects revision conflicts while
   } finally { await env.cleanup(); }
 });
 
+test('cancels a running plugin route when its account is deleted', async () => {
+  const env = await fixture();
+  const password = 'example-long-passphrase';
+  try {
+    env.db.run('UPDATE users SET password_hash = ? WHERE id = ?', [
+      await Bun.password.hash(password, { algorithm: 'argon2id', memoryCost: 8192, timeCost: 1 }), env.other.id,
+    ]);
+    env.catalog.install(JSON.stringify(artifact(`export function activate() { return { routes: [
+      { method: 'GET', path: '/wait', async run({ data, signal }) {
+        data.set('waiting', true);
+        await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+        signal.throwIfAborted();
+        return { body: { ok: true } };
+      } },
+      { method: 'GET', path: '/waiting', run({ data }) { return { body: { waiting: data.get('waiting') === true } }; } },
+    ] }; }`)), enabled);
+    await env.boot(enabled);
+    const pending = env.request(`/plugins/${id}/wait`, 'GET', undefined, env.other.cookie);
+    let waiting = false;
+    for (let attempt = 0; attempt < 30 && !waiting; attempt++) {
+      const state = await env.request(`/plugins/${id}/waiting`, 'GET', undefined, env.other.cookie);
+      waiting = (await state.json() as { waiting: boolean }).waiting;
+      if (!waiting) await Bun.sleep(20);
+    }
+    expect(waiting).toBe(true);
+    const deleted = await env.request('/auth/account', 'DELETE', { username: 'other', currentPassword: password }, env.other.cookie);
+    expect(deleted.status).toBe(204);
+    expect((await deadline(pending, AbortSignal.timeout(1000))).status).toBe(504);
+    expect(createAccountStore(env.db).createUser('replacement', 'test')!.id).toBeGreaterThan(env.other.id);
+  } finally { await env.cleanup(); }
+});
+
 test('runs the same plugin tool in GM and subagent model loops with separate model output', async () => {
   const env = await fixture();
   const fetchRequest = fetch;

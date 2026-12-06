@@ -8,6 +8,7 @@ import {
 import type { Database } from 'bun:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import type { createConnectionStore } from '../connection/connectionStore';
 import { LlmError } from '../llm/llmErrors';
 import type { createLlmService } from '../llm/llmService';
 import { createChatMemory, manualMemoryTrigger, memoryWorkerId } from './chatMemory';
@@ -66,7 +67,8 @@ function triggerForSave(history: ChatMessage[], previous: ChatMessage[], replace
   if (history.slice(count).some(isSavedReply)) return 'afterReply';
 }
 
-export function createWorkerRuntime(db: Database, llm: Pick<ReturnType<typeof createLlmService>, 'generate'>, signal?: AbortSignal) {
+export function createWorkerRuntime(db: Database, llm: Pick<ReturnType<typeof createLlmService>, 'generate'>,
+  findPreset: ReturnType<typeof createConnectionStore>['find'], signal?: AbortSignal) {
   const columns = `id, name, type, revision, enabled, preset_id AS presetId, generation,
     tracking_mode AS mode, instruction, triggers_json AS triggersJson, automatic_context AS automaticContext`;
   type Row = Omit<Settings, 'triggers' | 'automaticContext'> & { triggersJson: string; automaticContext: number };
@@ -147,7 +149,7 @@ export function createWorkerRuntime(db: Database, llm: Pick<ReturnType<typeof cr
   const finish = db.query('DELETE FROM worker_jobs WHERE worker_id = ? AND chat_id = ? AND lease = ?');
   const retry = db.query('UPDATE worker_jobs SET run_at = ?, failures = ?, lease = NULL WHERE worker_id = ? AND chat_id = ? AND lease = ?');
   const existingLease = db.query('SELECT 1 FROM worker_jobs WHERE worker_id = ? AND chat_id = ? AND source_key = ? AND lease = ?');
-  const memory = createChatMemory(db, llm.generate, {
+  const memory = createChatMemory(db, llm.generate, findPreset, {
     enqueue: (workerId, chatId, reviewId, trigger) => { enqueue.run(workerId, chatId, reviewId, 0, Date.now(), trigger); },
     finish: ({ workerId, chatId, lease }) => { finish.run(workerId, chatId, lease); },
     advance: ({ workerId, chatId, lease }) => { retry.run(Date.now(), 0, workerId, chatId, lease); },
@@ -162,6 +164,7 @@ export function createWorkerRuntime(db: Database, llm: Pick<ReturnType<typeof cr
     SELECT user_id AS userId, created_at AS createdAt, messages_json AS history FROM chats WHERE id = ?
   `);
   const ownedChat = db.query('SELECT 1 FROM chats WHERE user_id = ? AND id = ?');
+  const chatOwner = db.query<{ userId: number }, [string]>('SELECT user_id AS userId FROM chats WHERE id = ?');
   const chatJob = db.query<{ lease: string | null; error: string | null }, [string, string]>(`
     SELECT lease, failure_code AS error FROM worker_jobs WHERE worker_id = ? AND chat_id = ?
   `);
@@ -216,7 +219,7 @@ export function createWorkerRuntime(db: Database, llm: Pick<ReturnType<typeof cr
     if (sourceKeys(messages, [job.messageCount]).get(job.messageCount) === job.sourceKey) return messages;
   }
 
-  const active = new Map<string, { workerId: string; chatId: string; controller: AbortController; trigger: Job['trigger'] }>();
+  const active = new Map<string, { userId: number; workerId: string; chatId: string; controller: AbortController; trigger: Job['trigger'] }>();
   const update = db.transaction((userId: number, id: string, revision: number, change: WorkerUpdate) => {
     const previous = getSettings(userId, id);
     if (!previous) return 'not_found' as const;
@@ -287,9 +290,11 @@ export function createWorkerRuntime(db: Database, llm: Pick<ReturnType<typeof cr
   }
 
   async function run(job: Job, shutdown: AbortSignal) {
+    const owner = chatOwner.get(job.chatId);
+    if (!owner) return;
     const controller = new AbortController();
     const deadline = AbortSignal.timeout(timeoutMs);
-    active.set(job.lease, { workerId: job.workerId, chatId: job.chatId, controller, trigger: job.trigger });
+    active.set(job.lease, { userId: owner.userId, workerId: job.workerId, chatId: job.chatId, controller, trigger: job.trigger });
     try {
       const requestSignal = AbortSignal.any([shutdown, controller.signal, deadline]);
       if (job.workerType === 'memory' || job.trigger === manualMemoryTrigger) await memory.run(job, requestSignal);
@@ -301,7 +306,7 @@ export function createWorkerRuntime(db: Database, llm: Pick<ReturnType<typeof cr
         return;
       }
       const code = deadline.aborted ? 'timeout' : error instanceof LlmError ? error.body.code : 'internal_error';
-      const needsSettings = code === 'missing_preset' || code === 'missing_key' || code === 'custom_api_address_blocked';
+      const needsSettings = code === 'missing_preset' || code === 'missing_key' || code === 'custom_api_address_blocked' || code === 'payload_too_large';
       const backoff = needsSettings ? undefined : retryDelayMs[job.failures];
       if (backoff !== undefined) retry.run(Date.now() + backoff, job.failures + 1, job.workerId, job.chatId, job.lease);
       else fail.run(Date.now(), code, job.workerId, job.chatId, job.lease);
@@ -336,6 +341,9 @@ export function createWorkerRuntime(db: Database, llm: Pick<ReturnType<typeof cr
 
   return {
     memory,
+    cancelAccount(userId: number) {
+      for (const job of active.values()) if (job.userId === userId) job.controller.abort();
+    },
     automaticContext(userId: number) {
       const row = byId.get(userId, memoryWorkerId(userId));
       return Boolean(row?.enabled && row.automaticContext);

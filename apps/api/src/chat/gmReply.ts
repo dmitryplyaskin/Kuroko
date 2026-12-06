@@ -62,8 +62,8 @@ export function createGmReply(
     const privateTurns = store.privateTurns(userId, chat.id).filter(({ replyId }) => replyId !== replaceId);
     const notesByReply = new Map(privateTurns.flatMap(({ replyId, turn }) => {
       const notes = [
-        scratchpadContext(turn.rounds.flatMap(({ calls }) => savedScratchpadNotes(calls))),
         turn.notes ? `Private GM notes (do not quote to player):\n${turn.notes}` : '',
+        scratchpadContext(turn.rounds.flatMap(({ calls }) => savedScratchpadNotes(calls))),
       ].filter(Boolean).join('\n\n');
       return notes ? [[replyId, notes] as const] : [];
     }));

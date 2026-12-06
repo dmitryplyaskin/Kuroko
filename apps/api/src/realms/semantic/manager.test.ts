@@ -85,7 +85,7 @@ test('indexes only requested worlds and reuses an explicitly selected older mode
 
     expect(settings.save(1, { ...defaultWorldSearchSettings, enabled: true, model: 'second-model', name: 'Second' }, 2)).toBe('saved');
     const secondPreset = settings.get(1)!;
-    expect(settings.removePreset(1, firstPreset.id)).toBe(true);
+    expect(settings.removePreset(1, firstPreset.id, firstPreset.revision)).toBe('saved');
     const different = status()!;
     expect(different).toMatchObject({ state: 'different', model: { model: 'second-model' }, available: [{ model: 'first-model' }] });
     expect(await search()).toEqual({ hits: undefined });

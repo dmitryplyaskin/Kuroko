@@ -10,7 +10,8 @@ export function createAccountStore(db: Database) {
   );
   const findPassword = db.query<{ password_hash: string }, [number]>('SELECT password_hash FROM users WHERE id = ?');
   const insertUser = db.query<User, [string, string, string]>(`
-    INSERT INTO users (username, username_key, password_hash) VALUES (?, ?, ?)
+    INSERT INTO users (id, username, username_key, password_hash)
+    SELECT last_id + 1, ?, ?, ? FROM account_id_sequence WHERE singleton = 1
     ON CONFLICT (username_key) DO NOTHING RETURNING id, username
   `);
   const findSessionUser = db.query<User, [string, number]>(`

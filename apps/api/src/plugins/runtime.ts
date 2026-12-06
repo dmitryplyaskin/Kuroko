@@ -65,10 +65,21 @@ export function createServerPluginRuntime(db: Database, vaultKey: Buffer, servic
   const activePackages = new Map<string, ServerPluginPackage>();
   const lifetimes: { cancel: AbortController; drain?: () => Promise<void>; stop?: ServerPluginActivation['stop'] }[] = [];
   const listeners: ((userId: number, chat: SavedChat) => void)[] = [];
+  const accountLifetimes = new Map<number, AbortController>();
+  const accountExists = db.query('SELECT 1 FROM users WHERE id = ?');
   const getVersion = db.query<{ version: number }, [string]>('SELECT version FROM plugin_data_versions WHERE plugin_id = ?');
   const setVersion = db.query(`INSERT INTO plugin_data_versions (plugin_id, version) VALUES (?, ?)
     ON CONFLICT (plugin_id) DO UPDATE SET version = excluded.version`);
   const stopSignal = options?.shutdown ?? new AbortController().signal;
+
+  function accountSignal(userId: number) {
+    let controller = accountLifetimes.get(userId);
+    if (controller) return controller.signal;
+    if (!accountExists.get(userId)) return AbortSignal.abort();
+    controller = new AbortController();
+    accountLifetimes.set(userId, controller);
+    return controller.signal;
+  }
 
   function activate(status: ServerPluginStatus, mount: string, dataVersion: number,
     start: (host: ServerPluginHost, data: Data) => ServerPluginActivation, migrate: (data: Data, from: number) => void) {
@@ -78,7 +89,7 @@ export function createServerPluginRuntime(db: Database, vaultKey: Buffer, servic
     const signal = AbortSignal.any([stopSignal, cancel.signal]);
     let activation: ServerPluginActivation | undefined;
     const context = (userId: number, requestSignal: AbortSignal): PluginAccountContext => {
-      const callSignal = AbortSignal.any([signal, requestSignal]);
+      const callSignal = AbortSignal.any([signal, requestSignal, accountSignal(userId)]);
       return {
         userId, data: data.account(userId, callSignal), signal: callSignal,
         findChat(chatId) { callSignal.throwIfAborted(); return services.findChat(userId, chatId); },
@@ -266,7 +277,9 @@ export function createServerPluginRuntime(db: Database, vaultKey: Buffer, servic
   function available(userId: number, item: LiveTool) {
     try {
       if (stopSignal.aborted) return false;
-      const result: unknown = item.tool.available?.(item.context(userId, stopSignal));
+      const context = item.context(userId, stopSignal);
+      if (context.signal.aborted) return false;
+      const result: unknown = item.tool.available?.(context);
       if (typeof result === 'object' && result !== null && 'then' in result) void Promise.resolve(result).catch(() => undefined);
       return result === true;
     }
@@ -297,6 +310,11 @@ export function createServerPluginRuntime(db: Database, vaultKey: Buffer, servic
   const ready = loadExternal();
   let stopping: Promise<void> | undefined;
   return { router, inputs, catalog, ready, activePackages,
+    cancelAccount(userId: number) {
+      const controller = accountLifetimes.get(userId);
+      accountLifetimes.delete(userId);
+      controller?.abort();
+    },
     status(): ServerPluginStatus[] {
       const status = new Map(states);
       const installed = new Map(options ? catalog.list().map((row) => [row.id, row]) : []);

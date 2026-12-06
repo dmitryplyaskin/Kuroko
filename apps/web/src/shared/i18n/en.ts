@@ -866,6 +866,7 @@ export const en = {
   'presets.delete': "Delete preset",
   'presets.confirmDelete': "Delete preset?",
   'presets.deleteBody': "The preset “{name}” will be deleted.",
+  'presets.deleteConflict': "This preset changed. Close this dialog, refresh the list, and confirm deletion again.",
   'presets.name': "Preset name",
   'presets.applied': "Preset applied.",
   'presets.saved': "Preset saved.",

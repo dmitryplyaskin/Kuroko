@@ -4,9 +4,11 @@ import { isLlmErrorCode } from '@kuroko/contracts/errors';
 import { memoryWorkerTriggers, type SceneWorkerTriggers } from '@kuroko/contracts/workers';
 import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
+import type { createConnectionStore } from '../connection/connectionStore';
+import { LlmError } from '../llm/llmErrors';
 import type { createLlmService } from '../llm/llmService';
 import {
-  extractMemory, memoryChunks, memoryFactLimit, memoryTranscript, memoryTranscriptLimit, proposeMemory, type MemoryCandidate,
+  extractMemory, memoryChunks, memoryFactLimit, memoryProposalLimit, memoryRequestBudget, memoryTranscript, memoryTranscriptLimit, proposeMemory, type MemoryCandidate,
 } from './memoryReviewModel';
 
 export const manualMemoryTrigger = 'memoryReview';
@@ -20,9 +22,13 @@ type ReviewRow = {
   id: string; memoryRevision: number; sourceKey: string; throughId: number; presetId: string; presetRevision: number | null; cursor: number;
   cutsJson: string;
   candidatesJson: string; proposalsJson: string | null; applied: number;
+  proposalCursor: number; draftProposalsJson: string;
 };
 type Checkpoint = { throughId: number; cutsJson: string; presetId: string; presetRevision: number; batchesJson: string };
-type ReviewStep = { batches: Extraction[]; cursor: number; proposals?: ChatMemoryProposal[] };
+type ReviewStep =
+  | { kind: 'extract'; batches: Extraction[]; cursor: number }
+  | { kind: 'reconcile'; cursor: number; proposals: ChatMemoryProposal[] }
+  | { kind: 'complete'; batches: Extraction[]; proposals: ChatMemoryProposal[] };
 type Queue = {
   enqueue: (workerId: string, chatId: string, reviewId: string, trigger: MemoryTrigger) => void;
   finish: (job: MemoryJob) => void;
@@ -62,7 +68,8 @@ function applyProposals(facts: StoredFact[], proposals: ChatMemoryProposal[], ve
   return [...active.values()];
 }
 
-export function createChatMemory(db: Database, generate: ReturnType<typeof createLlmService>['generate'], queue: Queue) {
+export function createChatMemory(db: Database, generate: ReturnType<typeof createLlmService>['generate'],
+  findPreset: ReturnType<typeof createConnectionStore>['find'], queue: Queue) {
   const chatByOwner = db.query<{ history: string }, [number, string]>('SELECT messages_json AS history FROM chats WHERE user_id = ? AND id = ?');
   const chatForWorker = db.query<{ userId: number; history: string; configured: number }, [string, string]>(`
     SELECT chat.user_id AS userId, chat.messages_json AS history, worker.type = 'memory' AS configured FROM chats AS chat
@@ -77,7 +84,8 @@ export function createChatMemory(db: Database, generate: ReturnType<typeof creat
   const reviewByChat = db.query<ReviewRow, [string]>(`
     SELECT id, memory_revision AS memoryRevision, source_key AS sourceKey, through_id AS throughId, preset_id AS presetId,
       preset_revision AS presetRevision, cuts_json AS cutsJson, cursor, candidates_json AS candidatesJson,
-      proposals_json AS proposalsJson, applied FROM chat_memory_reviews WHERE chat_id = ?
+      proposals_json AS proposalsJson, applied, proposal_cursor AS proposalCursor, draft_proposals_json AS draftProposalsJson
+    FROM chat_memory_reviews WHERE chat_id = ?
   `);
   const checkpointByChat = db.query<Checkpoint, [string]>(`SELECT through_id AS throughId, cuts_json AS cutsJson,
     preset_id AS presetId, preset_revision AS presetRevision, batches_json AS batchesJson FROM chat_memory_checkpoints WHERE chat_id = ?`);
@@ -90,9 +98,11 @@ export function createChatMemory(db: Database, generate: ReturnType<typeof creat
     VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(chat_id) DO UPDATE SET id = excluded.id, memory_revision = excluded.memory_revision,
       source_key = excluded.source_key, through_id = excluded.through_id, preset_id = excluded.preset_id,
       preset_revision = excluded.preset_revision, cuts_json = excluded.cuts_json,
-      cursor = 0, candidates_json = '[]', proposals_json = NULL, applied = 0`);
+      cursor = 0, candidates_json = '[]', proposals_json = NULL, applied = 0, proposal_cursor = 0, draft_proposals_json = '[]'`);
   const collect = db.query('UPDATE chat_memory_reviews SET cursor = ?, candidates_json = ? WHERE chat_id = ? AND id = ?');
-  const complete = db.query("UPDATE chat_memory_reviews SET proposals_json = ?, candidates_json = '[]' WHERE chat_id = ? AND id = ?");
+  const collectProposals = db.query('UPDATE chat_memory_reviews SET proposal_cursor = ?, draft_proposals_json = ? WHERE chat_id = ? AND id = ?');
+  const complete = db.query(`UPDATE chat_memory_reviews SET proposals_json = ?, candidates_json = '[]', draft_proposals_json = '[]',
+    proposal_cursor = 0 WHERE chat_id = ? AND id = ?`);
   const writeCheckpoint = db.query(`INSERT INTO chat_memory_checkpoints (chat_id, through_id, cuts_json, preset_id, preset_revision, batches_json)
     VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(chat_id) DO UPDATE SET through_id = excluded.through_id, cuts_json = excluded.cuts_json,
       preset_id = excluded.preset_id, preset_revision = excluded.preset_revision, batches_json = excluded.batches_json`);
@@ -123,7 +133,8 @@ export function createChatMemory(db: Database, generate: ReturnType<typeof creat
     const current = memoryTranscript(history, review.throughId);
     const stale = review.memoryRevision !== saved.revision || current?.key !== review.sourceKey ||
       (review.proposalsJson === null && (!job || !currentPreset(userId, review)));
-    const phase = stale ? 'stale' : job?.error ? 'failed' : job ? job.lease || review.cursor > 0 ? 'running' : 'queued' : 'ready';
+    const progressing = job?.lease || review.cursor > 0 || review.proposalCursor > 0;
+    const phase = stale ? 'stale' : job?.error ? 'failed' : job ? progressing ? 'running' : 'queued' : 'ready';
     const proposals = phase === 'ready' && review.proposalsJson ? JSON.parse(review.proposalsJson) as ChatMemoryProposal[] : [];
     return { revision: saved.revision, facts, review: { id: review.id, phase, proposals, applied: review.applied,
       error: phase === 'failed' && isLlmErrorCode(job?.error) ? job.error : null } };
@@ -209,8 +220,13 @@ export function createChatMemory(db: Database, generate: ReturnType<typeof creat
   const persist = db.transaction((job: MemoryJob, step?: ReviewStep) => {
     const current = step && activeStep(job);
     if (step && current) {
-      if (!step.proposals) {
+      if (step.kind === 'extract') {
         collect.run(step.cursor, JSON.stringify(step.batches), job.chatId, job.sourceKey);
+        queue.advance(job);
+        return;
+      }
+      if (step.kind === 'reconcile') {
+        collectProposals.run(step.cursor, JSON.stringify(step.proposals), job.chatId, job.sourceKey);
         queue.advance(job);
         return;
       }
@@ -221,7 +237,7 @@ export function createChatMemory(db: Database, generate: ReturnType<typeof creat
       if (current.chat.configured) queue.record(job, current.transcript.messages.length, step.proposals.length);
     }
     queue.finish(job);
-    if (step?.proposals?.length === 0 && current) begin(current.chat.userId, job.chatId, 'afterReply', current.review.throughId);
+    if (step?.kind === 'complete' && !step.proposals.length && current) begin(current.chat.userId, job.chatId, 'afterReply', current.review.throughId);
   });
 
   return {
@@ -233,26 +249,37 @@ export function createChatMemory(db: Database, generate: ReturnType<typeof creat
       const current = activeStep(job);
       if (!current) { persist.immediate(job); return; }
       const { review, chat, transcript, saved } = current;
-      const chunks = memoryChunks(transcript, JSON.parse(review.cutsJson) as number[]);
-      const batches = JSON.parse(review.candidatesJson) as Extraction[];
+      const preset = findPreset(chat.userId, review.presetId);
+      if (!preset) throw new LlmError('missing_preset');
+      const fits = memoryRequestBudget(preset);
+      const collected = JSON.parse(review.candidatesJson) as Extraction[];
       const checkpoint = checkpointByChat.get(job.chatId);
       const reusable = checkpoint?.presetId === review.presetId && checkpoint.presetRevision === review.presetRevision
         ? JSON.parse(checkpoint.batchesJson) as Extraction[] : [];
-      const cached = new Map(reusable.map((batch) => [batch.key, batch]));
-      let cursor = review.cursor;
-      for (const { key, dialogue } of chunks.slice(review.cursor)) {
+      const cached = new Map([...reusable, ...collected].map((batch) => [batch.key, batch]));
+      const chunks = memoryChunks(transcript, JSON.parse(review.cutsJson) as number[], fits, cached);
+      const batches: Extraction[] = [];
+      for (const [index, { key, dialogue }] of chunks.entries()) {
         const existing = cached.get(key);
-        cursor++;
         if (existing) { batches.push(existing); continue; }
         batches.push({ key, candidates: await extractMemory(generate, chat.userId, review.presetId, transcript, dialogue, signal) });
         signal.throwIfAborted();
-        persist.immediate(job, { batches, cursor });
+        persist.immediate(job, { kind: 'extract', batches, cursor: index + 1 });
         return;
       }
-      const proposals = await proposeMemory(generate, chat.userId, review.presetId,
-        saved.facts.map((fact) => currentFact(fact, transcript.versions)), batches.flatMap(({ candidates }) => candidates), signal);
+      const candidates = batches.flatMap((batch) => batch.candidates);
+      const previous = JSON.parse(review.draftProposalsJson) as ChatMemoryProposal[];
+      const { proposals, consumed } = await proposeMemory(generate, chat.userId, review.presetId,
+        saved.facts.map((fact) => currentFact(fact, transcript.versions)), candidates.slice(review.proposalCursor), fits, signal);
       signal.throwIfAborted();
-      persist.immediate(job, { batches, cursor, proposals });
+      // When a later batch has newer evidence for the same fact, retain just its proposal.
+      const targets = new Set(proposals.flatMap(({ targets }) => targets));
+      const additions = new Set(proposals.filter(({ op }) => op === 'add').map(({ text }) => text));
+      const earlier = previous.filter(({ op, targets: affected, text }) =>
+        affected.every((id) => !targets.has(id)) && (op !== 'add' || !additions.has(text)));
+      const all = [...earlier, ...proposals].slice(-memoryProposalLimit);
+      const cursor = review.proposalCursor + consumed;
+      persist.immediate(job, cursor < candidates.length ? { kind: 'reconcile', cursor, proposals: all } : { kind: 'complete', batches, proposals: all });
     },
   };
 }

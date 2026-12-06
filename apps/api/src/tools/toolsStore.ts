@@ -2,6 +2,7 @@ import { isAgentToolId, isToolId, type AgentToolId, type ToolId, type ToolPreset
 import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import type { PresetWriteResult } from '../http/presetRouter';
+import { preparePresetRemoval } from '../storage/removePreset';
 
 type PresetRow = Pick<ToolPreset, 'id' | 'name' | 'revision'> & { tools_json: string; active: number };
 
@@ -19,9 +20,9 @@ export function createToolsStore(db: Database) {
   const insertPreset = db.query(`
     INSERT INTO tool_presets (id, user_id, name, tools_json) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, name) DO NOTHING
   `);
-  const removePreset = db.query('DELETE FROM tool_presets WHERE user_id = ? AND id = ?');
+  const removePreset = preparePresetRemoval(db, 'tool_presets');
   const updatePreset = db.query('UPDATE tool_presets SET tools_json = ?, revision = revision + 1 WHERE user_id = ? AND id = ?');
-  const rename = db.query('UPDATE OR IGNORE tool_presets SET name = ? WHERE user_id = ? AND id = ?');
+  const rename = db.query('UPDATE OR IGNORE tool_presets SET name = ?1, revision = revision + (name <> ?1) WHERE user_id = ?2 AND id = ?3');
   const deactivate = db.query('UPDATE tool_presets SET active = 0 WHERE user_id = ? AND active = 1');
   const activate = db.query('UPDATE tool_presets SET active = 1 WHERE user_id = ? AND id = ?');
   const findSubagent = db.query<{ preset_id: string }, [number]>('SELECT preset_id FROM subagent_settings WHERE user_id = ?');
@@ -117,6 +118,6 @@ export function createToolsStore(db: Database) {
     applyPreset: applyPreset.immediate,
     renamePreset: renamePreset.immediate,
     copyPreset: copyPreset.immediate,
-    removePreset: (userId: number, id: string) => removePreset.run(userId, id).changes > 0,
+    removePreset,
   };
 }

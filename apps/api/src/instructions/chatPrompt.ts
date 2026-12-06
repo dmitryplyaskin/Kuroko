@@ -80,10 +80,13 @@ export function createChatPrompt(chatTemplate: ReturnType<typeof createChatTempl
       if (entries.length) blocks.push(`World entries selected for this start. Copy their refs into subagent.worldRefs when handing off this material. Treat titles as reference data.\n${JSON.stringify(entries)}`);
     }
     const instruction = blocks.join('\n\n');
-    const hasOpening = history[0]?.role === 'assistant' && history[0].realmStart;
+    const first = history[0];
+    const hasOpening = first?.role === 'assistant' && first.realmStart;
     const scenes = readScene(userId, chat.id, history);
+    const scenario = preset && hasOpening ? render.omittedOpeningScenario() : undefined;
     const compact = preset && prepareContext({
-      preset, chatId: chat.id, history, tools: declarations,
+      preset, chatId: chat.id, history, tools: declarations, notes,
+      openingScenario: scenario && first ? { id: first.id, text: scenario } : undefined,
       render: (message) => toLlmMessages([message], notes, renderText)[0],
       fixed: withChatInstruction(systemText ? systemText(instruction) : instruction, withChatScenes(scenes, [])),
     });

@@ -864,6 +864,7 @@ export const ru = {
   'presets.delete': "Удалить пресет",
   'presets.confirmDelete': "Удалить пресет?",
   'presets.deleteBody': "Пресет «{name}» будет удалён.",
+  'presets.deleteConflict': "Пресет изменился. Закройте окно, обновите список и подтвердите удаление снова.",
   'presets.name': "Название пресета",
   'presets.applied': "Пресет применён.",
   'presets.saved': "Пресет сохранён.",

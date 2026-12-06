@@ -1,5 +1,5 @@
 import { errorBody } from '@kuroko/contracts/errors';
-import { readPresetName } from '@kuroko/contracts/presets';
+import { isPresetRevision, readPresetName } from '@kuroko/contracts/presets';
 import { Router, type RequestHandler, type Response } from 'express';
 
 export type PresetWriteResult = 'saved' | 'missing-preset' | 'duplicate' | 'conflict';
@@ -9,7 +9,7 @@ type PresetStore = {
   applyPreset(userId: number, id: string): boolean;
   renamePreset(userId: number, id: string, name: string): PresetWriteResult;
   copyPreset(userId: number, id: string, name: string): PresetWriteResult;
-  removePreset(userId: number, id: string): boolean;
+  removePreset(userId: number, id: string, revision: number): PresetWriteResult;
 };
 
 export function respondToPresetWrite(
@@ -45,6 +45,14 @@ export function createPresetRouter(store: PresetStore) {
   router.put('/:id/apply', withoutName(store.applyPreset));
   router.put('/:id/rename', withName(store.renamePreset, 200));
   router.post('/:id/copy', withName(store.copyPreset, 201));
-  router.delete('/:id', withoutName(store.removePreset));
+  router.delete('/:id', (request, response) => {
+    const revision: unknown = request.body?.revision;
+    if (!isPresetRevision(revision)) {
+      response.status(400).json(errorBody('invalid_request', 'revision'));
+      return;
+    }
+    const userId: number = response.locals.user.id;
+    respondToPresetWrite(response, store.removePreset(userId, request.params.id, revision), () => store.read(userId));
+  });
   return router;
 }

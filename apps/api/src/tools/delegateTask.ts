@@ -110,7 +110,7 @@ export function createDelegateTask(
           name: name ?? agent.name, instruction: agent.instructions, worldId: agent.worldId ?? scene?.worldId,
           startId: sameScene ? scene.startId : undefined, overrides: sameScene ? chat?.variableOverrides : undefined,
           definitions: agent.inputs, values: inputs,
-          world: allowedTools.includes('getWorldEntries') && (!chat?.realmId || worldId === chat.realmId) ? worldLookup : undefined,
+          world: allowedTools.includes('getWorldEntries') ? worldLookup : undefined,
         });
       } catch (error) {
         if (error instanceof AgentInputError) return { result: error.message, isError: true };

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { realmFilterKey, realmTagKeys } from '../realms/realmFilterKeys';
 import { defaultChatTitle, lastMessagePreview } from '../chat/chatSummary';
 
-const latestVersion = 56;
+const latestVersion = 58;
 
 function migrateChatSummaries(db: Database) {
   db.exec(`
@@ -806,6 +806,24 @@ export function migrateDatabase(db: Database, vaultKey: Buffer) {
     if (version < 56) {
       const columns = db.query<{ name: string }, []>('PRAGMA table_info(agents)').all();
       if (!columns.some(({ name }) => name === 'inputs_json')) db.exec("ALTER TABLE agents ADD COLUMN inputs_json TEXT NOT NULL DEFAULT '[]'");
+    }
+    if (version < 57) db.exec(`
+      CREATE TABLE IF NOT EXISTS account_id_sequence (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+        last_id INTEGER NOT NULL
+      ) STRICT;
+      INSERT INTO account_id_sequence (singleton, last_id) SELECT 1, coalesce(max(id), 0) FROM users WHERE true
+        ON CONFLICT(singleton) DO UPDATE SET last_id = max(last_id, excluded.last_id);
+      CREATE TRIGGER IF NOT EXISTS account_id_sequence_insert AFTER INSERT ON users BEGIN
+        UPDATE account_id_sequence SET last_id = max(last_id, NEW.id) WHERE singleton = 1;
+      END;
+    `);
+    if (version < 58) {
+      const columns = db.query<{ name: string }, []>('PRAGMA table_info(chat_memory_reviews)').all();
+      if (!columns.some(({ name }) => name === 'proposal_cursor')) db.exec(`
+        ALTER TABLE chat_memory_reviews ADD COLUMN proposal_cursor INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE chat_memory_reviews ADD COLUMN draft_proposals_json TEXT NOT NULL DEFAULT '[]';
+      `);
     }
     if (version < latestVersion) db.exec(`PRAGMA user_version = ${latestVersion}`);
   }).immediate();

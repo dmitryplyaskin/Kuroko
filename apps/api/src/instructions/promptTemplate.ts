@@ -266,6 +266,12 @@ export function createPromptRenderer(
       }));
     }
 
-    return Object.assign(readText, { variables: () => currentVariables().list(), worldEntrySources });
+    function omittedOpeningScenario() {
+      if (!openingText) return;
+      const scenario = currentWorld()?.scenario;
+      if (typeof scenario === 'string' && scenario.trim() === openingText) return openingText;
+    }
+
+    return Object.assign(readText, { variables: () => currentVariables().list(), worldEntrySources, omittedOpeningScenario });
   };
 }

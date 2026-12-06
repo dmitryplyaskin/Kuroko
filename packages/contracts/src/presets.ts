@@ -1,7 +1,10 @@
 export type Preset = { id: string; name: string };
+export type RevisionedPreset = Preset & { revision: number };
+export type DeletePresetRequest = Pick<RevisionedPreset, 'revision'>;
 
 export type PresetManagementAction =
-  | { kind: 'apply' | 'delete'; id: string }
+  | { kind: 'apply'; id: string }
+  | ({ kind: 'delete'; id: string } & DeletePresetRequest)
   | { kind: 'rename' | 'copy'; id: string; name: string };
 
 export type PresetAction = PresetManagementAction

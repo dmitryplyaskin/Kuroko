@@ -71,7 +71,7 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   const personaBindings = createPersonaBindingsStore(db);
   const renderPrompt = createPromptRenderer(realms.find, personas.find, personas.active);
   const chatTemplate = createChatTemplate(instructions, renderPrompt, realms.instructions);
-  const workers = createWorkerRuntime(db, llm, sceneWorkerSignal);
+  const workers = createWorkerRuntime(db, llm, presets.find, sceneWorkerSignal);
   const campaignContext = createCampaignContext(db);
   const chats = createChatStore(db, realms.find, renderPrompt, chatTemplate, personas, personaBindings, workers.schedule, campaignContext.sync);
   const worldExists = (userId: number, id: string) => realms.find(userId, id) !== null;
@@ -80,7 +80,11 @@ export function createApiRouter(db: Database, vaultKey: Buffer, secureCookie: bo
   const worldSearchSettings = createWorldSearchSettingsStore(db, keys);
   const semantic = createWorldSearchManager(db, realms.find, worldSearchSettings, keys, worldSearch?.services ?? readWorldSearchServices({}));
   if (worldSearch) semantic.start(worldSearch.signal);
-  const { router: authRouter, requireUser, passwordConfirmation } = createAuthRouter(createAccountStore(db), secureCookie, semantic.requestCleanup);
+  const { router: authRouter, requireUser, passwordConfirmation } = createAuthRouter(createAccountStore(db), secureCookie, (userId) => {
+    plugins.cancelAccount(userId);
+    workers.cancelAccount(userId);
+    semantic.requestCleanup();
+  });
   const checkAppUpdate = createAppUpdateCheck();
   const plugins = createServerPluginRuntime(db, vaultKey, {
     findChat: chats.find,

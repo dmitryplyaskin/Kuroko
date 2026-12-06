@@ -1,5 +1,5 @@
 import { ActionIcon, Button, Menu, Modal, Select, TextInput, Tooltip } from '@mantine/core';
-import { presetNameLimit, type Preset } from '@kuroko/contracts/presets';
+import { presetNameLimit, type RevisionedPreset } from '@kuroko/contracts/presets';
 import { Copy, Download, Ellipsis, Pencil, Plus, Save, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useUnit } from 'effector-react';
@@ -9,7 +9,7 @@ import { useI18n, type MessageKey } from '../i18n/i18n';
 import './presetControls.css';
 
 type Props = {
-  presets: readonly Preset[];
+  presets: readonly RevisionedPreset[];
   selectedId: string | null;
   disabled?: boolean;
   saveDisabled?: boolean;
@@ -44,6 +44,7 @@ export function PresetControls({ presets, selectedId, disabled, saveDisabled, ha
   const dialogReturnFocus = useRef<'create' | 'more' | 'select'>('create');
   const selected = presets.find(({ id }) => id === selectedId);
   const nameError = dialog?.kind !== 'delete' && (issue === 'preset_name_invalid' || issue === 'preset_name_taken');
+  const deleteConflict = dialog?.kind === 'delete' && issue === 'preset_conflict';
 
   useEffect(() => {
     if (dialog && nameError) nameInput.current?.focus();
@@ -128,18 +129,18 @@ export function PresetControls({ presets, selectedId, disabled, saveDisabled, ha
       closeButtonProps={{ 'aria-label': t('common.close'), disabled: pending }} transitionProps={{ transition: 'fade' }}>
       {dialog && <form className="preset-controls-dialog" onSubmit={(event) => {
         event.preventDefault();
-        if (!disabled && !pending && (dialog.kind !== 'create' || !saveDisabled)) submit();
+        if (!disabled && !pending && !deleteConflict && (dialog.kind !== 'create' || !saveDisabled)) submit();
       }} noValidate>
         {dialog.kind === 'delete' ? <p>{t('presets.deleteBody', { name: dialog.preset.name })}</p>
           : <TextInput ref={nameInput} data-autofocus label={t('presets.name')} value={name} required readOnly={pending}
             maxLength={presetNameLimit} error={nameError && issue ? <span role="alert">{t(`error.${issue}`)}</span> : undefined}
             onChange={(event) => setName(event.currentTarget.value)} />}
-        {issue && !nameError && <p className="preset-controls-error" role="alert">{t(`error.${issue}`)}</p>}
+        {issue && !nameError && <p className="preset-controls-error" role="alert">{t(deleteConflict ? 'presets.deleteConflict' : `error.${issue}`)}</p>}
         <div className="preset-controls-dialog-actions">
           <Button type="button" variant="default" data-autofocus={dialog.kind === 'delete' || undefined}
             disabled={pending} onClick={close}>{t('common.cancel')}</Button>
           <Button type="submit" color={dialog.kind === 'delete' ? 'red' : undefined} loading={pending}
-            disabled={disabled || (dialog.kind === 'create' && saveDisabled)}>
+            disabled={disabled || deleteConflict || (dialog.kind === 'create' && saveDisabled)}>
             {t(dialog.kind === 'delete' ? 'presets.delete' : dialog.kind === 'rename' ? 'common.save' : dialogTitle[dialog.kind])}
           </Button>
         </div>
