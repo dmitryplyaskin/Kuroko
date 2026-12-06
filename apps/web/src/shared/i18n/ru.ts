@@ -162,6 +162,7 @@ export const ru = {
   'embeddings.description': "Активный пресет задаёт модель по умолчанию для миров.",
   'embeddings.loading': "Загрузка настроек эмбеддингов…",
   'embeddings.enable': "Гибридный поиск по миру",
+  'embeddings.search': "Поиск по миру",
   'embeddings.enableHelp': "Дополняет поиск совпадениями по смыслу. Индексацию можно запустить из карточки мира или чата.",
   'embeddings.provider.ollama': "Ollama",
   'embeddings.provider.openrouter': "OpenRouter",

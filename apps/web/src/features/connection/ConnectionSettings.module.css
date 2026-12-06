@@ -1,36 +1,3 @@
-.connection-columns {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
-  align-items: start;
-  gap: 28px;
-}
-
-.connection-group {
-  display: grid;
-  align-content: start;
-  gap: 14px;
-  padding: clamp(14px, 3vw, 22px);
-  border: 1px solid var(--kr-border);
-  border-radius: var(--kr-radius-panel);
-  background: var(--kr-surface);
-}
-
-.connection-group legend {
-  margin: 0;
-  padding-inline: 6px;
-  margin-inline-start: -6px;
-}
-
-.connection-preset { margin-block-end: 28px; }
-
-.connection-key-control {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: end;
-}
-.connection-key-control > p { grid-column: 1 / -1; margin: 0; }
-
 .provider-key-list, .provider-key-form {
   display: grid;
   gap: 12px;
@@ -68,19 +35,3 @@
   color: var(--kr-muted);
   opacity: 1;
 }
-
-.connection-catalog, .connection-feedback {
-  display: grid;
-  justify-items: start;
-  gap: 8px;
-}
-
-.connection-hint, .connection-error {
-  font-size: .875rem;
-  overflow-wrap: anywhere;
-}
-
-.connection-hint { color: var(--kr-muted); }
-.connection-error, .connection-feedback p { color: var(--kr-danger); }
-.connection-hint:empty { display: none; }
-.extension { margin-block-end: 16px; }

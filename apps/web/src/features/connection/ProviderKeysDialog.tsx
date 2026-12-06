@@ -7,6 +7,7 @@ import {
   $keyBeingConfirmed, $keyBeingDeleted, $keyPending, $keySubmission, connectionActionRequested,
   keyDeleteClosed, keyDeleteOpened, keyErrorCleared, keyOriginClosed, keyOriginOpened,
 } from './model';
+import form from '../../shared/styles/SettingsForm.module.css';
 import classes from './ConnectionSettings.module.css';
 
 export function ProviderKeysDialog({ provider, keys, baseUrl, selectedId, onClose }: {
@@ -125,8 +126,8 @@ export function ProviderKeysDialog({ provider, keys, baseUrl, selectedId, onClos
             <Group justify="flex-end"><Button type="submit" loading={pending}>{t('connection.addKey')}</Button></Group>
           </form>
         )}
-        {feedback.status === 'error' && <p role="alert" className={classes['connection-error']}>{t(`error.${feedback.code}`)}</p>}
-        <output className={classes['connection-hint']}>{feedback.status === 'removed' && t('connection.keyRemoved')}
+        {feedback.status === 'error' && <p role="alert" className={form.error}>{t(`error.${feedback.code}`)}</p>}
+        <output className={form.hint}>{feedback.status === 'removed' && t('connection.keyRemoved')}
           {feedback.status === 'confirmed' && t('connection.keyOriginConfirmed')}</output>
       </Stack>
     </Modal>

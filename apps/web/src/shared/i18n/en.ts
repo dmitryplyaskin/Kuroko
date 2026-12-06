@@ -164,6 +164,7 @@ export const en = {
   'embeddings.description': "The active preset sets the default embedding model for worlds.",
   'embeddings.loading': "Loading embedding settings…",
   'embeddings.enable': "Hybrid world search",
+  'embeddings.search': "World search",
   'embeddings.enableHelp': "Adds semantic matches to search. Start indexing from a world card or chat.",
   'embeddings.provider.ollama': "Ollama",
   'embeddings.provider.openrouter': "OpenRouter",
