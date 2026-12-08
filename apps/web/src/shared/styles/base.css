@@ -10,7 +10,7 @@ body {
 
 h1, h2, h3, p, figure, dl, dd { margin: 0; }
 
-:is(button, a, input, textarea, [tabindex]):focus-visible {
+:is(button, a, input, select, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--kr-accent);
   outline-offset: 3px;
 }

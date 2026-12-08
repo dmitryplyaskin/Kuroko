@@ -6,6 +6,7 @@ import { useUnit } from 'effector-react';
 import { ArrowLeft } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
+import reflow from '../../shared/styles/EditorReflow.module.css';
 import { ExportJsonButton, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import { useI18n, type MessageKey } from '../../shared/i18n/i18n';
 import { LibraryEditorActionsSlot, LibraryEditorSlot } from '../../shared/library/LibrarySlots';
@@ -64,7 +65,7 @@ export function AgentEditor() {
     return t('agents.textCount', { count: number.format(value.length), limit: number.format(limit) });
   }
 
-  return <div className={classes['agent-editor']}>
+  return <div className={`${classes['agent-editor']} ${reflow.root}`}>
     <div className={classes['agent-editor-bar']}>
       <header className={['page-heading', classes['agent-editor-heading']].join(' ')}>
         <Button className={classes['agent-back']} type="button" variant="subtle" disabled={busy}

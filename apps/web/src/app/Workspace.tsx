@@ -92,7 +92,6 @@ export function Workspace({ user, registry, model }: {
 
   return (
     <ModuleExtensionsProvider registry={registry} hasUnsavedChanges={hasUnsavedChanges}>
-      <UpdateNotice onRouteChange={changeRoute} />
       <div className="workspace" data-menu-collapsed={menuCollapsed || undefined}>
         <button type="button" className="skip-link" onClick={focusContent}>{t('workspace.skipContent')}</button>
         <aside className="workspace-sidebar">
@@ -111,6 +110,7 @@ export function Workspace({ user, registry, model }: {
           <Profile user={user} />
           {!menuCollapsed && <UiSlot name="workspace.sidebar" className="workspace-sidebar-slot"
             context={{ screenId: screen.id, route: screen.route }} />}
+          <UpdateNotice onRouteChange={changeRoute} inline={narrowLayout ? 'workspace-sidebar-update' : undefined} onDismiss={focusContent} />
         </aside>
         <main className="workspace-content page-container" data-layout={screen.layout} ref={main} tabIndex={-1}>
           <SettingsNavigationProvider value={settings}>

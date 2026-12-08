@@ -77,8 +77,8 @@
 @media (max-width: 540px) {
   .agents-row { grid-template-columns: minmax(0, 1fr); }
   .agents-row-actions { justify-content: space-between; gap: 8px; }
-  .agent-editor-actions { flex-direction: column-reverse; align-items: end; gap: 4px; }
-  .agent-save-status { max-inline-size: 10ch; text-align: end; }
+  .agent-editor-bar { position: static; grid-template-columns: minmax(0, 1fr); }
+  .agent-editor-actions { flex-wrap: wrap; justify-content: end; gap: 8px; }
   .agent-editor textarea.agent-writing-input { padding-inline: 12px; }
   .agent-definition, .agent-tools-panel { padding-block-start: 16px; }
 }

@@ -9,15 +9,16 @@ import { PresetControls } from '../../shared/presets/PresetControls';
 import form from '../../shared/styles/SettingsForm.module.css';
 import {
   $activeEmbeddingPreset, $embeddingBusy, $embeddingCanSave, $embeddingCanVerify, $embeddingCheck, $embeddingDraft,
-  $embeddingError, $embeddingLoading, $embeddingState, embeddingPresetControls,
+  $embeddingDirty, $embeddingError, $embeddingLoading, $embeddingSelectedPresetId, $embeddingState, embeddingPresetControls,
   embeddingsChanged, embeddingsCheckRequested, embeddingsClosed, embeddingsOpened, embeddingsProviderChanged,
 } from './model';
 import classes from './EmbeddingsSettings.module.css';
 
 export default function EmbeddingsSettings() {
   const { t, number } = useI18n();
-  const { state, active, draft, canSave, canVerify, busy, error, check, loading, open, close, chooseProvider, change, verify } = useUnit({
-    state: $embeddingState, active: $activeEmbeddingPreset, draft: $embeddingDraft, canSave: $embeddingCanSave, canVerify: $embeddingCanVerify,
+  const { state, active, selectedId, draft, dirty, canSave, canVerify, busy, error, check, loading, open, close, chooseProvider, change, verify } = useUnit({
+    state: $embeddingState, active: $activeEmbeddingPreset, selectedId: $embeddingSelectedPresetId, draft: $embeddingDraft, dirty: $embeddingDirty,
+    canSave: $embeddingCanSave, canVerify: $embeddingCanVerify,
     busy: $embeddingBusy, error: $embeddingError, check: $embeddingCheck, loading: $embeddingLoading,
     open: embeddingsOpened, close: embeddingsClosed,
     chooseProvider: embeddingsProviderChanged, change: embeddingsChanged, verify: embeddingsCheckRequested,
@@ -32,11 +33,11 @@ export default function EmbeddingsSettings() {
   const disabled = Boolean(busy) || loading;
   return <>
     <div className={form.preset}>
-      <PresetControls presets={state.presets} selectedId={state.activePresetId} disabled={disabled}
-        saveDisabled={!canSave} model={embeddingPresetControls} />
+      <PresetControls presets={state.presets} selectedId={selectedId} disabled={disabled}
+        saveDisabled={!canSave} hasUnsavedChanges={dirty} model={embeddingPresetControls} />
     </div>
-    <UiSlot key={state.activePresetId} name="settings.embeddings" className={form.extension}
-      context={{ presetId: state.activePresetId, provider: draft.provider, model: draft.model, enabled: draft.enabled }} />
+    <UiSlot key={selectedId} name="settings.embeddings" className={form.extension}
+      context={{ presetId: selectedId, provider: draft.provider, model: draft.model, enabled: draft.enabled }} />
     <div className={form.columns}>
       <fieldset className={`field-group ${form.group}`} disabled={disabled}>
         <legend>{t('connection.providerAndModel')}</legend>

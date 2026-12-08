@@ -11,6 +11,8 @@
   pointer-events: auto;
 }
 
+.inline { box-shadow: none; }
+
 .icon {
   display: grid;
   place-items: center;

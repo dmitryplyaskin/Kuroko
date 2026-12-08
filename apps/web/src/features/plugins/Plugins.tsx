@@ -59,6 +59,8 @@ function PluginItem({ plugin, expanded, installationEnabled, pluginName, onDetai
 }) {
   const { t, pluginText } = useI18n();
   const detailsId = useId();
+  const descriptionId = `${detailsId}-description`;
+  const pluginId = `${detailsId}-plugin-id`;
   const name = pluginText(plugin.name);
   const description = pluginText(plugin.description);
   const details = plugin.details && pluginText(plugin.details);
@@ -69,12 +71,12 @@ function PluginItem({ plugin, expanded, installationEnabled, pluginName, onDetai
   const canToggle = !plugin.required && !plugin.serverOnly;
   return <li className={classes.item}>
     <div className={classes.row}>
-      <button type="button" className={classes.summary} aria-label={t('plugins.detailsLabel', { name })}
+      <button type="button" className={classes.summary} aria-describedby={`${descriptionId} ${pluginId}`}
         aria-expanded={expanded} aria-controls={detailsId} onClick={onDetails}>
         <span className={classes.identity}>
           <strong dir="auto">{name}</strong>
-          <span className={classes.description} dir="auto">{description}</span>
-          <code dir="ltr">{plugin.id}</code>
+          <span id={descriptionId} className={classes.description} dir="auto" aria-hidden="true">{description}</span>
+          <code id={pluginId} dir="ltr" aria-hidden="true">{plugin.id}</code>
         </span>
         <ChevronDown size={16} className={classes.chevron} aria-hidden="true" />
       </button>

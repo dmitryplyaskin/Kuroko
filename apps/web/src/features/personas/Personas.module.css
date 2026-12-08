@@ -20,10 +20,10 @@
 
 .editorSurface { padding: 24px; }
 .editor :is(input, textarea) { scroll-margin-block-start: 8rem; }
-.fields { display: grid; gap: 16px; }
+.fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .avatarField { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; }
 .editor .editorAvatar { inline-size: 96px; block-size: 96px; }
-.avatarControls { display: grid; gap: 4px; min-inline-size: 0; }
+.avatarControls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-inline-size: 0; max-inline-size: 100%; }
 .bindingButton[aria-pressed='true']:not(:disabled) {
   --button-bg: var(--kr-accent-surface);
   --button-hover: var(--kr-accent-surface);

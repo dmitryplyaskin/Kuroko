@@ -4,6 +4,7 @@ import { useUnit } from 'effector-react';
 import { Download, Trash2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
+import reflow from '../../shared/styles/EditorReflow.module.css';
 import { useI18n, type MessageKey } from '../../shared/i18n/i18n';
 import { LibraryBackButton } from '../../shared/library/LibraryControls';
 import { LibraryEditorActionsSlot, LibraryEditorSlot } from '../../shared/library/LibrarySlots';
@@ -78,7 +79,7 @@ export function RealmEditor({ editor }: { editor: RealmEditorState }) {
   const invalidSectionEntry = section && invalidPart === 'sections' && invalidEntry !== undefined &&
     draft.sections?.[Number(invalidRecord)]?.id === section.id
     ? Number(invalidEntry) : undefined;
-  return <div className={classes['realms-editor']}>
+  return <div className={`${classes['realms-editor']} ${reflow.root}`}>
     <div className={classes['realms-editor-nav']}>
       <LibraryBackButton label={t('realms.back')} disabled={busy} onClick={() => dirty || unsavedImport ? setDialog('leave') : close()} />
       <div className={classes['realms-actions']}>

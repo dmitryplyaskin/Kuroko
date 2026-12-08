@@ -4,7 +4,7 @@ import { toolIds, type ToolId } from '@kuroko/contracts/tools';
 import { toolDeclaration } from '@kuroko/tool-runtime';
 import { useUnit } from 'effector-react';
 import { ChevronDown, Power, Search, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { UiSlot } from '../../modules/UiSlot';
 import { useI18n } from '../../shared/i18n/i18n';
 import { AgentToolPicker } from './AgentToolPicker';
@@ -157,15 +157,16 @@ function ToolRow({ id, enabled, disabled, configuration, onToggle }: {
   const { t } = useI18n();
   const { icon: Icon, label, description, parameters, example } = tools[id];
   const name = t(label);
+  const descriptionId = useId();
   const [expanded, setExpanded] = useState(false);
 
   return <li className={classes['tool-manager-row']} data-enabled={enabled || undefined}>
     <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary className={classes['tool-manager-summary']} aria-label={t('tools.detailsFor', { name })}>
+      <summary className={classes['tool-manager-summary']} aria-describedby={descriptionId}>
         <span className={classes['tool-manager-icon']} aria-hidden="true"><Icon size={18} /></span>
         <span className={classes['tool-manager-copy']}>
           <strong>{name}</strong>
-          <span>{t(description)}</span>
+          <span id={descriptionId} aria-hidden="true">{t(description)}</span>
         </span>
         <ChevronDown size={16} className={classes['tool-manager-chevron']} aria-hidden="true" />
       </summary>

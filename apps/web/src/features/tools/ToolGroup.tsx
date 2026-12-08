@@ -36,11 +36,11 @@ export function ToolGroup({ className, heading: Heading = 'h2', title, status, e
     <header className={classes.header}>
       <Heading className={classes.title}>
         <button type="button" className={classes.disclosure} aria-expanded={expanded} aria-controls={bodyId}
-          aria-labelledby={titleId} aria-describedby={statusId} onClick={onToggle}>
+          aria-describedby={statusId} onClick={onToggle}>
           <ChevronDown size={16} aria-hidden="true" />
           <span className={classes.label}>
             <span id={titleId}>{title}</span>
-            <span className={classes.status} id={statusId}>{status}</span>
+            <span className={classes.status} id={statusId} aria-hidden="true">{status}</span>
           </span>
         </button>
       </Heading>

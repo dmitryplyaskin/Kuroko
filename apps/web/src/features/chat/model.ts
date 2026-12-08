@@ -496,13 +496,50 @@ export const $chatDraftPreviewError = createStore<ErrorCode | null>(null)
   .on(visiblePreviewFailed, (_, { error }) => errorCode(error)).reset(previewDraftFx, chatDraftChanged, chatDraftRestored, chatOpened, chatSendRequested, sessionEnded);
 sample({ clock: visiblePreviewFailed, fn: ({ params: { session }, error }) => ({ session, error }), target: protectedRequestFailed });
 
-export const $chatDraft = createStore('')
-  .on(chatDraftChanged, (_, draft) => draft)
-  .on(preparedSendSaved, (draft, { params }) => 'draftToRecover' in params && params.draftToRecover === draft ? '' : draft)
-  .on(chatOpened, (draft, { params }) => params.action === 'initial' || params.keepDraft ? draft : '')
-  .on(chatMissing, (draft, recovery) => recovery.draft && recovery.draft !== draft
-    ? [recovery.draft, draft].filter(Boolean).join('\n\n') : draft)
-  .reset(activeChatDeleted, sessionEnded);
+type DraftTranslation = { id: string; transformRevision?: number; original: string };
+type ComposerDraft = { text: string; translation: DraftTranslation | null };
+type ComposerDrafts = ReadonlyMap<string, ComposerDraft>;
+const emptyDraft: ComposerDraft = { text: '', translation: null };
+// The empty chat ID holds text entered before the first chat loads or recovered from a missing chat.
+function setComposerDraft(drafts: ComposerDrafts, chatId: string, draft: ComposerDraft): ComposerDrafts {
+  const next = new Map(drafts);
+  if (draft.text) next.set(chatId, draft);
+  else next.delete(chatId);
+  return next;
+}
+
+const $composerDrafts = createStore<ComposerDrafts>(new Map())
+  .on(chatOpened, (drafts, { params, result }) => {
+    const pending = drafts.get('');
+    if (!pending || (params.action !== 'initial' && !params.keepDraft)) return drafts;
+    const { id } = result.chat;
+    const existing = drafts.get(id);
+    const draft = existing ? { text: [existing.translation?.original ?? existing.text, pending.text].join('\n\n'), translation: null } : pending;
+    return setComposerDraft(setComposerDraft(drafts, '', emptyDraft), id, draft);
+  })
+  .on(chatMissing, (drafts, { id, draft }) => {
+    const text = drafts.get(id)?.text;
+    return setComposerDraft(setComposerDraft(drafts, id, emptyDraft), '', {
+      text: [...new Set([draft, text].filter(Boolean))].join('\n\n'), translation: null,
+    });
+  })
+  .on(chatDeleted, (drafts, id) => drafts.has(id) ? setComposerDraft(drafts, id, emptyDraft) : drafts)
+  .on(preparedSendSaved, (drafts, { params }) => {
+    const stored = drafts.get(params.id);
+    return stored && 'draftToRecover' in params && params.draftToRecover === stored.text
+      ? setComposerDraft(drafts, params.id, emptyDraft) : drafts;
+  })
+  .reset(sessionEnded);
+const $currentDraft = combine($composerDrafts, $chatId, (drafts, id) => drafts.get(id) ?? emptyDraft);
+export const $chatDraft = $currentDraft.map(({ text }) => text);
+export const $chatDraftTranslation = $currentDraft.map(({ translation }) => translation);
+export const $chatDraftsDirty = $composerDrafts.map((drafts) => [...drafts.values()].some(({ text }) => Boolean(text.trim())));
+
+const composerDraftChanged = sample({
+  clock: chatDraftChanged, source: { id: $chatId, draft: $currentDraft },
+  fn: ({ id, draft }, text) => ({ id, draft: { text, translation: text.trim() ? draft.translation : null } }),
+});
+$composerDrafts.on(composerDraftChanged, (drafts, { id, draft }) => setComposerDraft(drafts, id, draft));
 
 const previewApplied = sample({ clock: previewReady, source: { chatId: $chatId, revision: $chatRevision, draft: $chatDraft },
   filter: ({ chatId, revision, draft }, { params }) => !params.controller.signal.aborted &&
@@ -510,15 +547,14 @@ const previewApplied = sample({ clock: previewReady, source: { chatId: $chatId, 
   fn: (_, { params, result }) => ({ id: params.id, transformRevision: result.transformRevision ?? params.transformRevision,
     chatId: params.chatId, original: params.draft, text: result.text }),
 });
-export const $chatDraftTranslation = createStore<{ id: string; transformRevision?: number; chatId: string; original: string } | null>(null)
-  .on(previewApplied, (_, { id, transformRevision, chatId, original }) => ({ id, transformRevision, chatId, original }))
-  .on(chatDraftChanged, (current, draft) => draft.trim() ? current : null)
-  .on(chatOpened, (current, { params, result }) => params.keepDraft && current?.chatId === result.chat.id ? current : null)
-  .reset(preparedSendSaved, chatMissing, activeChatDeleted, sessionEnded);
-const originalRestored = sample({ clock: chatDraftRestored, source: $chatDraftTranslation,
-  filter: (translation) => translation !== null, fn: (translation) => translation!.original });
-$chatDraft.on(previewApplied, (_, { text }) => text).on(originalRestored, (_, text) => text);
-$chatDraftTranslation.reset(originalRestored);
+const originalRestored = sample({
+  clock: chatDraftRestored, source: { id: $chatId, translation: $chatDraftTranslation },
+  filter: ({ translation }) => translation !== null,
+  fn: ({ id, translation }) => ({ id, draft: { text: translation!.original, translation: null } }),
+});
+$composerDrafts
+  .on(previewApplied, (drafts, { chatId, text, ...translation }) => setComposerDraft(drafts, chatId, { text, translation }))
+  .on(originalRestored, (drafts, { id, draft }) => setComposerDraft(drafts, id, draft));
 
 const $composer = combine({
   session: $activeSession, visible: $chatVisible, draft: $chatDraft, locked: $chatLocked, chatId: $chatId, nextId: $nextId,
@@ -661,19 +697,19 @@ export const messageSent = sample({
   clock: chatSendRequested,
   source: { composer: $composer, persona: $selectedPersona, translation: $chatDraftTranslation },
   filter: ({ composer, translation }) => !translation && canSend(composer),
-  fn: ({ composer: { session, nextId, draft, enabledTools }, persona }) => {
+  fn: ({ composer: { session, chatId, nextId, draft, enabledTools }, persona }) => {
     const time = Date.now();
     const user: Message = { id: nextId, role: 'user', text: draft.trim(), time,
       ...(persona && { author: { personaId: persona.id, name: persona.name } }) };
     const reply = createReply(session!, enabledTools, nextId + 1, time);
-    return { user, reply, draftToRecover: draft };
+    return { user, reply, chatId, draftToRecover: draft };
   },
 });
 export const preparedMessageSent = preparedSendSaved.map(() => undefined);
 $messages.on(messageSent, (messages, { user }) => [...messages, user]);
 $nextId.on(messageSent, (_, { reply }) => reply.message.id + 1);
 $nextId.on(preparedSendSaved, (next, { params }) => Math.max(next, params.reply!.message.id + 1));
-$chatDraft.reset(messageSent);
+$composerDrafts.on(messageSent, (drafts, { chatId }) => setComposerDraft(drafts, chatId, emptyDraft));
 
 sample({ clock: chatSendRequested, source: $chatDraftTranslation, filter: (translation) => translation !== null,
   fn: (translation) => ({ id: translation!.id, transformRevision: translation!.transformRevision }), target: chatPreparedSendRequested });

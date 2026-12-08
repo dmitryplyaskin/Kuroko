@@ -1,0 +1,16 @@
+@media (max-width: 540px) {
+  .root { min-inline-size: 0; overflow-wrap: anywhere; }
+
+  .root :is(:global(.mantine-Button-root), :global(.mantine-Tabs-tab)) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    block-size: auto;
+    padding-block: 8px;
+  }
+
+  .root :is(:global(.mantine-Button-label), :global(.mantine-Tabs-tabLabel)) {
+    white-space: normal;
+    line-height: 1.3;
+    text-align: center;
+  }
+}

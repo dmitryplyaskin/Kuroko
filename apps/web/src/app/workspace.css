@@ -102,6 +102,9 @@ html:has(.workspace) { scrollbar-gutter: stable; }
 @media (max-width: 740px) {
   .workspace, .workspace[data-menu-collapsed] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .workspace:has(> .workspace-content[data-layout='viewport']) { grid-template-rows: auto minmax(0, 1fr); }
+  .workspace:has(.workspace-sidebar-update):has(> .workspace-content[data-layout='viewport']) {
+    grid-template-rows: auto minmax(14rem, 1fr);
+  }
   .workspace-sidebar {
     position: static;
     display: grid;
@@ -124,6 +127,7 @@ html:has(.workspace) { scrollbar-gutter: stable; }
   .workspace-nav a { padding-inline: 10px; gap: 7px; }
   .workspace-profile { padding: 0; border: 0; }
   .workspace-sidebar-slot { grid-column: 1 / -1; max-block-size: min(20dvh, 10rem); overflow: auto; }
+  .workspace-sidebar-update { grid-column: 1 / -1; }
   .workspace-content { padding: 28px 18px 42px; }
 }
 

@@ -1,10 +1,12 @@
+import { combine } from 'effector';
 import type { WebModule } from '../../modules/contracts';
+import { $chatDraftsDirty } from './model';
 import { $chatSettingsDirty, chatSettingsInitialized } from './settings/model';
 
 export const chatModule = {
   id: 'kuroko.chat',
   initialize: chatSettingsInitialized,
-  hasUnsavedChanges: $chatSettingsDirty,
+  hasUnsavedChanges: combine($chatSettingsDirty, $chatDraftsDirty, (settings, drafts) => settings || drafts),
   contributions: [{
     kind: 'workspace.screen',
     id: 'kuroko.chat.index',

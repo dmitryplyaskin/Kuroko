@@ -5,6 +5,7 @@ import { ArrowLeft, ChevronDown, ImagePlus, UserRound } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { avatarFormats } from '../../shared/avatar/avatarFile';
 import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
+import reflow from '../../shared/styles/EditorReflow.module.css';
 import { ExportJsonButton, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import { useI18n, type MessageKey } from '../../shared/i18n/i18n';
 import { LibraryAvatar } from '../../shared/library/LibraryItem';
@@ -64,7 +65,7 @@ export function PersonaEditor({ editor }: { editor: ReadyPersonaEditor }) {
     form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
   }, [issue]);
 
-  return <div className={classes.editor}>
+  return <div className={`${classes.editor} ${reflow.root}`}>
     <Button type="button" variant="subtle" className={classes.back} disabled={busy} leftSection={<ArrowLeft size={16} aria-hidden="true" />}
       onClick={() => dirty ? setDiscard('leave') : close()}>{t('personas.back')}</Button>
     <header className={`page-heading ${library['library-heading']} ${classes.editorHeading}`}>

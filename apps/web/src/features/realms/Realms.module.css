@@ -131,7 +131,7 @@
 
 .realms-editor .realms-paper { max-inline-size: 54rem; }
 .realms-edit-fields :is(input, textarea, button) { scroll-margin-block-start: 8rem; }
-.realms-record-editor, .realms-record-fields, .realms-reference-picker { display: grid; gap: 16px; }
+.realms-record-editor, .realms-record-fields, .realms-reference-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 
 .realms-record-toolbar, .realms-section-settings {
   display: grid;
@@ -223,7 +223,7 @@
   object-fit: contain;
 }
 
-.realms-avatar-caption { display: grid; gap: 4px; }
+.realms-avatar-caption { display: grid; gap: 4px; min-inline-size: 0; }
 .realms-avatar-caption strong { font-size: .9375rem; font-weight: 600; }
 .realms-avatar-caption span { font-size: .8125rem; color: var(--kr-muted); }
 .realms-avatar-editor .realms-actions { margin-inline-start: auto; }
@@ -258,6 +258,12 @@
 }
 
 @media (max-width: 520px) {
+  .realms-editor > .realms-heading { position: static; }
+  .realms-index, .realms-index-group { flex-wrap: wrap; }
+  .realms-index { overflow: visible; }
+  .realms-index-group { flex: 0 1 auto; min-inline-size: 0; }
+  .realms-index-choice { max-inline-size: 100%; }
+  .realms-metadata-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr)); }
   .realms-paper { padding: 16px; }
   .realms-ordered-label { gap: 8px; }
   .realms-modal-actions, .realms-record-toolbar, .realms-section-settings { display: grid; grid-template-columns: minmax(0, 1fr); }

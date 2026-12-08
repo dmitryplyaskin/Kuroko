@@ -7,6 +7,7 @@ import type { SavedRealm } from '@kuroko/contracts/realms';
 import { defaultChatSettings } from '@kuroko/contracts/chatSettings';
 import { defaultConnectionSettings, type ConnectionState } from '@kuroko/contracts/connectionSettings';
 import { isToolId, type ToolId } from '@kuroko/contracts/tools';
+import { defaultWorldSearchSettings, type WorldSearchSettingsState } from '@kuroko/contracts/worldSearchSettings';
 import { appStarted } from '../platform/lifecycle';
 import { ApiError } from '../shared/http/api';
 import {
@@ -22,6 +23,7 @@ import {
   loadConnectionFx, mutateConnectionFx,
 } from '../features/connection/model';
 import { $modelCatalog, loadModelCatalogFx } from '../features/connection/modelCatalog';
+import { $embeddingDirty, $embeddingDraft, embeddingPresetControls, embeddingsChanged, embeddingsClosed, embeddingsOpened } from '../features/embeddings/model';
 import { $agentEditor, $agentLibrary, agentDraftChanged, agentEditorOpened, agentSaveRequested, agentsOpened } from '../features/agents/model';
 import { $instructionDirty, $instructions, changeInstructionFx, instructionSectionEdited, instructionsOpened } from '../features/instructions/model';
 import { templatePreview } from '../shared/prompt-templates/templateQueries';
@@ -34,7 +36,7 @@ import {
   temporaryAgentToolsResetRequested, toolManagerOpened, toolsInitialized, toolSettingChanged, toolSettingsRetried,
 } from '../features/tools/model';
 import {
-  $activeSubagents, $chatActivity, $chatAnnouncement, $chatDraft, $chatError, $chatGmMode, $chatId, $chatRegenerateId, $chatReplyVariants,
+  $activeSubagents, $chatActivity, $chatAnnouncement, $chatDraft, $chatDraftsDirty, $chatError, $chatGmMode, $chatId, $chatRegenerateId, $chatReplyVariants,
   $chatCanAppendToDraft, $chatCanSend, $chatLocked, $chatMissing, $chatPreparingInput, $chatRows, $chats, $replyId, $replyPhase, $savedChatList, $unlinkedChat,
   chatCreateRequested, chatDraftAppendRequested, chatDraftChanged, chatDraftRestored, chatDraftTranslationRequested, chatGmModeChanged, chatHidden,
   chatOpenRequested, chatPreparedSendRequested, chatSendRequested, chatShown, chatStopRequested, chatTokenViewChanged,
@@ -623,7 +625,7 @@ test('prepared input waits for a saved translation and cancellation never starts
   }
 });
 
-test('manual translation leaves the draft editable and sends the reviewed text once', async () => {
+test('a manually translated draft survives changing chats and sends the reviewed text once', async () => {
   const originalFetch = globalThis.fetch;
   const original = 'Открываю ворота';
   const translated = 'I open the gate';
@@ -664,6 +666,14 @@ test('manual translation leaves the draft editable and sends the reviewed text o
     await prepare();
     assert.equal(scope.getState($chatDraft), translated);
     assert.deepEqual(scope.getState($chatRows), []);
+    const first = scope.getState($chatId);
+    await allSettled(chatCreateRequested, { scope });
+    const second = scope.getState($chatId);
+    assert.notEqual(second, first);
+    assert.equal(scope.getState($chatDraft), '');
+    assert.equal(scope.getState($chatDraftsDirty), true);
+    await allSettled(chatOpenRequested, { scope, params: first });
+    assert.equal(scope.getState($chatDraft), translated);
     await allSettled(chatDraftRestored, { scope });
     assert.equal(scope.getState($chatDraft), original);
     await prepare();
@@ -675,7 +685,58 @@ test('manual translation leaves the draft editable and sends the reviewed text o
     assert.equal(saves, 1);
     assert.equal(generations, 1);
     assert.equal(scope.getState($chatDraft), '');
+    assert.equal(scope.getState($chatDraftsDirty), false);
     assert.equal(scope.getState($chatRows)[0]?.modelText, reviewed);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('an embeddings draft keeps its revision across reloads and survives a failed preset switch', async () => {
+  const originalFetch = globalThis.fetch;
+  let settings: WorldSearchSettingsState = {
+    activePresetId: 'one',
+    presets: [
+      { ...defaultWorldSearchSettings, id: 'one', name: 'One', revision: 1, dimensions: null },
+      { ...defaultWorldSearchSettings, id: 'two', name: 'Two', model: 'two-model', revision: 1, dimensions: null },
+    ],
+    keys: [], index: { ready: 0, total: 0 },
+  };
+  let canApply = false;
+  let submittedRevision: number | undefined;
+  globalThis.fetch = async (input, init) => {
+    if (input === '/api/settings/embeddings') return Response.json(settings);
+    if (input === '/api/settings/embeddings/presets/one') {
+      submittedRevision = JSON.parse(String(init?.body)).revision;
+      return Response.json({ code: 'preset_conflict' }, { status: 409 });
+    }
+    if (input === '/api/settings/embeddings/presets/two/apply') {
+      return canApply ? Response.json({ ...settings, activePresetId: 'two' }) : Response.json({ code: 'server_error' }, { status: 503 });
+    }
+    return originalFetch(input);
+  };
+  try {
+    const scope = fork();
+    await allSettled(sessionUserReceived, { scope, params: user });
+    await allSettled(embeddingsOpened, { scope });
+    await allSettled(embeddingsChanged, { scope, params: { model: 'draft-model' } });
+    await allSettled(embeddingsClosed, { scope });
+    settings = { ...settings, presets: settings.presets.map((preset) =>
+      preset.id === 'one' ? { ...preset, model: 'other-tab-model', revision: 2 } : preset) };
+    await allSettled(embeddingsOpened, { scope });
+    assert.equal(scope.getState($embeddingDraft).model, 'draft-model');
+    assert.equal(scope.getState($embeddingDirty), true);
+    await allSettled(embeddingPresetControls.requested, { scope, params: { kind: 'update', id: 'one' } });
+    assert.equal(submittedRevision, 1);
+    assert.equal(scope.getState($embeddingDraft).model, 'draft-model');
+
+    const apply = () => allSettled(embeddingPresetControls.requested, { scope, params: { kind: 'apply', id: 'two' } });
+    await apply();
+    assert.equal(scope.getState($embeddingDraft).model, 'draft-model');
+    canApply = true;
+    await apply();
+    assert.equal(scope.getState($embeddingDraft).model, 'two-model');
+    assert.equal(scope.getState($embeddingDirty), false);
   } finally {
     globalThis.fetch = originalFetch;
   }
