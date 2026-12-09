@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { $activeSession } from '../../platform/session/model';
 import { useI18n } from '../../shared/i18n/i18n';
 import library from '../../shared/library/Library.module.css';
-import { LibraryBackButton } from '../../shared/library/LibraryControls';
+import { BackButton } from '../../shared/navigation/BackButton';
 import { $realmEditor, realmEditorClosed, realmEditorCreated, realmEditorOpened, realmLoadRetried } from './model';
 import { RealmEditor } from './RealmEditor';
 import { RealmLibrary, type LibraryCriteria } from './RealmLibrary';
@@ -32,7 +32,7 @@ export default function Realms() {
         onCreate={() => create(undefined)} onOpen={open} />
         : view.status === 'ready' ? <RealmEditor editor={view} />
         : <>
-          <div className={classes['realms-editor-nav']}><LibraryBackButton label={t('realms.back')} onClick={close} /></div>
+          <div className={classes['realms-editor-nav']}><BackButton label={t('realms.back')} onClick={close} /></div>
           <header className={['page-heading', classes['realms-heading']].join(' ')}><h1 tabIndex={-1}>{t('realms.label')}</h1></header>
           {view.status === 'error' ? <div className={library['library-state']}>
             <p role="alert">{t(`error.${view.code}`)}</p>

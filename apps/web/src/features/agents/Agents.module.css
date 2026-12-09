@@ -39,8 +39,7 @@
   padding-block: 8px 16px;
   background: var(--kr-canvas);
 }
-.agent-editor-heading { display: grid; justify-items: start; gap: 4px; margin: 0; }
-.agent-editor-heading .agent-back { min-block-size: 28px; padding-inline: 12px; }
+.agent-editor-heading { display: grid; justify-items: start; gap: 8px; margin: 0; }
 .agent-editor-heading h1 { font-size: clamp(1.5rem, 4vw, 2.25rem); }
 .agent-editor-actions { display: flex; align-items: center; gap: 12px; }
 .agent-editor :is(h1, input, textarea, .agent-editor-tabs button) { scroll-margin-block-start: 116px; }

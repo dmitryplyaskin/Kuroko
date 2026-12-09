@@ -80,17 +80,7 @@
   .dialogActions > button { inline-size: 100%; }
 }
 
-.back {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-block-size: 32px;
-  margin-block-end: 12px;
-  color: var(--kr-muted);
-  font-size: .875rem;
-}
-
-.back:hover { color: var(--kr-text); }
+.settingsNav { margin-block-end: 8px; }
 
 @media (hover: hover) {
   .row:hover { background: var(--kr-hover); }

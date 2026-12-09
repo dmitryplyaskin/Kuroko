@@ -1,7 +1,7 @@
 import { Button, FileButton, Group, Loader, Modal, Stack, Text, TextInput } from '@mantine/core';
 import { personaDescriptionLimit, personaNameLimit } from '@kuroko/contracts/personas';
 import { useUnit } from 'effector-react';
-import { ArrowLeft, ChevronDown, ImagePlus, UserRound } from 'lucide-react';
+import { ChevronDown, ImagePlus, UserRound } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { avatarFormats } from '../../shared/avatar/avatarFile';
 import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
@@ -11,6 +11,7 @@ import { useI18n, type MessageKey } from '../../shared/i18n/i18n';
 import { LibraryAvatar } from '../../shared/library/LibraryItem';
 import { LibraryEditorActionsSlot, LibraryEditorSlot } from '../../shared/library/LibrarySlots';
 import library from '../../shared/library/Library.module.css';
+import { BackButton } from '../../shared/navigation/BackButton';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
 import { VariableFields } from '../../shared/variables/VariableFields';
 import {
@@ -66,8 +67,9 @@ export function PersonaEditor({ editor }: { editor: ReadyPersonaEditor }) {
   }, [issue]);
 
   return <div className={`${classes.editor} ${reflow.root}`}>
-    <Button type="button" variant="subtle" className={classes.back} disabled={busy} leftSection={<ArrowLeft size={16} aria-hidden="true" />}
-      onClick={() => dirty ? setDiscard('leave') : close()}>{t('personas.back')}</Button>
+    <div className={classes.editorNav}>
+      <BackButton label={t('personas.back')} disabled={busy} onClick={() => dirty ? setDiscard('leave') : close()} />
+    </div>
     <header className={`page-heading ${library['library-heading']} ${classes.editorHeading}`}>
       <h1 tabIndex={-1} dir="auto">{saved?.name ?? t('personas.new')}</h1>
       <Group gap="xs" justify="flex-end" ms="auto">

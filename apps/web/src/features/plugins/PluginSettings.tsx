@@ -1,11 +1,11 @@
 import { Tabs } from '@mantine/core';
-import { ArrowLeft } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { usePlugins } from '../../modules/ModuleExtensions';
 import { ModuleView } from '../../modules/ModuleView';
 import { UiSlot } from '../../modules/UiSlot';
 import { readReloadedSettingsTab, takeReloadedSettingsTab } from '../../modules/settingsNavigation';
 import { useI18n } from '../../shared/i18n/i18n';
+import { BackButton } from '../../shared/navigation/BackButton';
 import classes from './Plugins.module.css';
 
 export function PluginSettings({ id }: { id: string }) {
@@ -25,7 +25,7 @@ export function PluginSettings({ id }: { id: string }) {
   }
 
   return <>
-    <a className={classes.back} href="#plugins"><ArrowLeft size={16} aria-hidden="true" />{t('plugins.back')}</a>
+    <div className={classes.settingsNav}><BackButton label={t('plugins.back')} href="#plugins" /></div>
     <header className="page-heading">
       <h1 tabIndex={-1}>{plugin ? pluginText(plugin.name) : t('plugins.label')}</h1>
       {plugin && <p>{pluginText(plugin.description)}</p>}

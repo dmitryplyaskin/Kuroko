@@ -3,13 +3,13 @@ import { agentDescriptionLimit, agentInputDescriptionLimit, agentInputKinds, age
   type AgentField, type AgentInputDefinition } from '@kuroko/contracts/agents';
 import { subagentNameLimit } from '@kuroko/contracts/tools';
 import { useUnit } from 'effector-react';
-import { ArrowLeft } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
 import reflow from '../../shared/styles/EditorReflow.module.css';
 import { ExportJsonButton, ImportFeedback } from '../../shared/file-transfer/FileTransfer';
 import { useI18n, type MessageKey } from '../../shared/i18n/i18n';
 import { LibraryEditorActionsSlot, LibraryEditorSlot } from '../../shared/library/LibrarySlots';
+import { BackButton } from '../../shared/navigation/BackButton';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
 import { insertPromptCode, PromptTemplateControls } from '../../shared/prompt-templates/PromptTemplateControls';
 import { AgentToolPicker } from '../tools/AgentToolPicker';
@@ -68,9 +68,7 @@ export function AgentEditor() {
   return <div className={`${classes['agent-editor']} ${reflow.root}`}>
     <div className={classes['agent-editor-bar']}>
       <header className={['page-heading', classes['agent-editor-heading']].join(' ')}>
-        <Button className={classes['agent-back']} type="button" variant="subtle" disabled={busy}
-          leftSection={<ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />}
-          onClick={() => dirty ? setConfirmLeave(true) : close()}>{t('agents.back')}</Button>
+        <BackButton label={t('agents.back')} disabled={busy} onClick={() => dirty ? setConfirmLeave(true) : close()} />
         <h1 id="agents-title" tabIndex={-1}>{agent ? <bdi>{agent.name}</bdi> : t('agents.create')}</h1>
       </header>
       <div className={classes['agent-editor-actions']}>

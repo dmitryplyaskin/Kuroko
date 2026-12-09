@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { DiscardChangesDialog } from '../../shared/dialogs/DiscardChangesDialog';
 import reflow from '../../shared/styles/EditorReflow.module.css';
 import { useI18n, type MessageKey } from '../../shared/i18n/i18n';
-import { LibraryBackButton } from '../../shared/library/LibraryControls';
+import { BackButton } from '../../shared/navigation/BackButton';
 import { LibraryEditorActionsSlot, LibraryEditorSlot } from '../../shared/library/LibrarySlots';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
 import {
@@ -81,7 +81,7 @@ export function RealmEditor({ editor }: { editor: RealmEditorState }) {
     ? Number(invalidEntry) : undefined;
   return <div className={`${classes['realms-editor']} ${reflow.root}`}>
     <div className={classes['realms-editor-nav']}>
-      <LibraryBackButton label={t('realms.back')} disabled={busy} onClick={() => dirty || unsavedImport ? setDialog('leave') : close()} />
+      <BackButton label={t('realms.back')} disabled={busy} onClick={() => dirty || unsavedImport ? setDialog('leave') : close()} />
       <div className={classes['realms-actions']}>
         {saved && <RealmFavoriteButton id={saved.id} title={saved.realm.title} favorite={Boolean(saved.favorite)} disabled={busy} />}
         <Button type="button" variant="default" disabled={busy} loading={exporting} onClick={() => action('export')}

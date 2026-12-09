@@ -132,7 +132,7 @@
 .chat-manager-open svg { grid-area: 1 / 2 / 3; }
 .chat-manager-open:disabled { opacity: .55; cursor: default; }
 .chat-agent-button > svg, .chat-manager-open svg { color: var(--kr-muted); }
-:dir(rtl) :is(.chat-agent-back svg, .chat-agent-button > svg, .chat-manager-open svg) { scale: -1 1; }
+:dir(rtl) :is(.chat-agent-button > svg, .chat-manager-open svg) { scale: -1 1; }
 
 .chat-agent-context {
   display: flex;
@@ -143,7 +143,6 @@
   max-inline-size: 100%;
   padding-block-start: var(--chat-tab-inset);
 }
-.chat-agent-back:global(.icon-button) { flex: none; min-inline-size: 32px; min-block-size: 32px; }
 .chat-agent-context h2 { min-inline-size: 0; max-inline-size: 26ch; font-size: .875rem; line-height: 1.25; overflow-wrap: anywhere; }
 .chat-agent-conversation { block-size: 100%; }
 .chat-agent-conversation .chat-timeline { padding-block: 12px; }

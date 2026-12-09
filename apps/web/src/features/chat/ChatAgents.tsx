@@ -1,7 +1,8 @@
 import { Button } from '@mantine/core';
-import { ArrowLeft, Bot, ChevronRight } from 'lucide-react';
+import { Bot, ChevronRight } from 'lucide-react';
 import { memo, useLayoutEffect, useRef, type RefObject } from 'react';
 import { useI18n } from '../../shared/i18n/i18n';
+import { BackButton } from '../../shared/navigation/BackButton';
 import { scratchpadToolId } from '@kuroko/contracts/tools';
 import { activityObject, ActivityStatus, AgentName, useAgentName, type ActivityEntry, type Agent } from './ChatActivity';
 import { ChatMessageFrame } from './ChatMessage';
@@ -56,9 +57,7 @@ export function AgentToolbar({ agent, heading, onBack }: {
   const backLabel = t(agent.parentKey ? 'chat.backToParentAgent' : 'chat.backToMainChat');
   return (
     <div className={chatClasses['chat-agent-context']}>
-      <button type="button" className={['icon-button', chatClasses['chat-agent-back']].join(' ')} aria-label={backLabel} title={backLabel} onClick={onBack}>
-        <ArrowLeft size={17} aria-hidden="true" />
-      </button>
+      <BackButton label={backLabel} onClick={onBack} />
       <h2 id="chat-agent-title" ref={heading} tabIndex={-1}><AgentName agent={agent.identity} /></h2>
     </div>
   );

@@ -1,14 +1,8 @@
 import { Button, SegmentedControl } from '@mantine/core';
-import { ArrowLeft, ChevronLeft, ChevronRight, LayoutGrid, List } from 'lucide-react';
+import { ChevronLeft, ChevronRight, LayoutGrid, List } from 'lucide-react';
 import { useI18n } from '../i18n/i18n';
 import type { LibraryView } from './viewPreference';
 import classes from './Library.module.css';
-
-export function LibraryBackButton({ label, disabled, onClick }: { label: string; disabled?: boolean; onClick: () => void }) {
-  return <button type="button" className={classes['library-back']} disabled={disabled} onClick={onClick}>
-    <ArrowLeft size={16} aria-hidden="true" />{label}
-  </button>;
-}
 
 export function LibraryViewSwitch({ view, onChange }: { view: LibraryView; onChange: (view: LibraryView) => void }) {
   const { t } = useI18n();

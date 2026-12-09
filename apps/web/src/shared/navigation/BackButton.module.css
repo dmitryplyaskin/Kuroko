@@ -1,0 +1,29 @@
+.root {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 32px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--kr-radius-control);
+  background: transparent;
+  color: var(--kr-muted);
+  font: inherit;
+  font-size: .875rem;
+  line-height: 1.4;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.root svg { flex: none; }
+.root:dir(rtl) svg { scale: -1 1; }
+.root span { min-inline-size: 0; overflow-wrap: anywhere; }
+.root:disabled { opacity: .6; cursor: default; }
+.root:not(:disabled):active { color: var(--kr-text); }
+
+@media (hover: hover) {
+  .root:not(:disabled):hover { color: var(--kr-text); }
+}

@@ -6,7 +6,7 @@
 .error { color: var(--kr-danger); }
 .notice { display: block; margin-block-end: 12px; color: var(--kr-muted); }
 .issue { display: grid; gap: 8px; justify-items: start; margin-block-end: 16px; }
-.back { margin-block-end: 8px; }
+.editorNav { margin-block-end: 8px; }
 
 .editorHeading {
   position: sticky;

@@ -1,9 +1,10 @@
 import { Alert, Button, Group, Loader, Modal, Select, Stack, Text } from '@mantine/core';
 import { variableFormat, variableValueLimit } from '@kuroko/contracts/variables';
 import { useUnit } from 'effector-react';
-import { ArrowLeft, Eye, Pencil, RotateCcw } from 'lucide-react';
+import { Eye, Pencil, RotateCcw } from 'lucide-react';
 import { useEffect, useId, useRef } from 'react';
 import { useI18n } from '../../shared/i18n/i18n';
+import { BackButton } from '../../shared/navigation/BackButton';
 import { PromptTextarea } from '../../shared/prompt-templates/TemplateHelp';
 import { VariableAction, VariableRow, VariableRows, VariableValue } from '../../shared/variables/VariableRows';
 import {
@@ -63,7 +64,7 @@ export function ChatVariablesDialog() {
             dir={variableFormat(edited.definition) === 'json' ? 'ltr' : 'auto'} disabled={disabled} error={edit.invalid && t('variables.invalidValue')}
             onChange={(event) => input(event.currentTarget.value)} />}
           <Group className={classes['chat-variable-footer']} justify="space-between" gap="xs">
-            <Button type="button" variant="default" onClick={cancel} leftSection={<ArrowLeft size={16} aria-hidden="true" />}>{t('variables.back')}</Button>
+            <BackButton label={t('variables.back')} onClick={cancel} />
             {!readOnly && <Button type="submit" disabled={disabled}>{t('common.save')}</Button>}
           </Group>
         </Stack>

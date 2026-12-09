@@ -12,7 +12,7 @@ import type { ErrorCode } from '../../shared/http/api';
 import { useI18n } from '../../shared/i18n/i18n';
 import { UiSlot } from '../../modules/UiSlot';
 import library from '../../shared/library/Library.module.css';
-import { LibraryBackButton } from '../../shared/library/LibraryControls';
+import { BackButton } from '../../shared/navigation/BackButton';
 import {
   $workerEditing, $workerEditorDirty, $workersBusy, $workersError, $workersState, workerActionRequested, workerDraftChanged,
   workerDraftDiscarded, workerEditorClosed, workerEditorOpened,
@@ -164,7 +164,7 @@ function WorkerEditor({ state, initial, draft, busy, error, close, changeDraft, 
 
   return <>
     <div className={classes.editorNav}>
-      <LibraryBackButton label={t('workers.back')} disabled={Boolean(busy)} onClick={() => dirty ? setDialog('leave') : close()} />
+      <BackButton label={t('workers.back')} disabled={Boolean(busy)} onClick={() => dirty ? setDialog('leave') : close()} />
     </div>
     <header className={`page-heading ${library['library-heading']} ${classes.editorHeading}`}>
       <div className={classes.editorTitle}>
