@@ -20,18 +20,33 @@
   .provider-key-list li[data-needs-origin] { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }
 
+.keyControl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+}
+
+.keyControl > :first-child { flex: 1 1 10rem; min-inline-size: 0; }
+.keyControl > p { flex-basis: 100%; }
+.keyControl > button { min-block-size: 44px; }
+
+.connection-generation {
+  min-inline-size: 0;
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
 .connection-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
   gap: 14px;
-  align-items: end;
+  align-items: start;
 }
 
 .connection-generation .connection-fields {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
-}
-
-.connection-fields input::placeholder {
-  color: var(--kr-muted);
-  opacity: 1;
 }

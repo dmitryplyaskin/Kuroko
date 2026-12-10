@@ -178,11 +178,11 @@ function RealmLibraryItem({ item, disabled, chatLocked, onOpen, onChat }: {
   const modified = new Date(item.updatedAt);
   return <LibraryItem title={item.title} excerpt={item.excerpt} tags={item.tags} disabled={disabled} onOpen={onOpen}
     supplement={<LibraryItemSlot entity="realm" id={item.id} title={item.title} />}
-    avatar={<RealmAvatar src={item.hasAvatar ? `/api/realms/${encodeURIComponent(item.id)}/avatar` : undefined} kind="realm" lazy />}
+    avatar={<RealmAvatar src={item.hasAvatar ? `/api/realms/${encodeURIComponent(item.id)}/avatar` : undefined} kind="realm" title={item.title} lazy />}
     metadata={<>
       <span className={library['library-item-counts']}>
-        <span>{t('realms.part.characters')} {number.format(item.characters)}</span>
-        <span>{t('realms.part.starts')} {number.format(item.starts)}</span>
+        <span>{t('realms.part.characters')} <b>{number.format(item.characters)}</b></span>
+        <span>{t('realms.part.starts')} <b>{number.format(item.starts)}</b></span>
       </span>
       <time dateTime={modified.toISOString()}>{new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(modified)}</time>
     </>}

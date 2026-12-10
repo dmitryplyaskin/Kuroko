@@ -1,3 +1,8 @@
+.input::placeholder {
+  color: var(--kr-muted);
+  opacity: 1;
+}
+
 .input:where(:not([data-variant='unstyled'])) {
   min-block-size: 44px;
   font-size: 1rem;

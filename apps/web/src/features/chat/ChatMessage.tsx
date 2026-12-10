@@ -4,7 +4,7 @@ import { chatMessageText, type ChatRealm, type ChatReplyVariants, type ChatReply
 import { isSubagentTool, readSubagentName, readSubagentResultName, scratchpadToolId } from '@kuroko/contracts/tools';
 import { Button, Menu, VisuallyHidden } from '@mantine/core';
 import { Bot, Check, ChevronLeft, ChevronRight, Copy, Ellipsis, Globe, LoaderCircle, Pencil, RotateCw, Trash2 } from 'lucide-react';
-import { memo, Suspense, useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, Suspense, useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useModuleExtensions } from '../../modules/ModuleExtensions';
 import { UiSlot } from '../../modules/UiSlot';
 import { ViewErrorBoundary } from '../../modules/ViewErrorBoundary';
@@ -28,7 +28,7 @@ export function ChatMessageFrame({ role, author, avatar, avatarFallback, startTi
   activePortrait, onAvatarToggle,
 }: PortraitControls & {
   role: Message['role']; author: string; avatar?: string; avatarFallback?: ReactNode; startTitle?: string;
-  time: number; edited?: boolean; image?: boolean; actions?: ReactNode; heading?: 'h2' | 'h3'; children: ReactNode;
+  time?: number; edited?: boolean; image?: boolean; actions?: ReactNode; heading?: 'h2' | 'h3'; children: ReactNode;
 }) {
   const { locale, t, clock, date } = useI18n();
   const title = useId();
@@ -39,7 +39,7 @@ export function ChatMessageFrame({ role, author, avatar, avatarFallback, startTi
   const avatarImage = src ? <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailedAvatar(src)} /> : fallback;
   const portraitActive = activePortrait?.src === src && activePortrait?.author === author;
   const portraitLabel = src && onAvatarToggle ? t('chat.portraitFor', { name: author }) : undefined;
-  const timestamp = <time dateTime={new Date(time).toISOString()} title={date.format(time)}>{clock.format(time)}</time>;
+  const timestamp = time !== undefined && <time dateTime={new Date(time).toISOString()} title={date.format(time)}>{clock.format(time)}</time>;
   return (
     <article className={chatClasses['chat-message']} data-author={role} data-image={image || undefined} aria-labelledby={title}>
       {src && onAvatarToggle
@@ -180,7 +180,8 @@ export const ChatMessage = memo(function ChatMessage(props: Props) {
   const slot = presentationId === originalMessagePresentation ? undefined
     : presentations.find(({ id }) => id === presentationId) ?? presentations[0];
   const blocks = displayMessageBlocks(message);
-  const original = <ChatMessageBody {...props} blocks={blocks} />;
+  const moveFocusRef = useRef(false);
+  const original = <ChatMessageBody {...props} blocks={blocks} moveFocusRef={moveFocusRef} />;
   if (!slot || !chatId || editor) return original;
   const { View } = slot;
   return <ViewErrorBoundary key={`${slot.id}:${chatId}:${message.id}`} fallback={original}
@@ -188,7 +189,7 @@ export const ChatMessage = memo(function ChatMessage(props: Props) {
     <Suspense fallback={original}>
       <View chatId={chatId} message={message} ready={!phase} active={presentationActive}
         texts={blocks.flatMap((block) => block.kind === 'text' ? [block.text] : [])}
-        render={(texts, control) => <ChatMessageBody {...props} blocks={blocks} displayedTexts={texts} control={control} />} />
+        render={(texts, control) => <ChatMessageBody {...props} blocks={blocks} moveFocusRef={moveFocusRef} displayedTexts={texts} control={control} />} />
     </Suspense>
   </ViewErrorBoundary>;
 });
@@ -196,8 +197,8 @@ export const ChatMessage = memo(function ChatMessage(props: Props) {
 function ChatMessageBody({
   chatId, presentationActive, message, username, userAvatar, realm, phase, activeSubagents, locked, editor, expandedReasoning, onToggleReasoning,
   onEdit, onDraftChange, onSaveEdit, onSaveOriginalEdit, onCancelEdit, onRegenerate, variants, onSelectVariant, onDelete, onPreview, activePortrait, onAvatarToggle,
-  blocks: sourceBlocks, displayedTexts, control,
-}: Props & { blocks: ReturnType<typeof displayMessageBlocks>; displayedTexts?: readonly string[]; control?: MessagePresentationControl }) {
+  blocks: sourceBlocks, displayedTexts, control, moveFocusRef,
+}: Props & { moveFocusRef: RefObject<boolean>; blocks: ReturnType<typeof displayMessageBlocks>; displayedTexts?: readonly string[]; control?: MessagePresentationControl }) {
   const { t, number, pluginText } = useI18n();
   const { id, time, image, edited } = message;
   const text = chatMessageText(message);
@@ -222,11 +223,10 @@ function ChatMessageBody({
   const editInput = useRef<HTMLTextAreaElement>(null);
   const editFormId = useId();
   const reasoningId = useId();
-  const moveFocus = useRef(false);
 
   useLayoutEffect(() => {
-    if (!moveFocus.current) return;
-    moveFocus.current = false;
+    if (!moveFocusRef.current) return;
+    moveFocusRef.current = false;
     if (!editing) {
       (editButton.current?.disabled ? toolbar.current : editButton.current)?.focus({ preventScroll: true });
       return;
@@ -235,10 +235,10 @@ function ChatMessageBody({
     input?.focus({ preventScroll: true });
     input?.setSelectionRange(input.value.length, input.value.length);
     input?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [editing]);
+  }, [editing, moveFocusRef]);
 
   function cancelEdit() {
-    moveFocus.current = true;
+    moveFocusRef.current = true;
     onCancelEdit();
   }
 
@@ -325,7 +325,7 @@ function ChatMessageBody({
         <form id={editFormId} className={chatClasses['chat-editor-actions']} onSubmit={(event) => {
           event.preventDefault();
           if (!editor.canSave) return;
-          moveFocus.current = true;
+          moveFocusRef.current = true;
           onSaveEdit(id);
         }}>
           <Button type="button" variant="subtle" size="compact-sm" onClick={cancelEdit}>{t('common.cancel')}</Button>
@@ -333,7 +333,7 @@ function ChatMessageBody({
           {editor.error && <>
             <p role="alert">{t(`error.${editor.error}`)}</p>
             {onSaveOriginalEdit && <Button type="button" variant="default" size="compact-sm" disabled={!editor.canSave}
-              onClick={() => { moveFocus.current = true; onSaveOriginalEdit(id); }}>{t('chat.saveOriginal')}</Button>}
+              onClick={() => { moveFocusRef.current = true; onSaveOriginalEdit(id); }}>{t('chat.saveOriginal')}</Button>}
           </>}
         </form>
       ) : !phase && (
@@ -349,7 +349,7 @@ function ChatMessageBody({
           </button>
           <button ref={editButton} type="button" className="icon-button" aria-label={t('chat.edit')} title={t('chat.edit')}
             disabled={locked} onClick={() => {
-              moveFocus.current = true;
+              moveFocusRef.current = true;
               onEdit(id);
             }}>
             <Pencil size={16} aria-hidden="true" />

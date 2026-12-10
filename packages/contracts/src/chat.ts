@@ -56,7 +56,12 @@ export type ChatWarning = { key: string } & (
   { kind: 'persona'; previous: ChatStatusPersona | null; current: ChatStatusPersona | null } |
   { kind: 'instructions' }
 );
-export type ChatStatus = { warnings: ChatWarning[]; usesWorldSearch: boolean; instructions: ChatInstructionSelection };
+export type ChatStatus = {
+  warnings: ChatWarning[];
+  connectionIssue?: 'missing_preset' | 'missing_key';
+  usesWorldSearch: boolean;
+  instructions: ChatInstructionSelection;
+};
 
 export function chatMessageText({ text, renderedText }: ChatMessage): string {
   return renderedText ?? text;

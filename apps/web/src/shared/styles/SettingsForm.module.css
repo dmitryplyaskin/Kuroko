@@ -49,3 +49,31 @@
 .hint { color: var(--kr-muted); }
 .hint:empty { display: none; }
 .error, .feedback p { color: var(--kr-danger); }
+
+.columns > div > .advanced { margin-block-start: 24px; }
+
+.advanced > summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--kr-control);
+  border-radius: var(--kr-radius-control);
+  list-style: none;
+  font-size: var(--mantine-font-size-sm);
+  font-weight: 600;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.advanced > summary::-webkit-details-marker { display: none; }
+.advanced > summary:focus-visible { outline: 2px solid var(--kr-accent); outline-offset: 3px; }
+.advanced > summary svg { flex: none; color: var(--kr-muted); }
+.advanced[open] > summary { margin-block-end: 14px; }
+.advanced[open] > summary svg { rotate: 180deg; }
+
+@media (hover: hover) {
+  .advanced > summary:hover { background: var(--kr-hover); }
+}

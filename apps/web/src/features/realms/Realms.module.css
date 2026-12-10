@@ -25,12 +25,15 @@
 
 .realms-filter-fields { display: grid; align-items: start; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .realms-filter-error { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; color: var(--kr-danger); }
+.realms-avatar:has(.initials) { container-type: inline-size; }
+.initials { font: 550 clamp(1.375rem, 28cqi, 4rem)/1.2 var(--kr-font-story); color: var(--kr-accent); }
 .realms-title .realms-avatar { inline-size: 72px; block-size: 72px; }
 .realms-avatar-editor .realms-avatar { inline-size: 96px; block-size: 96px; }
 
 .realms-editor-nav { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-block-end: 8px; }
 .realms-editor-nav .realms-actions { margin-inline-start: auto; }
 .realms-workbench { display: grid; grid-template-columns: minmax(0, 12.5rem) minmax(0, 1fr); gap: 24px; align-items: start; }
+.mobileIndex { display: none; min-inline-size: 0; }
 .realms-index-area { display: grid; gap: 8px; min-inline-size: 0; }
 .realms-index, .realms-index-group { display: grid; gap: 4px; min-inline-size: 0; }
 .realms-index-custom { margin-block-start: 4px; padding-block-start: 8px; border-block-start: 1px solid var(--kr-border); }
@@ -259,9 +262,8 @@
 
 @media (max-width: 520px) {
   .realms-editor > .realms-heading { position: static; }
-  .realms-index, .realms-index-group { flex-wrap: wrap; }
-  .realms-index { overflow: visible; }
-  .realms-index-group { flex: 0 1 auto; min-inline-size: 0; }
+  .mobileIndex { display: block; }
+  .realms-index { display: none; }
   .realms-index-choice { max-inline-size: 100%; }
   .realms-metadata-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr)); }
   .realms-paper { padding: 16px; }

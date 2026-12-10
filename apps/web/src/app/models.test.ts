@@ -20,7 +20,7 @@ import {
 import {
   $connectionDirty, $connectionLoad, $connectionSelection, $presetPending, connectionActionRequested, connectionClosed, connectionDraftChanged,
   connectionModelsRequested, connectionOpened, connectionPresetChangeFx, connectionProviderChanged, connectionTabClosed,
-  loadConnectionFx, mutateConnectionFx,
+  $connectionValidation, connectionValidationRequested, loadConnectionFx, mutateConnectionFx,
 } from '../features/connection/model';
 import { $modelCatalog, loadModelCatalogFx } from '../features/connection/modelCatalog';
 import { $embeddingDirty, $embeddingDraft, embeddingPresetControls, embeddingsChanged, embeddingsClosed, embeddingsOpened } from '../features/embeddings/model';
@@ -200,6 +200,24 @@ test('copying a saved connection keeps the current draft and applying it loads i
   await allSettled(connectionPresetChangeFx, { scope, params: { kind: 'apply', id: copy.id } });
   assert.equal(scope.getState($connectionSelection).presetId, copy.id);
   assert.equal(scope.getState($connectionSelection).draft.model, 'demo-model');
+});
+
+test('connection validation tracks individual fields before saving a first preset', async () => {
+  const scope = fork({ handlers: [[loadConnectionFx, () => ({ ...connection, presets: [], activePresetId: null })]] });
+  await allSettled(sessionUserReceived, { scope, params: user });
+  await allSettled(connectionOpened, { scope });
+  const validation = () => scope.getState($connectionValidation);
+  assert.equal(validation().attempted, false);
+  await allSettled(connectionValidationRequested, { scope });
+  assert.equal(validation().attempted, true);
+  assert.equal(validation().issues.get('model'), 'model_id_invalid');
+  await allSettled(connectionDraftChanged, { scope, params: { model: 'demo-model', temperature: 99 } });
+  assert.deepEqual([...validation().issues.keys()], ['temperature']);
+  await allSettled(connectionDraftChanged, { scope, params: { temperature: 1 } });
+  assert.equal(validation().issues.size, 0);
+  await allSettled(connectionProviderChanged, { scope, params: 'custom' });
+  assert.equal(validation().attempted, false);
+  assert.equal(validation().issues.get('baseUrl'), 'custom_api_url_invalid');
 });
 
 test('connection draft survives leaving settings and is cleared on logout', async () => {

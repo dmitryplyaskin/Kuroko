@@ -1,5 +1,5 @@
 import { useI18n } from '../../shared/i18n/i18n';
-import { Tabs } from '@mantine/core';
+import { NativeSelect, Tabs } from '@mantine/core';
 import { useEffect } from 'react';
 import { ModuleIcon } from '../../modules/ModuleIcon';
 import { ModuleView } from '../../modules/ModuleView';
@@ -23,6 +23,9 @@ export default function SettingsPage() {
         <h1 tabIndex={-1}>{t('settings.label')}</h1>
         {description && <p>{pluginText(description)}</p>}
       </header>
+      <NativeSelect className={classes.mobileSelect} aria-label={t('settings.tabs')} value={selectedKey}
+        data={tabs.map(({ key, label }) => ({ value: key, label: pluginText(label) }))}
+        onChange={({ currentTarget }) => selectTab(currentTarget.value)} />
       <Tabs value={selectedKey} onChange={(key) => {
           if (key !== null) selectTab(key);
         }} keepMounted={false} color="var(--kr-accent)"

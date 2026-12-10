@@ -1,7 +1,8 @@
 import { LocalizedText } from '../../../shared/i18n/LocalizedText';
 import { useI18n } from '../../../shared/i18n/i18n';
 import { Button, ColorInput, SegmentedControl, useComputedColorScheme, type ButtonProps } from '@mantine/core';
-import { Bot, Check, UserRound } from 'lucide-react';
+import { useElementSize } from '@mantine/hooks';
+import { Check, UserRound } from 'lucide-react';
 import { useUnit } from 'effector-react';
 import { useId, useState, type CSSProperties } from 'react';
 import {
@@ -9,6 +10,8 @@ import {
   type ChatColor, type ChatColorScheme,
 } from '@kuroko/contracts/chatSettings';
 import { $theme } from '../../../shared/theme/appearanceModel';
+import { ChatMessageFrame } from '../ChatMessage';
+import chatClasses from '../Chat.module.css';
 import { ChatText } from '../ChatText';
 import { chatDisplayStyle } from '../chatDisplayStyle';
 import {
@@ -21,6 +24,12 @@ const actionButtonStyles: ButtonProps['styles'] = {
   root: { maxInlineSize: '100%' },
   label: { whiteSpace: 'normal' },
 };
+
+const readingModes = [
+  { label: 'chatSettings.compact', width: 800, fontSize: 15 },
+  { label: 'chatSettings.standard', width: defaultChatSettings.width, fontSize: defaultChatSettings.fontSize },
+  { label: 'chatSettings.reading', width: 624, fontSize: 17 },
+] as const;
 
 const previewMessages = [
   { role: 'user', text: 'chatSettings.previewUser1' },
@@ -70,7 +79,8 @@ function ChatColorInput({ role, value, onChange }: {
 }
 
 export default function ChatPreferences() {
-  const { t } = useI18n();
+  const { t, number } = useI18n();
+  const { ref: measure, width: previewWidth } = useElementSize();
   const { load, settings, dirty, submission, change, changeColor, reset, retry, save } = useUnit({
     load: $chatSettingsLoad, settings: $chatSettingsDraft, dirty: $chatSettingsDirty, submission: $chatSettingsSubmission,
     change: chatSettingsChanged, changeColor: chatSettingsColorChanged, reset: chatSettingsResetRequested,
@@ -97,7 +107,6 @@ export default function ChatPreferences() {
     '--kr-accent-text': palette.accentText,
     '--kr-accent-surface': palette.accentSurface,
     '--kr-control': palette.control,
-    '--chat-demo-inset': `${(chatWidth.max - settings.width) / (chatWidth.max - chatWidth.min) * 9}%`,
   } satisfies CSSProperties & Record<`--${string}`, string | undefined>;
 
   if (load.status === 'loading') return <output>{t('chatSettings.loading')}</output>;
@@ -119,6 +128,14 @@ export default function ChatPreferences() {
         <div className={classes['chat-preferences-controls']}>
           <fieldset className={['field-group', classes['chat-size-controls']].join(' ')} disabled={saving}>
             <legend>{t('chatSettings.layout')}</legend>
+            <fieldset className={classes.modes} aria-label={t('chatSettings.modes')}>
+              {readingModes.map(({ label, width, fontSize }) => {
+                const selected = settings.width === width && settings.fontSize === fontSize;
+                return <Button key={label} type="button" variant={selected ? 'filled' : 'default'} aria-pressed={selected}
+                  leftSection={selected && <Check size={16} aria-hidden="true" />}
+                  onClick={() => change({ width, fontSize })}>{t(label)}</Button>;
+              })}
+            </fieldset>
             <SizeSlider label={t('chatSettings.fontSize')} bounds={chatFontSize} value={settings.fontSize}
               onChange={(fontSize) => change({ fontSize })} />
             <SizeSlider label={t('chatSettings.width')} bounds={chatWidth} value={settings.width}
@@ -166,18 +183,20 @@ export default function ChatPreferences() {
       </form>
 
       <section className={classes['chat-preferences-preview']} aria-labelledby="chat-preview-heading">
-        <h2 id="chat-preview-heading">{t('chatSettings.preview')}</h2>
-        <div className={classes['chat-settings-demo']} style={previewStyle} data-user-side={settings.userSide}>
+        <div className={classes.previewHeading}>
+          <h2 id="chat-preview-heading">{t('chatSettings.preview')}</h2>
+          {previewWidth > 0 && <span>{t('chatSettings.previewWidth', { count: number.format(Math.round(previewWidth)) })}</span>}
+        </div>
+        <div className={chatClasses['chat-preview']} style={previewStyle} data-user-side={settings.userSide}>
           {previewMessages.map(({ role, text }) => {
             const user = role === 'user';
             return (
-              <article className={classes['chat-demo-turn']} data-author={role} key={text}>
-                <span className="icon-tile account-avatar" aria-hidden="true">{user ? <UserRound size={18} /> : <Bot size={18} />}</span>
-                <div className={classes['chat-demo-message']}>
-                  <h3>{user ? t('chatSettings.you') : t('common.model')}</h3>
-                  <div data-chat-content><ChatText user={user}>{t(text)}</ChatText></div>
+              <ChatMessageFrame key={text} role={role} heading="h3" author={user ? t('chatSettings.you') : t('common.model')}
+                avatarFallback={user ? <UserRound size={18} /> : undefined}>
+                <div ref={text === 'chatSettings.previewModel1' ? measure : undefined}>
+                  <ChatText user={user}>{t(text)}</ChatText>
                 </div>
-              </article>
+              </ChatMessageFrame>
             );
           })}
         </div>

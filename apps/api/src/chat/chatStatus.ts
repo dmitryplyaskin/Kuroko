@@ -60,6 +60,8 @@ export function createChatStatus(
     const delegated = !direct && enabled.includes('subagent') && tools.subagentPresetId(userId) !== null && (
       tools.temporaryAgentTools(userId, enabled).includes('searchWorld') ||
       agents.list(userId).some(({ enabled, worldId, tools: allowed }) => enabled && (!worldId || worldId === realmId) && allowed.includes('searchWorld')));
-    return { warnings, usesWorldSearch: direct || delegated, instructions: { chatPresetId, active, choices: instructionChoices(userId) } };
+    const connectionIssue = !preset ? 'missing_preset' : preset.provider !== 'custom' && !preset.keyId ? 'missing_key' : undefined;
+    return { warnings, connectionIssue, usesWorldSearch: direct || delegated,
+      instructions: { chatPresetId, active, choices: instructionChoices(userId) } };
   };
 }

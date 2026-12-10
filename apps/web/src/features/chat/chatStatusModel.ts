@@ -84,6 +84,7 @@ sample({ clock: chatWarningIgnored, source: { view: $view, ignored: $ignored }, 
 export const $chatStatus = combine($status, $ignored, $request, $failed, $instructionWrite, $instructionError,
   (status, ignored, request, failed, instructionWrite, instructionError) => ({
   warnings: status?.warnings.filter(({ kind, key }) => ignored[kind] !== key) ?? [],
+  connectionIssue: status?.connectionIssue,
   usesWorldSearch: status?.usesWorldSearch ?? false,
   unchecked: status === null,
   pending: request !== null,

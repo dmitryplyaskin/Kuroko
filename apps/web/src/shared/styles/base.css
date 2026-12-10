@@ -1,4 +1,9 @@
 :root {
+  --kr-size-page: clamp(2rem, 3vw, 2.25rem);
+  --kr-size-section: 1.125rem;
+  --kr-size-description: .9375rem;
+  --kr-size-hint: .875rem;
+  --kr-size-meta: .8125rem;
   --motion-fast: 140ms;
   --motion-ease: cubic-bezier(.2, .7, .3, 1);
 }

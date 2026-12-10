@@ -47,36 +47,18 @@
 .chat-preferences-feedback { display: grid; justify-items: start; gap: 12px; }
 
 .chat-preferences-preview { border-block-start: 1px solid var(--kr-border); padding-block-start: 20px; }
-.chat-preferences-preview h2 { margin-block-end: 12px; font-size: 1.075rem; font-weight: 690; letter-spacing: -.015em; }
-
-.chat-settings-demo {
-  display: grid;
-  gap: 24px;
-  padding: clamp(12px, 2.5vw, 28px);
-  border: 1px solid;
-  border-radius: var(--kr-radius-panel);
+.modes { min-inline-size: 0; margin: 0; padding: 0; border: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.modes button { flex: 1 0 auto; padding-inline: 12px; }
+.previewHeading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-block-end: 12px;
 }
-
-.chat-demo-turn { display: flex; align-items: flex-start; gap: 8px; min-inline-size: 0; margin-inline: var(--chat-demo-inset); }
-.chat-demo-turn :global(.account-avatar) { inline-size: 34px; block-size: 34px; }
-.chat-demo-message { min-inline-size: 0; }
-.chat-demo-message > h3 { margin-block: 3px 5px; font-size: .875rem; font-weight: 680; }
-
-.chat-demo-turn[data-author='user'] [data-chat-content] {
-  padding: 7px 10px;
-  border-radius: var(--kr-radius-control);
-  background: var(--kr-accent-surface);
-}
-
-.chat-settings-demo[data-user-side='right'] .chat-demo-turn[data-author='user'] { flex-direction: row-reverse; }
-.chat-settings-demo[data-user-side='right'] .chat-demo-turn[data-author='user'] .chat-demo-message > h3 { text-align: end; }
-.chat-demo-turn[data-author='assistant'] :global(.account-avatar) { color: var(--kr-accent-text); background: var(--kr-accent); }
-.chat-demo-turn [data-chat-markdown] > * { margin-block-end: 8px; }
-.chat-demo-turn [data-chat-markdown] > :last-child { margin-block-end: 0; }
-
-@media (max-width: 480px) {
-  .chat-demo-turn { margin-inline: 0; }
-}
+.previewHeading h2 { font-size: var(--kr-size-section); font-weight: 650; }
+.previewHeading span { color: var(--kr-muted); font-size: var(--kr-size-hint); font-variant-numeric: tabular-nums; }
 
 @media (max-width: 300px) {
   .chat-color-controls { grid-template-columns: minmax(0, 1fr); }

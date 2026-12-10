@@ -14,6 +14,7 @@ type Props = {
   disabled?: boolean;
   saveDisabled?: boolean;
   hasUnsavedChanges?: boolean;
+  validateBeforeSave?: () => boolean;
   onExport?: (id: string) => void;
   selectionFeedback?: MessageKey;
   model: PresetControlsModel;
@@ -27,7 +28,7 @@ const feedback = {
   rename: 'presets.renamed', copy: 'presets.copied', delete: 'presets.deleted',
 } as const;
 
-export function PresetControls({ presets, selectedId, disabled, saveDisabled, hasUnsavedChanges, onExport, model, selectionFeedback }: Props) {
+export function PresetControls({ presets, selectedId, disabled, saveDisabled, hasUnsavedChanges, validateBeforeSave, onExport, model, selectionFeedback }: Props) {
   const { t } = useI18n();
   const [{ dialog, name, submission }, openDialog, close, setName, run, submit] = useUnit([
     model.$state, model.opened, model.closed, model.nameChanged, model.requested, model.submitted,
@@ -52,21 +53,29 @@ export function PresetControls({ presets, selectedId, disabled, saveDisabled, ha
 
   function open(next: Parameters<typeof openDialog>[0]) {
     if (disabled || pending) return;
+    if (next.kind === 'create' && (saveDisabled || validateBeforeSave?.() === false)) return;
     dialogReturnFocus.current = next.kind === 'create' ? 'create' : 'more';
     openDialog(next);
   }
 
   function restoreDialogFocus() {
     const target = completed === 'delete' ? 'select' : dialogReturnFocus.current;
-    (target === 'create' ? create.current : target === 'more' ? more.current : select.current)?.focus();
+    const button = target === 'create' ? create.current : target === 'more' ? more.current : select.current;
+    (button ?? create.current)?.focus();
   }
 
   const tooltipEvents = { hover: true, focus: true, touch: false };
   return <div className="preset-controls">
-    <div className="preset-controls-row">
+    {presets.length === 0 ? <div className="preset-controls-empty">
+      <span>{t('presets.empty')}</span>
+      <Button ref={create} type="button" leftSection={<Plus size={18} aria-hidden="true" />} aria-haspopup="dialog"
+        disabled={saveDisabled || (disabled && !pending)} loading={pending} onClick={() => open({ kind: 'create' })}>
+        {t('presets.create')}
+      </Button>
+    </div> : <div className="preset-controls-row">
       <Select ref={select} className="preset-controls-select" classNames={{ dropdown: 'preset-controls-dropdown', option: 'preset-controls-option' }}
         size="md" aria-label={t('presets.label')} aria-autocomplete="list" placeholder={t('presets.choose')} title={selected?.name}
-        nothingFoundMessage={t(presets.length ? 'presets.noResults' : 'presets.empty')} allowDeselect={false}
+        nothingFoundMessage={t('presets.noResults')} allowDeselect={false}
         searchable openOnFocus={false}
         value={selected?.id ?? null} data={presets.map(({ id, name }) => ({ value: id, label: name }))}
         searchValue={search ?? selected?.name ?? ''}
@@ -79,10 +88,14 @@ export function PresetControls({ presets, selectedId, disabled, saveDisabled, ha
           else run({ kind: 'apply', id });
         }} />
       <Tooltip label={t('presets.save')} events={tooltipEvents}>
-        <ActionIcon type="button" size={44} variant="default" aria-label={t('presets.save')}
+        <ActionIcon type="button" size={44} variant={hasUnsavedChanges ? 'filled' : 'default'} aria-label={t('presets.save')}
           disabled={!selected || saveDisabled || (disabled && !pending)} data-disabled={pending || undefined}
           aria-disabled={pending || undefined}
-          onClick={() => { if (selected && !disabled && !pending && !saveDisabled) run({ kind: 'update', id: selected.id }); }}>
+          onClick={() => {
+            if (selected && !disabled && !pending && !saveDisabled && validateBeforeSave?.() !== false) {
+              run({ kind: 'update', id: selected.id });
+            }
+          }}>
           <Save size={18} aria-hidden="true" />
         </ActionIcon>
       </Tooltip>
@@ -113,11 +126,11 @@ export function PresetControls({ presets, selectedId, disabled, saveDisabled, ha
             onClick={() => open({ kind: 'delete', preset: selected })}>{t('presets.delete')}</Menu.Item>
         </Menu.Dropdown>}
       </Menu>
-    </div>
+    </div>}
     {!dialog && issue && <p className="preset-controls-error" role="alert">{t(`error.${issue}`)}</p>}
     <output className="preset-controls-feedback">
-      {!dialog && (pending ? t('common.loading') : completed &&
-        t(completed === 'apply' ? selectionFeedback ?? feedback.apply : feedback[completed]))}
+      {!dialog && !issue && (pending ? t('common.loading') : hasUnsavedChanges ? t('presets.unsaved') :
+        completed && t(completed === 'apply' ? selectionFeedback ?? feedback.apply : feedback[completed]))}
     </output>
 
     <DiscardChangesDialog opened={pendingPreset !== null} onClose={() => setPendingPreset(null)} onDiscard={() => {

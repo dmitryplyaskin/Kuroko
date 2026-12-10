@@ -78,9 +78,11 @@ const mantineTheme = createTheme({
     }),
     Input: Input.extend({ classNames: { input: classes.input } }),
     InputWrapper: Input.Wrapper.extend({
+      defaultProps: { inputWrapperOrder: ['label', 'input', 'error', 'description'] },
       styles: {
-        label: { marginBlockEnd: 5, fontWeight: 600 },
-        description: { marginBlockEnd: 6 },
+        label: { marginBlockEnd: 4, fontWeight: 600 },
+        description: { marginBlockStart: 6, fontSize: 'var(--kr-size-hint)', lineHeight: 1.45 },
+        error: { marginBlockStart: 6, fontSize: 'var(--kr-size-hint)', lineHeight: 1.45 },
       },
     }),
     Menu: Menu.extend({

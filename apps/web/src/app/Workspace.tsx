@@ -1,8 +1,8 @@
 import { useI18n } from '../shared/i18n/i18n';
-import { Activity, useCallback, useEffect, useMemo, useRef, type ReactElement } from 'react';
-import { Tooltip } from '@mantine/core';
+import { Activity, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { Drawer, Tooltip } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { Menu, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import type { User } from '@kuroko/contracts/auth';
 import { useUnit } from 'effector-react';
 import { UpdateNotice } from '../features/updates/UpdateNotice';
@@ -40,6 +40,23 @@ function Screen({ entry, active }: { entry: RegisteredScreen; active: boolean })
   );
 }
 
+function MobileNavigation({ navigation, sidebarSlot }: { navigation: (close: () => void) => ReactElement; sidebarSlot: ReactElement }) {
+  const { t } = useI18n();
+  const [opened, setOpened] = useState(false);
+  return <>
+    <button type="button" className="icon-button menu-toggle" aria-haspopup="dialog"
+      aria-expanded={opened} aria-label={t('workspace.expandMenu')} onClick={() => setOpened(true)}>
+      <Menu size={22} aria-hidden="true" />
+    </button>
+    <Drawer opened={opened} onClose={() => setOpened(false)}
+      title={t('workspace.navigation')} size="min(20rem, 90vw)" closeButtonProps={{ 'aria-label': t('common.close') }}
+      classNames={{ content: 'workspace-drawer', header: 'workspace-drawer-header' }}>
+      {navigation(() => setOpened(false))}
+      {sidebarSlot}
+    </Drawer>
+  </>;
+}
+
 export function Workspace({ user, registry, model }: {
   user: User;
   registry: ModuleRegistry;
@@ -56,23 +73,7 @@ export function Workspace({ user, registry, model }: {
   const main = useRef<HTMLElement>(null);
   const menuLabel = menuCollapsed ? t('workspace.expandMenu') : t('workspace.collapseMenu');
   const MenuIcon = menuCollapsed ? PanelLeftOpen : PanelLeftClose;
-  const mainLinks: ReactElement[] = [];
-  const footerLinks: ReactElement[] = [];
   const renderedScreens = registry.screens.includes(screen) ? registry.screens : [...registry.screens, screen];
-
-  for (const { id, icon, label, route } of registry.screens) {
-    const text = pluginText(label);
-    const links = id === 'kuroko.settings.index' || id === 'kuroko.plugins.index' ? footerLinks : mainLinks;
-    links.push(
-      <Tooltip key={id} label={text} disabled={!menuCollapsed} interactive openDelay={150}
-        position={narrowLayout ? 'bottom' : 'right'} events={{ hover: true, focus: true, touch: false }}>
-        <a href={route} aria-label={text} aria-current={screen.id === id || screen.navigationParent === id ? 'page' : undefined}>
-          <ModuleIcon name={icon ?? 'panels'} size={18} />
-          <span className="workspace-nav-label">{text}</span>
-        </a>
-      </Tooltip>,
-    );
-  }
 
   useEffect(() => {
     document.title = t('common.documentTitle', { title: pluginText(screen.title ?? screen.label) });
@@ -85,6 +86,33 @@ export function Workspace({ user, registry, model }: {
     return () => window.removeEventListener('beforeunload', confirmUnload);
   }, [hasUnsavedChanges]);
 
+  function navigation(onNavigate?: () => void) {
+    const mainLinks: ReactElement[] = [];
+    const footerLinks: ReactElement[] = [];
+
+    for (const { id, icon, label, route } of registry.screens) {
+      const text = pluginText(label);
+      const links = id === 'kuroko.settings.index' || id === 'kuroko.plugins.index' ? footerLinks : mainLinks;
+      links.push(
+        <Tooltip key={id} label={text} disabled={narrowLayout || !menuCollapsed} interactive openDelay={150}
+          position={narrowLayout ? 'bottom' : 'right'} events={{ hover: true, focus: true, touch: false }}>
+          <a href={route} onClick={onNavigate} aria-label={text} aria-current={screen.id === id || screen.navigationParent === id ? 'page' : undefined}>
+            <ModuleIcon name={icon ?? 'panels'} size={18} />
+            <span className="workspace-nav-label">{text}</span>
+          </a>
+        </Tooltip>,
+      );
+    }
+
+    return <nav id="workspace-menu" className="workspace-nav" aria-label={t('workspace.navigation')}>
+      <div className="workspace-nav-group">{mainLinks}</div>
+      <div className="workspace-nav-group">{footerLinks}</div>
+    </nav>;
+  }
+
+  const sidebarSlot = <UiSlot name="workspace.sidebar" className="workspace-sidebar-slot"
+    context={{ screenId: screen.id, route: screen.route }} />;
+
   function focusContent() {
     const heading = main.current?.querySelector<HTMLHeadingElement>('h1:not([hidden] h1, [data-plugin-slot] h1)');
     (heading ?? main.current)?.focus();
@@ -92,24 +120,21 @@ export function Workspace({ user, registry, model }: {
 
   return (
     <ModuleExtensionsProvider registry={registry} hasUnsavedChanges={hasUnsavedChanges}>
-      <div className="workspace" data-menu-collapsed={menuCollapsed || undefined}>
+      <div className="workspace" data-menu-collapsed={(!narrowLayout && menuCollapsed) || undefined}>
         <button type="button" className="skip-link" onClick={focusContent}>{t('workspace.skipContent')}</button>
         <aside className="workspace-sidebar">
           <div className="workspace-sidebar-header">
             <Brand />
-            <button type="button" className="icon-button menu-toggle" aria-expanded={!menuCollapsed}
+            {narrowLayout ? <MobileNavigation key={screen.id} navigation={navigation} sidebarSlot={sidebarSlot} />
+              : <button type="button" className="icon-button menu-toggle" aria-expanded={!menuCollapsed}
               aria-controls="workspace-menu" aria-label={menuLabel} title={menuLabel}
               onClick={toggleMenu}>
               <MenuIcon size={16} aria-hidden="true" />
-            </button>
+            </button>}
           </div>
-          <nav id="workspace-menu" className="workspace-nav" aria-label={t('workspace.navigation')}>
-            <div className="workspace-nav-group">{mainLinks}</div>
-            <div className="workspace-nav-group">{footerLinks}</div>
-          </nav>
+          {!narrowLayout && navigation()}
           <Profile user={user} />
-          {!menuCollapsed && <UiSlot name="workspace.sidebar" className="workspace-sidebar-slot"
-            context={{ screenId: screen.id, route: screen.route }} />}
+          {!narrowLayout && !menuCollapsed && sidebarSlot}
           <UpdateNotice onRouteChange={changeRoute} inline={narrowLayout ? 'workspace-sidebar-update' : undefined} onDismiss={focusContent} />
         </aside>
         <main className="workspace-content page-container" data-layout={screen.layout} ref={main} tabIndex={-1}>

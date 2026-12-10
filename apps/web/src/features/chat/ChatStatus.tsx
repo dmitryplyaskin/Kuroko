@@ -41,7 +41,7 @@ export function ChatStatus({ chatId, realmId, locked }: { chatId: string; realmI
   }, [chatId, watch, unwatch, refresh]);
 
   const indexProblem = status.usesWorldSearch && hasIncompatibleWorldIndex(index.state);
-  const severity = indexProblem ? 'error' : status.warnings.length ? 'warning' : 'ok';
+  const severity = indexProblem ? 'error' : status.warnings.length || status.connectionIssue ? 'warning' : 'ok';
   const Icon = indexProblem ? CircleAlert : severity === 'warning' ? TriangleAlert : CircleCheck;
   const unchecked = status.unchecked || (status.usesWorldSearch && !index.state);
   const checkFailed = status.failed || (status.usesWorldSearch && !index.state && Boolean(index.error));
@@ -76,6 +76,10 @@ export function ChatStatus({ chatId, realmId, locked }: { chatId: string; realmI
             onClick={refreshChecks}>{t('common.retryLoad')}</UnstyledButton>
         </div>}
         {!checkFailed && severity === 'ok' && <output className={classes.issue}>{t(unchecked ? 'common.loading' : 'chatStatus.clear')}</output>}
+        {status.connectionIssue && <div className={classes.issue}>
+          <p>{t(status.connectionIssue === 'missing_key' ? 'chat.setupKey' : 'chat.setupPreset')}</p>
+          <a className={classes.action} href="#settings/connection">{t('home.configureConnection')}</a>
+        </div>}
         {status.instructions && <div className={classes.issue}>
           <NativeSelect label={t('chatStatus.instructionPreset')} value={status.instructions.chatPresetId ?? ''}
             data={[{ value: '', label: t(realmId ? 'chatStatus.inheritInstruction' : 'chatStatus.defaultInstruction') },

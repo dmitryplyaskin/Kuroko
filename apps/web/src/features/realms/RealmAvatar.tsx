@@ -10,9 +10,17 @@ import classes from './Realms.module.css';
 
 type AvatarKind = 'realm' | 'character';
 
-export function RealmAvatar({ src, kind, lazy }: { src?: string; kind: AvatarKind; lazy?: boolean }) {
+function titleInitials(title: string) {
+  const words = title.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu) ?? [];
+  return (words.length > 1 ? [words[0]!, words.at(-1)!] : words)
+    .map((word) => word.match(/^.\p{M}*/u)?.[0]).join('').toUpperCase();
+}
+
+export function RealmAvatar({ src, kind, lazy, title }: { src?: string; kind: AvatarKind; lazy?: boolean; title?: string }) {
   const Icon = kind === 'realm' ? Globe : UserRound;
-  return <LibraryAvatar src={src} placeholder={<Icon size={20} />} lazy={lazy} className={classes['realms-avatar']} />;
+  const initials = title && titleInitials(title);
+  const placeholder = initials ? <span dir="auto" className={classes.initials}>{initials}</span> : <Icon size={20} />;
+  return <LibraryAvatar src={src} placeholder={placeholder} lazy={lazy} className={classes['realms-avatar']} />;
 }
 
 export function PreviewableRealmAvatar({ src, kind }: { src?: string; kind: AvatarKind }) {

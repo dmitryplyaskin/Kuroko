@@ -3756,6 +3756,24 @@ test('manages embedding presets per account and uses only owned OpenRouter keys'
   }
 });
 
+test('chat status distinguishes missing presets and required provider keys', async () => {
+  const cookie = createTestSession('chat-connection');
+  const chat = await (await request('/chats', { method: 'POST', cookie })).json() as SavedChat;
+  const status = async () => (await request(`/chats/${chat.id}/status`, { cookie })).json() as Promise<ChatStatus>;
+  expect((await status()).connectionIssue).toBe('missing_preset');
+
+  const settings = { ...defaultConnectionSettings, model: 'demo-model' };
+  expect((await request(`${connectionPath}/presets`, { method: 'POST', cookie, body: {
+    name: 'Hosted', provider: 'openai', keyId: null, settings,
+  } })).status).toBe(201);
+  expect((await status()).connectionIssue).toBe('missing_key');
+
+  expect((await request(`${connectionPath}/presets`, { method: 'POST', cookie, body: {
+    name: 'Custom', provider: 'custom', keyId: null, settings: { ...settings, baseUrl: 'https://8.8.8.8/v1' },
+  } })).status).toBe(201);
+  expect((await status()).connectionIssue).toBeUndefined();
+});
+
 test('detects settings changed since the selected chat reply and checks world search availability', async () => {
   const cookie = createTestSession('chat-status-owner');
   const personaId = '1'.repeat(32);
@@ -3777,6 +3795,7 @@ test('detects settings changed since the selected chat reply and checks world se
     chat = await response.json() as SavedChat;
   };
   const prepare = async () => (await request(`/settings/instructions/active?chat=${chat.id}`, { cookie })).json() as Promise<ActiveChatInstruction>;
+  expect((await status()).connectionIssue).toBeUndefined();
   expect(await status()).toMatchObject({ warnings: [], usesWorldSearch: false,
     instructions: { chatPresetId: null, active: [{ scope: 'default', name: 'Original' }] } });
   const prompt: ChatMessage = { id: 1, role: 'user', text: 'Я ищу гавань.', time: 1 };

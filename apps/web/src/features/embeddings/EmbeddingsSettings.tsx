@@ -70,7 +70,7 @@ export default function EmbeddingsSettings() {
         <legend>{t('embeddings.search')}</legend>
         <Switch checked={draft.enabled} label={t('embeddings.enable')} description={t('embeddings.enableHelp')}
           onChange={({ currentTarget }) => change({ enabled: currentTarget.checked })} />
-        <details className={classes.advanced}>
+        <details className={form.advanced}>
           <summary>{t('embeddings.advanced')}<ChevronDown size={16} aria-hidden="true" /></summary>
           <NumberInput label={t('embeddings.minScore')} description={t('embeddings.minScoreHelp')} min={-1} max={1} step={0.05}
             value={draft.minScore ?? ''} onChange={(value) => {

@@ -140,6 +140,10 @@ test('runs toolbar and registered menu actions for the selected message and keep
     await act(async () => item.click());
   }
 
+  const presentationRegistry = createModuleRegistry(corePlugin, [{ id: 'test.presentations', contributions: [{
+    kind: 'chat.message.presentation', id: 'test.translation', order: 10, View: ({ render, texts }) => render(texts),
+  }] }]);
+
   function EditableReply() {
     const [editing, setEditing] = useState(false);
     const [variant, selectVariant] = useState(1);
@@ -152,7 +156,7 @@ test('runs toolbar and registered menu actions for the selected message and keep
       { id: 'dice-1', name: 'roll_dice', arguments: {}, result: 4, textOffset: 'До 🎲'.length },
       { id: 'dice-2', name: 'roll_dice', arguments: {}, result: 6, textOffset: 'До 🎲'.length },
     ] };
-    return <ChatMessage message={message} username="Пользователь" expandedReasoning={expandedReasoning}
+    return <ChatMessage chatId="test.chat" message={message} username="Пользователь" expandedReasoning={expandedReasoning}
       onToggleReasoning={(_, afterToolCallId, open) => setExpandedReasoning((current) => {
         const next = new Set(current);
         if (open) next.add(afterToolCallId);
@@ -186,6 +190,7 @@ test('runs toolbar and registered menu actions for the selected message and keep
                   onCancelEdit={noop} onSaveEdit={noop} onDelete={(message) => deleted.push(message.id)} onPreview={noop} />
               ))}
               <ModuleExtensionsProvider registry={createModuleRegistry(corePlugin)}><EditableReply /></ModuleExtensionsProvider>
+              <ModuleExtensionsProvider registry={presentationRegistry}><EditableReply /></ModuleExtensionsProvider>
             </ModuleExtensionsProvider>
             <NoticeOutput />
           </MantineProvider>
@@ -244,6 +249,11 @@ test('runs toolbar and registered menu actions for the selected message and keep
     await act(async () => articleFor(3).querySelector<DOMButton>('form button[type="button"]')?.click());
     assert.equal(document.activeElement, buttonFor(3, 'Редактировать'));
     assert.equal(articleFor(3).querySelector('textarea'), null);
+
+    await act(async () => buttonFor(4, 'Редактировать').click());
+    assert.equal(document.activeElement, articleFor(4).querySelector('textarea'));
+    await act(async () => articleFor(4).querySelector<DOMButton>('form button[type="button"]')?.click());
+    assert.equal(document.activeElement, buttonFor(4, 'Редактировать'));
 
     await act(async () => buttonFor(1, 'Другие действия').click());
     assert.deepEqual(menuItems().map((item) => item.textContent), ['Текст сообщения', 'Мяукнуть']);

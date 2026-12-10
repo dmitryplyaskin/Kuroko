@@ -1,4 +1,11 @@
 .list::before { border-color: var(--kr-border); }
 .tab { min-block-size: 44px; color: var(--kr-muted); font-weight: 600; }
 .tab[data-active] { color: var(--kr-accent); }
+.mobileSelect { display: none; }
+
+@media (max-width: 740px) {
+  .mobileSelect { display: block; }
+  .list { display: none; }
+}
+
 .extension { margin-block-start: 24px; }

@@ -7,6 +7,7 @@ import { UiSlot } from '../../modules/UiSlot';
 import { $activeSession } from '../../platform/session/model';
 import { $toolSettingsLoadFailed, toolSettingsRetried } from '../tools/model';
 import { useChatInputTransforms } from './extensions';
+import { $chatStatus } from './chatStatusModel';
 import {
   $chatError, $chatCanSend, $chatCanTranslateDraft, $chatDraft, $chatTokenCount, $replyId, $chatPreparingInput, $chatPreparationError,
   $chatPreparingDraft, $chatDraftTranslation, $chatDraftPreviewError, chatDraftTranslationRequested, chatDraftRestored,
@@ -17,6 +18,7 @@ import chatClasses from './Chat.module.css';
 export function ChatComposer({ menu, active }: { menu: ReactNode; active: boolean }) {
   const { t, number, pluginText } = useI18n();
   const { automatic, preview, loading, unavailable } = useChatInputTransforms();
+  const { connectionIssue } = useUnit($chatStatus);
   const { draft, error, canSend, canTranslateDraft, countState, replyId, preparing, previewing, draftTranslation, previewError,
     preparationError, toolsLoadFailed, retryTools, setDraft, send, prepare, translateDraft, restoreDraft, stop, session, chatId, canAppend, append } = useUnit({
     draft: $chatDraft, error: $chatError, canSend: $chatCanSend, canTranslateDraft: $chatCanTranslateDraft, replyId: $replyId,
@@ -29,13 +31,14 @@ export function ChatComposer({ menu, active }: { menu: ReactNode; active: boolea
     session: $activeSession, chatId: $chatId, canAppend: $chatCanAppendToDraft, append: chatDraftAppendRequested,
   });
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const sendDisabled = Boolean(connectionIssue) || !canSend || (!draftTranslation && (loading || unavailable));
   const formId = useId();
   const slotContext = active && session && chatId ? {
     chatId, draftLength: draft.length, canAppend, appendText: (text: string) => append({ session, chatId, text }),
   } : null;
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canSend || (!draftTranslation && (loading || unavailable))) return;
+    if (sendDisabled) return;
     if (automatic && !draftTranslation) prepare(automatic);
     else send();
     textarea.current?.focus({ preventScroll: true });
@@ -98,7 +101,7 @@ export function ChatComposer({ menu, active }: { menu: ReactNode; active: boolea
               </button>
             ) : (
               <button type="submit" form={formId} className={['icon-button', chatClasses['chat-send-button']].join(' ')}
-                disabled={!canSend || (!draftTranslation && (loading || unavailable))} aria-label={t('chat.send')} title={t('chat.send')}>
+                disabled={sendDisabled} aria-label={t('chat.send')} title={t('chat.send')}>
                 <ArrowUp size={19} aria-hidden="true" />
               </button>
             )}
@@ -112,18 +115,22 @@ export function ChatComposer({ menu, active }: { menu: ReactNode; active: boolea
           <p role="alert">{preparationError ? t(`error.${preparationError}`) : t('chat.inputSettingsUnavailable')}</p>
           {preparationError && automatic && !draftTranslation && <Button type="button" size="compact-sm" variant="default" disabled={!canSend}
             onClick={() => prepare(automatic)}>{t('common.retry')}</Button>}
-          {!draftTranslation && <Button type="button" size="compact-sm" variant="default" disabled={!canSend} onClick={() => send()}>{t('chat.sendOriginal')}</Button>}
+          {!draftTranslation && <Button type="button" size="compact-sm" variant="default" disabled={Boolean(connectionIssue) || !canSend} onClick={() => send()}>{t('chat.sendOriginal')}</Button>}
         </div>}
-        <output className={chatClasses['chat-token-count']} aria-live="off">
+        {connectionIssue ? <div className={chatClasses['chat-setup']}>
+          <span>{t(connectionIssue === 'missing_key' ? 'chat.setupKey' : 'chat.setupPreset')}</span>
+          <a href="#settings/connection">{t('home.configureConnection')}</a>
+        </div> : <output className={chatClasses['chat-token-count']} aria-live="off">
           {countState?.status === 'loading' && t('chat.countingTokens')}
           {(countState?.status === 'error' || count?.kind === 'unavailable') && t('chat.tokenCountUnavailable')}
           {tokenSummary}
-        </output>
+        </output>}
         {toolsLoadFailed && <div className={chatClasses['chat-status']}>
           <p role="alert">{t('chat.toolsLoadFailed')}</p>
           <Button type="button" size="compact-sm" variant="default" onClick={retryTools}>{t('common.retryLoad')}</Button>
         </div>}
-        {error && error !== 'prompt_template_invalid' && <p className={chatClasses['chat-input-error']} role="alert">{t(`error.${error}`)}</p>}
+        {error && error !== connectionIssue && error !== 'prompt_template_invalid' &&
+          <p className={chatClasses['chat-input-error']} role="alert">{t(`error.${error}`)}</p>}
       </div>
     </footer>
   );

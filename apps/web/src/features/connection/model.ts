@@ -11,7 +11,7 @@ import { ApiError, errorCode, type ErrorCode } from '../../shared/http/api';
 import { createPresetControlsModel } from '../../platform/presets';
 import { inActiveSession, $activeSession, protectedRequestFailed, sessionEnded, type ActiveSession } from '../../platform/session/model';
 import { connectionApi } from './connectionApi';
-import { createDraft, validateDraft, type ConnectionDraft } from './connectionDraft';
+import { connectionFieldIssues, createDraft, draftGenerationCapabilities, validateDraft, type ConnectionDraft } from './connectionDraft';
 import { $modelCatalog, $openRouterEndpoints, catalogInvalidated, catalogRequested, endpointsInvalidated, endpointsRequested } from './modelCatalog';
 
 type Page = { session: ActiveSession; controller: AbortController };
@@ -234,6 +234,16 @@ const presetAppliedOrDeleted = mutationDone.filter({
 });
 
 const draftSaved = mutationDone.filter({ fn: (result) => result.kind === 'savePreset' });
+export const connectionValidationRequested = createEvent();
+export const $connectionValidation = combine($draft, $modelCatalog, $openRouterEndpoints,
+  createStore(false).on(connectionValidationRequested, () => true)
+    .reset(editorReset, presetAppliedOrDeleted, providerChanged, draftSaved),
+  (draft, catalog, endpoints, attempted) => {
+    const model = catalog.status === 'ready' ? catalog.models.find(({ id }) => id === draft.model.trim()) : undefined;
+    const endpoint = endpoints.status === 'ready' ? endpoints.endpoints.find(({ tag }) => tag === draft.openrouterProvider) : undefined;
+    const generation = draftGenerationCapabilities(draft, model, endpoint);
+    return { attempted, generation, model, endpoint, issues: connectionFieldIssues(draft, generation) };
+  });
 const hiddenDraftSaved = sample({
   clock: connectionMutationDone,
   source: { page: $page, draft: $editedDraft },
@@ -260,21 +270,19 @@ sample({
 
 const $actionContext = combine({
   selection: $connectionSelection, page: $page, pending: $mutation, load: $connectionLoad,
-  catalog: $modelCatalog, endpoints: $openRouterEndpoints, editorVersion: $editorVersion,
+  catalog: $modelCatalog, endpoints: $openRouterEndpoints, validation: $connectionValidation, editorVersion: $editorVersion,
 });
 
 export const connectionPresetChangeFx = attach({
   source: $actionContext,
-  async effect({ selection, page, pending, load, catalog, endpoints, editorVersion }, action: PresetAction) {
+  async effect({ selection, page, pending, load, catalog, endpoints, validation, editorVersion }, action: PresetAction) {
     if (!page || pending || load.status !== 'ready') return false;
     let mutation: Mutation;
     if (action.kind === 'create' || action.kind === 'update') {
       if (catalog.status === 'loading' || endpoints.status === 'loading') return false;
       if (selection.keyOriginIssue) throw new ApiError(422, selection.keyOriginIssue);
       const { draft, keyId } = selection;
-      const model = catalog.status === 'ready' ? catalog.models.find(({ id }) => id === draft.model.trim()) : undefined;
-      const endpoint = endpoints.status === 'ready' ? endpoints.endpoints.find(({ tag }) => tag === draft.openrouterProvider) : undefined;
-      const result = validateDraft(draft, keyId, model, endpoint);
+      const result = validateDraft(draft, keyId, validation.model, validation.endpoint);
       if ('code' in result) throw new ApiError(400, result.code);
       if (action.kind === 'create') {
         const name = readPresetName(action.name);

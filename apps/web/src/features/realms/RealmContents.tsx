@@ -1,4 +1,5 @@
 import type { Realm } from '@kuroko/contracts/realms';
+import { NativeSelect } from '@mantine/core';
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { Plus } from 'lucide-react';
 import { useI18n } from '../../shared/i18n/i18n';
@@ -33,6 +34,15 @@ export function RealmContents({ realm, variableCount, part, onPart, onCreateSect
   const index = useRef<HTMLElement>(null);
   const untitledSection = t('realms.untitledSection');
   const partTitle = isStandardPart(part) ? t(`realms.part.${part}`) : getRealmSection(realm, part)?.title.trim() || untitledSection;
+  const sections = [
+    ...realmParts.map((id) => ({
+      id, title: t(`realms.part.${id}`),
+      count: id === 'base' || id === 'instructions' ? undefined : id === 'variables' ? variableCount : realm[id]?.length ?? 0,
+    })),
+    ...(realm.sections ?? []).map((section) => ({
+      id: sectionPart(section.id), title: section.title.trim() || untitledSection, count: section.entries.length,
+    })),
+  ];
 
   useEffect(() => {
     const nav = index.current;
@@ -53,14 +63,18 @@ export function RealmContents({ realm, variableCount, part, onPart, onCreateSect
   return (
     <div className={classes['realms-workbench']}>
       <div className={classes['realms-index-area']}>
+        <NativeSelect className={classes.mobileIndex} aria-label={t('realms.index')} aria-controls={panel} value={part}
+          data={sections.map(({ id, title, count }) => ({ value: id, label: count === undefined ? title : `${title} (${number.format(count)})` }))}
+          onChange={({ currentTarget }) => {
+            const selected = sections.find(({ id }) => id === currentTarget.value);
+            if (selected) onPart(selected.id);
+          }} />
         <nav className={classes['realms-index']} aria-label={t('realms.index')} ref={index}>
           <div className={classes['realms-index-group']}>
-            {realmParts.map((section) => sectionButton(section, t(`realms.part.${section}`),
-              section === 'base' || section === 'instructions' ? undefined
-                : section === 'variables' ? variableCount : realm[section]?.length ?? 0))}
+            {sections.slice(0, realmParts.length).map(({ id, title, count }) => sectionButton(id, title, count))}
           </div>
           {Boolean(realm.sections?.length) && <div className={[classes['realms-index-group'], classes['realms-index-custom']].join(' ')}>
-            {realm.sections?.map((section) => sectionButton(sectionPart(section.id), section.title.trim() || untitledSection, section.entries.length))}
+            {sections.slice(realmParts.length).map(({ id, title, count }) => sectionButton(id, title, count))}
           </div>}
         </nav>
         <button type="button" className={[classes['realms-index-choice'], classes['realms-create-section']].join(' ')} onClick={onCreateSection}>

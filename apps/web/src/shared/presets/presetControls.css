@@ -1,3 +1,13 @@
+.preset-controls-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--kr-muted);
+  font-size: var(--kr-size-description);
+}
+
 .preset-controls {
   display: grid;
   gap: 6px;
@@ -66,7 +76,7 @@
 .preset-controls-feedback { color: var(--kr-muted); }
 .preset-controls-feedback:empty { position: absolute; }
 
-@container (max-width: 20rem) {
+@container (max-width: 23rem) {
   .preset-controls-select { grid-column: 1 / -1; }
   .preset-controls-select + button { grid-column: 2; }
 }

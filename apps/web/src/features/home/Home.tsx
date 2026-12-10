@@ -126,7 +126,7 @@ export default function Home() {
 
 
   return <>
-    <header className="page-heading">
+    <header className={`page-heading ${classes.heading}`}>
       <h1 tabIndex={-1}>{t('home.label')}</h1>
     </header>
 
@@ -134,18 +134,20 @@ export default function Home() {
       <div className={classes.featureCopy}>
         <p className={classes.featureLabel}>{t(latest ? 'home.lastChat' : 'home.roleplay')}</p>
         <h2 id="home-feature" dir="auto">{latest ? chatName(latest.title) : t('home.startTitle')}</h2>
-        {latest?.lastMessage && <Text className={classes.featurePreview} dir="auto" size="sm" c="var(--kr-muted)" lineClamp={2}>
+        {latest?.lastMessage && <Text className={classes.featurePreview} dir="auto" size="var(--kr-size-description)" lh={1.55} lineClamp={2}>
           {latest.lastMessage}
         </Text>}
         {latest && chatMetadata(latest)}
         <div className={classes.featureActions}>
           {latest ? <Button type="button" disabled={chatLocked} onClick={() => goToChat(latest.id)}
             rightSection={<ArrowRight className={classes.forwardIcon} size={16} aria-hidden="true" />}>{t('home.continueChat')}</Button>
-            : <Button component="a" href="#chat" rightSection={<ArrowRight className={classes.forwardIcon} size={16} aria-hidden="true" />}>
+            : <Button component="a" href="#chat" variant={needsConnection ? 'default' : 'filled'}
+              rightSection={<ArrowRight className={classes.forwardIcon} size={16} aria-hidden="true" />}>
               {t(chats.status === 'ready' ? 'home.startChat' : 'home.openChat')}
             </Button>}
-          {needsConnection ? <Button component="a" href="#settings/connection" variant="default">{t('home.configureConnection')}</Button>
+          {needsConnection ? <Button component="a" href="#settings/connection" variant={latest ? 'default' : 'filled'}>{t('home.configureConnection')}</Button>
             : <Button component="a" href="#realms" onClick={realmsNavigation.browse} variant="default">{t('home.browseRealms')}</Button>}
+          {chatItems.length === 1 && <a className={classes.panelLink} href="#history">{t('home.allChats')}</a>}
           <UiSlot name="home.feature.actions" inline context={{ latestChatId: latest?.id ?? null }} />
         </div>
       </div>
@@ -157,15 +159,15 @@ export default function Home() {
     <UiSlot name="home.widgets" className={classes.widgets} context={{ latestChatId: latest?.id ?? null }} />
     <div className={classes.columns}>
       <div className={classes.column}>
-        <section className={classes.panel} aria-labelledby="home-recent-chats">
+        {chatItems.length !== 1 && <section className={classes.panel} aria-labelledby="home-recent-chats">
           <PanelHeading id="home-recent-chats" title={t('home.recentChats')} link={{ href: '#history', label: t('home.allChats') }} />
           <QueryContent query={chats} retry={() => retry('chats')}>{(items) => items.length ? <ul className={classes.rows}>
-            {items.map((chat) => <RecentRow key={chat.id} title={chatName(chat.title)} disabled={chatLocked} onOpen={() => goToChat(chat.id)}
+            {items.slice(1).map((chat) => <RecentRow key={chat.id} title={chatName(chat.title)} disabled={chatLocked} onOpen={() => goToChat(chat.id)}
               avatar={<LibraryAvatar className={classes.icon} src={realmAvatarSrc(chat.realmId, chat.realmHasAvatar)}
                 placeholder={<MessageSquare size={18} />} lazy />}
               metadata={chatMetadata(chat)} preview={chat.lastMessage} />)}
           </ul> : <p className={classes.muted}>{t('home.noChats')}</p>}</QueryContent>
-        </section>
+        </section>}
         <section className={classes.panel} aria-labelledby="home-recent-realms">
           <PanelHeading id="home-recent-realms" title={t('home.recentRealms')}
             link={{ href: '#realms', label: t('home.allRealms'), onClick: realmsNavigation.browse }} />
@@ -209,7 +211,7 @@ export default function Home() {
         </section>
 
         <UiSlot name="home.sidebar.widgets" context={{ latestChatId: latest?.id ?? null }} />
-        <section className={classes.panel} aria-labelledby="home-activity">
+        {(activityLoading || activityError || activity.length > 0) && <section className={classes.panel} aria-labelledby="home-activity">
           <PanelHeading id="home-activity" title={t('home.activity')} />
           {activity.length > 0 && <ol className={classes.activity}>
             {activity.map(({ id, label, title, updatedAt }) => <li key={`${label}:${id}`}>
@@ -221,9 +223,8 @@ export default function Home() {
             </li>)}
           </ol>}
           {activityLoading ? <output className={classes.muted}>{t('home.loadingSection')}</output>
-            : activityError ? <p className={classes.muted}>{t('home.activityIncomplete')}</p>
-            : !activity.length && <p className={classes.muted}>{t('home.noActivity')}</p>}
-        </section>
+            : activityError && <p className={classes.muted}>{t('home.activityIncomplete')}</p>}
+        </section>}
       </div>
     </div>
 

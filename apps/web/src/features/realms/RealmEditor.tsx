@@ -119,9 +119,9 @@ export function RealmEditor({ editor }: { editor: RealmEditorState }) {
       <fieldset className={classes['realms-edit-fields']} disabled={busy}>
         <RealmContents realm={draft} variableCount={variables.length} part={part} onPart={onPart} onCreateSection={createSection}>
           {part === 'base' && <div className={classes['realms-record-fields']}>
-            <AvatarEditor value={draft.avatar} />
             <TextInput label={t('realms.title.realm')} required value={draft.title} error={issue?.field === '/title'}
               onChange={(event) => patch({ title: event.currentTarget.value })} />
+            <AvatarEditor value={draft.avatar} />
             <div className={classes['realms-metadata-fields']}>
               <TextInput label={t('realms.author')} value={draft.author ?? ''}
                 onChange={(event) => patch({ author: event.currentTarget.value || undefined })} />

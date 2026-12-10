@@ -1,6 +1,7 @@
 import type { ErrorCode } from '../../shared/http/api';
 import {
-  connectionNumericFields, defaultConnectionSettings, isTokenizerRepo, readConnectionSettings, readCustomBaseUrl,
+  connectionNumericFields, connectionParameterRanges, defaultConnectionSettings, isModelId, isOptionalConnectionNumber,
+  isTokenizerRepo, readConnectionSettings, readCustomBaseUrl,
   type ConnectionNumericField, type ConnectionPreset, type OpenRouterEndpoint, type Provider, type ProviderModel, type SaveConnectionPreset,
 } from '@kuroko/contracts/connectionSettings';
 import {
@@ -55,16 +56,31 @@ export function validDraftThinkingBudget(draft: ConnectionDraft, capabilities: R
     (draft.provider !== 'anthropic' || value < (numericValue(draft.responseTokens) ?? 4096));
 }
 
+export function connectionFieldIssues(draft: ConnectionDraft, capabilities: ReturnType<typeof draftGenerationCapabilities>) {
+  const issues = new Map<ConnectionNumericField | 'model' | 'baseUrl' | 'tokenizerRepo', ErrorCode>();
+  if (draft.provider === 'custom' && !readCustomBaseUrl(draft.baseUrl)) issues.set('baseUrl', 'custom_api_url_invalid');
+  if (!isModelId(draft.model.trim())) issues.set('model', 'model_id_invalid');
+  if (draft.provider === 'custom' && draft.tokenizerRepo.trim() && !isTokenizerRepo(draft.tokenizerRepo.trim())) {
+    issues.set('tokenizerRepo', 'tokenizer_repo_invalid');
+  }
+  const ranges = connectionParameterRanges(draft.provider);
+  for (const field of ['contextTokens', 'responseTokens', ...capabilities.samplers] as const) {
+    const value = numericValue(draft[field]);
+    if (!isOptionalConnectionNumber(value, ranges[field]) ||
+      (field === 'topP' && value !== null && capabilities.minTopP !== undefined && value < capabilities.minTopP)) {
+      issues.set(field, 'preset_settings_invalid');
+    }
+  }
+  if (!validDraftThinkingBudget(draft, capabilities)) issues.set('thinkingBudget', 'preset_settings_invalid');
+  return issues;
+}
+
 export function validateDraft(draft: ConnectionDraft, keyId: string, model?: ProviderModel, endpoint?: OpenRouterEndpoint):
   { preset: Omit<SaveConnectionPreset, 'name'> } | { code: ErrorCode } {
-  if (draft.provider === 'custom' && !readCustomBaseUrl(draft.baseUrl)) return { code: 'custom_api_url_invalid' };
   const tokenizerRepo = draft.tokenizerRepo.trim() || undefined;
-  if (draft.provider === 'custom' && tokenizerRepo !== undefined && !isTokenizerRepo(tokenizerRepo)) return { code: 'tokenizer_repo_invalid' };
   const capabilities = draftGenerationCapabilities(draft, model, endpoint);
-  if (!validDraftThinkingBudget(draft, capabilities)) return { code: 'preset_settings_invalid' };
-  if (draft.topP !== '' && capabilities.minTopP !== undefined && Number(draft.topP) < capabilities.minTopP) {
-    return { code: 'preset_settings_invalid' };
-  }
+  const code = connectionFieldIssues(draft, capabilities).values().next().value;
+  if (code) return { code };
 
   const numbers = Object.fromEntries(capabilities.samplers.flatMap((field) => {
     const value = numericValue(draft[field]);
